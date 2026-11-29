@@ -527,7 +527,7 @@ void theme_set(const char *path,const char *file){
     toml_type_t *tp=NULL;
 
     /* 1. 版本必须认识 */
-    tp=toml_lookup(&t,"",0,"version");
+    tp=toml_find(&t,"version");
     if(tp==NULL||*tp!=TOML_STRING){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      _("theme_set: %s is missing a string version"),file);
@@ -549,7 +549,7 @@ void theme_set(const char *path,const char *file){
     tmp.version=(char *)version;
 
     /* 2. name 必选：只有内联主题（name==NULL）才没有名字 */
-    tp=toml_lookup(&t,"",0,"name");
+    tp=toml_find(&t,"name");
     if(tp==NULL||*tp!=TOML_STRING){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      _("theme_set: %s is missing a string name"),file);
@@ -559,7 +559,7 @@ void theme_set(const char *path,const char *file){
 
     /* 3. 图标目录：没写时使用 <config.toml 所在目录>/icon */
     char *icon_path=NULL;
-    tp=toml_lookup(&t,"",0,"icon_path");
+    tp=toml_find(&t,"icon_path");
     if(tp!=NULL){
         if(*tp!=TOML_STRING||((toml_string_t *)tp)->str[0]=='\0'){
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
@@ -584,7 +584,7 @@ void theme_set(const char *path,const char *file){
     tmp.icon_path=icon_path;
 
     /* 4. 字号：没写就沿用内建的三级字号 */
-    tp=toml_lookup(&t,"",0,"text_size");
+    tp=toml_find(&t,"text_size");
     if(tp!=NULL){
         tmp.text=theme_read_text_sizes(tp,&tmp.text_size);
         if(tmp.text==NULL){
@@ -601,7 +601,7 @@ void theme_set(const char *path,const char *file){
     }
 
     /* 5. 字体族：写了就记下族名并通过 obtain_font 获取；没写就沿用当前字体 */
-    tp=toml_lookup(&t,"",0,"fonts");
+    tp=toml_find(&t,"fonts");
     if(tp!=NULL){
         if(*tp!=TOML_ARRAY){
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("theme_set: fonts must be an array"));
@@ -663,7 +663,7 @@ void theme_set(const char *path,const char *file){
     }
 
     /* 6. 尺寸参数 */
-    tp=toml_lookup(&t,"",0,"item_height");
+    tp=toml_find(&t,"item_height");
     if(tp!=NULL){
         double v=0.0;
         if(!theme_read_number(tp,&v)||!isfinite(v)||v<=0.0){
@@ -672,7 +672,7 @@ void theme_set(const char *path,const char *file){
         }
         tmp.item_height=(float)v;
     }
-    tp=toml_lookup(&t,"",0,"button_height");
+    tp=toml_find(&t,"button_height");
     if(tp!=NULL){
         double v=0.0;
         if(!theme_read_number(tp,&v)||!isfinite(v)||v<=0.0){
@@ -681,7 +681,7 @@ void theme_set(const char *path,const char *file){
         }
         tmp.button_height=(float)v;
     }
-    tp=toml_lookup(&t,"",0,"button_animation_time");
+    tp=toml_find(&t,"button_animation_time");
     if(tp!=NULL){
         double v=0.0;
         if(!theme_read_number(tp,&v)||!isfinite(v)||v<=0.0){
@@ -690,7 +690,7 @@ void theme_set(const char *path,const char *file){
         }
         tmp.button_animation_time=(unsigned long)v;
     }
-    tp=toml_lookup(&t,"",0,"switch_animation_time");
+    tp=toml_find(&t,"switch_animation_time");
     if(tp!=NULL){
         double v=0.0;
         if(!theme_read_number(tp,&v)||!isfinite(v)||v<=0.0){
@@ -702,7 +702,7 @@ void theme_set(const char *path,const char *file){
     if(tmp.button_height>tmp.item_height){
         tmp.button_height=tmp.item_height;
     }
-    tp=toml_lookup(&t,"",0,"switch_width");
+    tp=toml_find(&t,"switch_width");
     if(tp!=NULL){
         double v=0.0;
         if(!theme_read_number(tp,&v)||!isfinite(v)||v<=0.0){
@@ -711,7 +711,7 @@ void theme_set(const char *path,const char *file){
         }
         tmp.switch_width=(float)v;
     }
-    tp=toml_lookup(&t,"",0,"switch_icon_height");
+    tp=toml_find(&t,"switch_icon_height");
     if(tp!=NULL){
         double v=0.0;
         if(!theme_read_number(tp,&v)||!isfinite(v)||v<0.0){
@@ -720,7 +720,7 @@ void theme_set(const char *path,const char *file){
         }
         tmp.switch_icon_height=(float)v;
     }
-    tp=toml_lookup(&t,"",0,"selector_item_width");
+    tp=toml_find(&t,"selector_item_width");
     if(tp!=NULL){
         double v=0.0;
         if(!theme_read_number(tp,&v)||!isfinite(v)||v<=0.0){
@@ -729,7 +729,7 @@ void theme_set(const char *path,const char *file){
         }
         tmp.selector_item_width=(float)v;
     }
-    tp=toml_lookup(&t,"",0,"rect_round_corner");
+    tp=toml_find(&t,"rect_round_corner");
     if(tp!=NULL){
         double v=0.0;
         if(!theme_read_number(tp,&v)||!isfinite(v)||v<0.0){
@@ -738,7 +738,7 @@ void theme_set(const char *path,const char *file){
         }
         tmp.rect_round_corner=(float)v;
     }
-    tp=toml_lookup(&t,"",0,"slider_animation_time");
+    tp=toml_find(&t,"slider_animation_time");
     if(tp!=NULL){
         double v=0.0;
         if(!theme_read_number(tp,&v)||!isfinite(v)||v<=0.0){
@@ -747,7 +747,7 @@ void theme_set(const char *path,const char *file){
         }
         tmp.slider_animation_time=(unsigned long)v;
     }
-    tp=toml_lookup(&t,"",0,"slider_width");
+    tp=toml_find(&t,"slider_width");
     if(tp!=NULL){
         double v=0.0;
         if(!theme_read_number(tp,&v)||!isfinite(v)||v<=0.0){
@@ -756,7 +756,7 @@ void theme_set(const char *path,const char *file){
         }
         tmp.slider_width=(float)v;
     }
-    tp=toml_lookup(&t,"",0,"slider_least_height");
+    tp=toml_find(&t,"slider_least_height");
     if(tp!=NULL){
         double v=0.0;
         if(!theme_read_number(tp,&v)||!isfinite(v)||v<0.0){
@@ -804,12 +804,12 @@ void theme_set(const char *path,const char *file){
         theme_slice_t *slice=&tmp.slices[si++];
         slice->name=pair->key;
 
-        slice->color=theme_read_colors(toml_lookup_from_table((toml_table_t *)pair->value,"color"),
+        slice->color=theme_read_colors(toml_find((toml_t *)pair->value,"color"),
                                        slice->name,"color",&slice->color_size);
         if(slice->color==NULL){
             goto fail;
         }
-        slice->text_color=theme_read_colors(toml_lookup_from_table((toml_table_t *)pair->value,"text_color"),
+        slice->text_color=theme_read_colors(toml_find((toml_t *)pair->value,"text_color"),
                                             slice->name,"text_color",&slice->text_color_size);
         if(slice->text_color==NULL){
             goto fail;
@@ -817,7 +817,7 @@ void theme_set(const char *path,const char *file){
 
         /* 未配置时回退到调色板的次要色 */
         slice->divider_color=(slice->color_size>(size_t)COLOR_SECONDARY)?slice->color[COLOR_SECONDARY]:0x7F7F7FFF;
-        tp=toml_lookup_from_table((toml_table_t *)pair->value,"divider_color");
+        tp=toml_find((toml_t *)pair->value,"divider_color");
         if(tp!=NULL&&!theme_read_color(tp,slice->name,"divider_color",&slice->divider_color)){
             goto fail;
         }
@@ -825,7 +825,7 @@ void theme_set(const char *path,const char *file){
 
     /* 8. default 必须指向已经读进来的某套切片；没写就用第一套 */
     tmp.now_slice=&tmp.slices[0];
-    tp=toml_lookup(&t,"",0,"default");
+    tp=toml_find(&t,"default");
     if(tp!=NULL){
         if(*tp!=TOML_STRING){
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("theme_set: default must be a string"));

@@ -108,8 +108,28 @@ static int gui_path_list_add(char **list,const char *entry){
     return 1;
 }
 
+/* 优先跟随环境 locale；环境不是多字节编码（例如 LANG=C）时退回常见
+ * UTF-8 locale。CDS/input 的 UTF-8 光标移动依赖 MB_CUR_MAX>1。 */
+static void gui_setup_locale(void){
+    if(setlocale(LC_ALL,"")==NULL){
+        setlocale(LC_ALL,"C");
+    }
+    if(MB_CUR_MAX>1){
+        return;
+    }
+
+    static const char *const candidates[]={
+        "C.UTF-8","C.utf8","en_US.UTF-8","en_US.utf8","UTF-8","zh_CN.UTF-8"
+    };
+    for(size_t i=0;i<sizeof(candidates)/sizeof(candidates[0]);i++){
+        if(setlocale(LC_CTYPE,candidates[i])!=NULL&&MB_CUR_MAX>1){
+            return;
+        }
+    }
+}
+
 void sdlgui_i18n_init(void){
-    setlocale(LC_ALL,"");
+    gui_setup_locale();
 #ifdef SDLGUI_HAVE_GETTEXT
     /* 优先找可执行文件/应用包旁边的 locale，没有再退回编译时的 SDLGUI_LOCALEDIR */
     const char *locale_dir=SDLGUI_LOCALEDIR;
@@ -307,7 +327,7 @@ static char *theme_map_lookup(const char *theme_path,const char *key){
     char *name=NULL;
     toml_t t=toml_load(file);
     if(t.size>0){
-        toml_type_t *tp=toml_lookup(&t,"",0,key);
+        toml_type_t *tp=toml_find(&t,key);
         if(tp!=NULL&&*tp==TOML_STRING){
             const char *value=((toml_string_t *)tp)->str;
             if(value!=NULL&&value[0]!='\0'){
@@ -443,6 +463,10 @@ void sdlgui_init(const char *title,int width,int height,const char *iconpath,con
     sdlgui_theme_init(theme);
 
     ui_scale_locked=1;
+
+    /* 没有加载到主题配置时 theme_set 不会调用 i18n 初始化，这里兜底，
+     * 保证输入框的光标按 UTF-8 字符移动而不是按字节。 */
+    gui_setup_locale();
 
     if(iconpath!=NULL){
         /* macOS 上窗口图标无效，但开发时其他平台仍然需要 */

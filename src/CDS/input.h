@@ -1,26 +1,100 @@
 #ifndef INPUT_H
 #define INPUT_H
 
-void input_set_in(int fd);
-void input_set_out(int fd);
+#if !(defined (__GNUG__)&&defined(size_t))
+typedef __SIZE_TYPE__ size_t;
+#ifdef __BEOS__
+typedef long ssize_t;
+#endif
+#endif
+
+struct input_buffer_t;
+
+/* 按键回调：直接操作触发它的那个缓冲区 */
+typedef void(*input_key_func)(struct input_buffer_t*);
+typedef struct {
+    const char *key;
+    input_key_func func;
+}input_key_config_t;
+
+typedef struct input_buffer_t{
+    /* 当前行：size 不含结尾 '\0'，arr[size] 始终为 '\0' */
+    struct{char *arr;size_t size,real;}data;
+    /* 历史条目：每条都是 malloc 出来的字符串，归本缓冲区所有 */
+    struct{char **arr;size_t size,real;}history;
+    int in;                 /* 输入 fd，默认 0(stdin) */
+    int out;                /* 回显 fd，默认 1(stdout) */
+    size_t pos;             /* 光标在 data 里的字节偏移 */
+    size_t arrange_pos;     /* echobuf 里已暂存、尚未写出的字节数 */
+    size_t history_pos;     /* 历史游标，等于 history.size 表示停在当前行 */
+    size_t limit;           /* 输入长度上限，0 表示不限制 */
+    size_t echowidth;       /* prompt 的显示宽度，供跨行回退定位用 */
+    size_t echobuf_size;    /* echobuf 容量，0 表示不暂存、直接写出 */
+
+    const char *prompt;     /* 提示串，input 开始时回显；可为 NULL */
+    input_key_config_t *config; /* 按键表，NULL 表示用内置默认表 */
+    size_t config_size;
+
+    char *echobuf;          /* 回显暂存缓冲，由 input 按需分配、input_clear 释放 */
+    int pending;            /* 预读但未被按键序列消费的字节，-1 表示无 */
+
+    unsigned now_is_buffer:1; /* 当前行是否尚未作为临时历史条目压栈 */
+    unsigned done:1;          /* 本次 input 是否读完整行（stream 暂停时为 0） */
+
+    unsigned stream:1;        /* 处理完当前可读输入就返回，不阻塞等待新字节 */
+    unsigned echo:1;          /* 是否回显 */
+    unsigned limit_count:1;   /* limit 按字符数而非字节数计 */
+    unsigned auto_terminal:1; /* input 前后自动切换终端 raw/正常模式 */
+    unsigned no_handle_char:1;/* 不做按键分发，读到的字节原样插入 */
+}input_buffer_t;
+
 #define IN_NO_ECHO        0x01
 #define IN_NO_HANDLE_CHAR 0x02
-void input_set_mode(unsigned umask);
 
-int input_basic(char **buf,const char *echobuf);
-int input(char **buf,const char *echobuf);
+/* 默认初始化：stdin/stdout、回显开、自动切换终端、内置按键表、无长度限制 */
+int input_init(input_buffer_t *buffer);
+/* 释放 data/history/echobuf 并恢复默认值，之后仍可继续用 */
+void input_clear(input_buffer_t *buffer);
+void input_set_mode(input_buffer_t *buffer,unsigned umask);
 
-char *input_readline(const char *echobuf);
-void input_add_history(const char *history);
+/* 非交互（非 tty）按行直读；input 在 !isatty(in) 时自动转调它 */
+int input_basic(input_buffer_t *buffer);
+/* 交互式行编辑。返回 0 成功(看 done 判断是否整行)、1 EOF、-1 读错误 */
+int input(input_buffer_t *buffer);
+
+/* 以下编辑函数都作用于 buffer，可在自定义按键回调里直接调用 */
+void input_insert(input_buffer_t *buffer,const char *c,size_t len);
+void input_backspace(input_buffer_t *buffer);
+void input_delete(input_buffer_t *buffer);
+void input_left(input_buffer_t *buffer);
+void input_right(input_buffer_t *buffer);
+void input_to_start(input_buffer_t *buffer);
+void input_to_end(input_buffer_t *buffer);
+void input_last_word(input_buffer_t *buffer);
+void input_next_word(input_buffer_t *buffer);
+void input_clear_left(input_buffer_t *buffer);
+void input_clear_right(input_buffer_t *buffer);
+void input_clear_last_word(input_buffer_t *buffer);
+void input_last_history(input_buffer_t *buffer);
+void input_next_history(input_buffer_t *buffer);
+void input_add_history(input_buffer_t *buffer,const char *line);
+
+#ifdef INPUT_READLINE_COMPAT
+/* readline 兼容：调用形式与 GNU readline 一致，共用一个默认缓冲区缓存历史。
+   注意这会占用 readline/add_history 这两个名字，不要和真正的 libreadline 同时链接。 */
+extern input_buffer_t input_readline_buffer;
+char *readline(const char *prompt);
+void add_history(const char *line);
+#endif
 
 #ifdef INPUT_IMPLEMENTATION
 
 #include <stdlib.h>
 #include <unistd.h>
-#include <memory.h>
 #include <string.h>
 #include <errno.h>
 #include <termios.h>
+#include <poll.h>
 #define __USE_XOPEN
 #include <wchar.h>
 
@@ -31,296 +105,20 @@ void input_add_history(const char *history);
 #define input_log_err(...) ((void)0)
 #endif
 
-#ifndef DARRAY_H
-
-#define darray_t(Tp) \
-struct{\
-    Tp *arr;\
-    size_t size,real;\
-}
-
-inline static int da_init(void *array);
-inline static int da_add(size_t tp_size,void *array,const void *buf);
-inline static int da_resize(size_t tp_size,void *array,size_t size);
-inline static int da_fake_pop(size_t tp_size,void *array);
-inline static int da_pop(size_t tp_size,void *array);
-inline static int da_clear(void *array);
-
-#endif
-
-#ifndef DA_STR_T
-#define DA_STR_T
-typedef darray_t(char) da_str;
-#endif
-typedef darray_t(char*) da_history;
-
-static da_history history;
-static size_t history_pos;
-static da_str input_buffer;
-static size_t input_pos;
-
-static int now_is_bufffer=1;
-static int in_echo=1;
-static int in_fd=STDIN_FILENO;
-static int out_fd=STDOUT_FILENO;
-static size_t echowidth;
-
-typedef void(*key_func)(void);
-typedef struct {
-    const char *key;
-    key_func func;
-    size_t len;
-}key_config_t;
-
-static void last_history(void);
-static void next_history(void);
-static void left(void);
-static void right(void);
-static void to_start(void);
-static void to_end(void);
-static void last_word(void);
-static void next_word(void);
-static void backspace(void);
-static void delete(void);
-static void clear_left(void);
-static void clear_right(void);
-static void clear_last_word(void);
-
-static key_config_t key_config[]={
-    {"\x01"     , to_start       , 1},
-    {"\x02"     , to_start       , 1},
-    {"\x06"     , to_end         , 1},
-    {"\x08"     , backspace      , 1},
-    {"\x0B"     , clear_right    , 1},
-    {"\x17"     , clear_last_word, 1},
-    {"\x1b[1;5C", next_word      , 6},
-    {"\x1b[1;5D", last_word      , 6},
-    {"\x1b[3~"  , delete         , 4},
-    {"\x1b[A"   , last_history   , 3},
-    {"\x1b[B"   , next_history   , 3},
-    {"\x1b[C"   , right          , 3},
-    {"\x1b[D"   , left           , 3},
-    {"\x1b[F"   , to_end         , 3},
-    {"\x1b[H"   , to_start       , 3},
-    {"\x7f"     , backspace      , 1}
-};
-static const size_t key_config_size=sizeof(key_config)/sizeof(key_config_t);
-
 #ifndef ECHO_BUF_SIZE
 #define ECHO_BUF_SIZE 256
 #define UNDEF_ECHO_BUF_SIZE
 #endif
-static char echobuf[ECHO_BUF_SIZE];
-static size_t echobufsiz;
 
-static inline int set_terminal_echo(int enable);
-static void echo_to_buf(const char *str,size_t size);
-static void echo_buf_to_fd(int fd);
+#ifndef DARRAY_H
 
-static size_t get_char_width(const char *c);
-static int get_char_len(const char *c);
+static inline int da_add(size_t tp_size,void *array,const void *buf);
+static inline int da_resize(size_t tp_size,void *array,size_t size);
+static inline int da_fake_pop(size_t tp_size,void *array);
+static inline int da_pop(size_t tp_size,void *array);
+static inline int da_clear(void *array);
 
-#define output(s,l) if(in_echo)write(out_fd,s,l)
-static void insert(const char *c,unsigned len);
-static void clean_show(size_t tpos);
-static void to_pos(size_t tpos);
-static size_t to_pos_next(size_t dpos,size_t tpos);
-static size_t to_pos_back(size_t dpos,size_t tpos);
-static int deal_keys(da_str *input_buffer,size_t *input_pos,unsigned char c);
-
-static inline int set_terminal_echo(int enable){
-    static struct termios original_termios;
-    static int is_saved=0;
-    struct termios new_termios;
-
-    if(!is_saved){
-        if(tcgetattr(in_fd,&original_termios)==-1){
-            return 1;
-        }
-        is_saved=1;
-    }
-
-    new_termios=original_termios;
-
-    if(!enable){
-        new_termios.c_lflag&=~(ECHO|ICANON|ECHOE|ECHOK|ECHONL);
-        new_termios.c_lflag|=TOSTOP;
-        new_termios.c_cc[VMIN]=1;
-        new_termios.c_cc[VTIME]=0;
-    }
-
-    if(tcsetattr(in_fd,TCSANOW,&new_termios)==-1){
-        return 1;
-    }
-
-    return 0;
-}
-
-void input_set_mode(unsigned umask){
-    in_echo=!(umask&IN_NO_ECHO);
-}
-void input_set_in(int fd){
-    in_fd=fd;
-}
-void input_set_out(int fd){
-    out_fd=fd;
-}
-
-char *input_readline(const char *echobuf){
-    char *str=NULL;
-    int ret=input(&str,echobuf);
-    if(ret==1||ret==-1){
-        free(str);
-        return NULL;
-    }
-    return str;
-}
-
-void input_add_history(const char *input_buffer){
-    size_t size=strlen(input_buffer)+1;
-    char *str=malloc(size);
-    if(!str){
-        input_log_err("input_add_history: malloc %zu bytes failed: %s\n",size,strerror(errno));
-        return ;
-    }
-    memcpy(str,input_buffer,size);
-    if(da_add(sizeof(char*),&history,&str)!=0){
-        free(str);
-        return ;
-    }
-    history_pos=history.size-1;
-}
-
-int input_basic(char **buf,const char *echobuf){
-    da_init(&input_buffer);
-    input_buffer.arr=*buf;
-
-    if(echobuf){
-        size_t len=strlen(echobuf)+1;
-        echo_to_buf(echobuf,len);
-        echo_buf_to_fd(out_fd);
-    }
-
-    char c=0;
-    while(1){
-        int ret=read(in_fd,&c,1);
-        if(ret==-1){
-            if(errno==EINTR){
-                continue;
-            }
-            da_add(sizeof(char),&input_buffer,"");
-            *buf=input_buffer.arr;
-            return -1;
-        }
-        if(c=='\n'){
-            da_add(sizeof(char),&input_buffer,"");
-            *buf=input_buffer.arr;
-            return 0;
-        }else if(ret==0){
-            da_add(sizeof(char),&input_buffer,"");
-            *buf=input_buffer.arr;
-            return 1;
-        }
-        da_add(sizeof(char),&input_buffer,&c);
-    }
-}
-int input(char **buf,const char *echobuf){
-    if(!isatty(in_fd)){
-        return input_basic(buf,echobuf);
-    }
-
-    da_init(&input_buffer);
-    input_buffer.arr=*buf;
-    input_pos=0;
-
-    if(echobuf){
-        echo_to_buf(echobuf,strlen(echobuf));
-        echo_buf_to_fd(out_fd);
-        size_t i=0;
-        echowidth=0;
-        while(echobuf[i]){
-            echowidth+=get_char_width(&echobuf[i]);
-            int cl=get_char_len(&echobuf[i]);
-            i+=cl>0?(size_t)cl:1;
-        }
-    }else{
-        echowidth=0;
-    }
-
-    set_terminal_echo(0);
-    int ret=0;
-    char c;
-
-    history_pos=history.size;
-
-    while(1){
-        ret=read(in_fd,&c,1);
-        if(ret==-1){
-            if(errno==EINTR){
-                continue;
-            }
-            break;
-        }
-        if(c==0x04||ret==0){
-            set_terminal_echo(1);
-            da_add(sizeof(char),&input_buffer,"");
-            *buf=input_buffer.arr;
-            return 1;
-        }
-
-        if(c=='\n'){
-            echo_to_buf("\n",1);
-            echo_buf_to_fd(out_fd);
-            if(!now_is_bufffer){
-                free(history.arr[history.size-1]);
-                da_pop(sizeof(char*),&history);
-            }
-            now_is_bufffer=1;
-
-            set_terminal_echo(1);
-            da_add(sizeof(char),&input_buffer,"");
-            *buf=input_buffer.arr;
-            return 0;
-        }else if(deal_keys(&input_buffer,&input_pos,c)==-1){
-
-            char mb[8]={c};
-            size_t i=1;
-            int cl;
-            while((cl=get_char_len(mb))<=0){
-                int rr=read(in_fd,&c,1);
-                if(rr<=0){
-                    break;
-                }
-                if(c=='\n'){
-
-                    echo_to_buf("\n",1);
-                    echo_buf_to_fd(out_fd);
-                    if(!now_is_bufffer){
-                        free(history.arr[history.size-1]);
-                        da_pop(sizeof(char*),&history);
-                    }
-                    now_is_bufffer=1;
-                    set_terminal_echo(1);
-                    da_add(sizeof(char),&input_buffer,"");
-                    *buf=input_buffer.arr;
-                    return 0;
-                }
-                if(i+1>=sizeof(mb)){
-                    break;
-                }
-                mb[i++]=c;
-            }
-            if(cl>0){
-                insert(mb,(unsigned)cl);
-            }
-        }
-    }
-
-    set_terminal_echo(1);
-    da_add(sizeof(char),&input_buffer,"");
-    *buf=input_buffer.arr;
-    return -1;
-}
+#endif
 
 #define IS_SHOWN(c) \
     (((c)>=0x20&&(c)<=127)||((c)<0))
@@ -332,72 +130,460 @@ int input(char **buf,const char *echobuf){
         ((char)c)<0\
     )
 
-int deal_keys(da_str *input_buffer,size_t *input_pos,unsigned char c){
-    char buf[16]={c};
-    char echo[16]={0};
-    size_t echo_i=0;
-    size_t j=0;
-    int ret=0;
-    for(size_t i=0;i<16;i++){
-        if(i!=0){
-            ret=read(in_fd,&buf[i],1);
-            if(ret<=0){
-                insert(echo,echo_i);
-                return 1;
+static inline int set_terminal_echo(int fd,int enable);
+static int input_readable(int fd);
+static int input_read_byte(input_buffer_t *buffer,int *out);
+static void input_nul(input_buffer_t *buffer);
+static int input_end(input_buffer_t *buffer,int ret);
+static int input_finish_line(input_buffer_t *buffer);
+static int input_normal_char(input_buffer_t *buffer,unsigned char c);
+static int input_deal_keys(input_buffer_t *buffer,unsigned char c);
+static size_t input_scan_keys(const input_key_config_t *cfg,size_t n,const char *buf,size_t i,int *any_prefix);
+static void input_insert_shown(input_buffer_t *buffer,const char *buf,size_t count);
+static int input_load_history(input_buffer_t *buffer,const char *line);
+
+static inline void input_output(input_buffer_t *buffer,const char *s,size_t l);
+static void input_echo_to_buf(input_buffer_t *buffer,const char *str,size_t size);
+static void input_echo_flush(input_buffer_t *buffer);
+
+static size_t input_next_char(const char *str,size_t pos,size_t size);
+static size_t input_last_char(const char *str,size_t pos);
+static size_t input_char_width(const char *c);
+static int input_char_len(const char *c);
+static size_t input_count_chars(const char *s,size_t size);
+
+static void input_clean_show(input_buffer_t *buffer,size_t tpos);
+static void input_to_pos(input_buffer_t *buffer,size_t tpos);
+static size_t input_to_pos_next(input_buffer_t *buffer,size_t dpos,size_t tpos);
+static size_t input_to_pos_back(input_buffer_t *buffer,size_t dpos,size_t tpos);
+
+/* 内置按键表：沿用原有 emacs 风格绑定；config 为 NULL 时使用 */
+static input_key_config_t input_default_keys[]={
+    {"\x01"     , input_to_start       },
+    {"\x02"     , input_to_start       },
+    {"\x06"     , input_to_end         },
+    {"\x08"     , input_backspace      },
+    {"\x0B"     , input_clear_right    },
+    {"\x17"     , input_clear_last_word},
+    {"\x1b[1;5C", input_next_word      },
+    {"\x1b[1;5D", input_last_word      },
+    {"\x1b[3~"  , input_delete         },
+    {"\x1b[A"   , input_last_history   },
+    {"\x1b[B"   , input_next_history   },
+    {"\x1b[C"   , input_right          },
+    {"\x1b[D"   , input_left           },
+    {"\x1b[F"   , input_to_end         },
+    {"\x1b[H"   , input_to_start       },
+    {"\x7f"     , input_backspace      }
+};
+static const size_t input_default_keys_size=sizeof(input_default_keys)/sizeof(input_key_config_t);
+
+int input_init(input_buffer_t *buffer){
+    if(!buffer){
+        input_log_err("input_init: buffer is NULL\n");
+        return -1;
+    }
+    memset(buffer,0,sizeof(*buffer));
+    buffer->in=0;
+    buffer->out=1;
+    buffer->echo=1;
+    buffer->auto_terminal=1;
+    buffer->now_is_buffer=1;
+    buffer->pending=-1;
+    return 0;
+}
+
+void input_clear(input_buffer_t *buffer){
+    if(!buffer){
+        input_log_err("input_clear: buffer is NULL\n");
+        return ;
+    }
+    da_clear(&buffer->data);
+    for(size_t i=0;i<buffer->history.size;i++){
+        free(buffer->history.arr[i]);
+    }
+    da_clear(&buffer->history);
+    free(buffer->echobuf);
+    input_init(buffer);
+}
+
+void input_set_mode(input_buffer_t *buffer,unsigned umask){
+    if(!buffer){
+        input_log_err("input_set_mode: buffer is NULL\n");
+        return ;
+    }
+    buffer->echo=!(umask&IN_NO_ECHO);
+    buffer->no_handle_char=!!(umask&IN_NO_HANDLE_CHAR);
+}
+
+/* 单槽保存原始终端设置：换 fd 时重新 tcgetattr，避免把 A 的设置恢复到 B 上 */
+static inline int set_terminal_echo(int fd,int enable){
+    static struct termios original_termios;
+    static int saved_fd=-1;
+    struct termios new_termios;
+
+    if(saved_fd!=fd){
+        if(tcgetattr(fd,&original_termios)==-1){
+            input_log_err("set_terminal_echo: tcgetattr failed: %s\n",strerror(errno));
+            return 1;
+        }
+        saved_fd=fd;
+    }
+
+    new_termios=original_termios;
+
+    if(!enable){
+        new_termios.c_lflag&=~(ECHO|ICANON|ECHOE|ECHOK|ECHONL);
+        new_termios.c_lflag|=TOSTOP;
+        new_termios.c_cc[VMIN]=1;
+        new_termios.c_cc[VTIME]=0;
+    }
+
+    if(tcsetattr(fd,TCSANOW,&new_termios)==-1){
+        input_log_err("set_terminal_echo: tcsetattr failed: %s\n",strerror(errno));
+        return 1;
+    }
+
+    return 0;
+}
+
+static int input_readable(int fd){
+    struct pollfd pfd;
+    pfd.fd=fd;
+    pfd.events=POLLIN;
+    pfd.revents=0;
+    int ret=poll(&pfd,1,0);
+    return ret>0&&(pfd.revents&(POLLIN|POLLHUP|POLLERR));
+}
+
+/* 取一个待处理字节：优先消费 pending，stream 模式无可读数据时返回 1。
+   返回 0 拿到字节(*out)、1 流暂停、2 EOF、-1 读错误 */
+static int input_read_byte(input_buffer_t *buffer,int *out){
+    if(buffer->pending>=0){
+        *out=buffer->pending;
+        buffer->pending=-1;
+        return 0;
+    }
+    if(buffer->stream&&!input_readable(buffer->in)){
+        return 1;
+    }
+    for(;;){
+        char ch;
+        int ret=read(buffer->in,&ch,1);
+        if(ret==-1){
+            if(errno==EINTR){
+                continue;
+            }
+            input_log_err("input_read_byte: read failed: %s\n",strerror(errno));
+            return -1;
+        }
+        if(ret==0){
+            return 2;
+        }
+        *out=(unsigned char)ch;
+        return 0;
+    }
+}
+
+/* 保证 arr[size] 处有 '\0'，不改变 size */
+static void input_nul(input_buffer_t *buffer){
+    if(buffer->data.size+1>=buffer->data.real){
+        if(da_resize(sizeof(char),&buffer->data,buffer->data.size+7)!=0){
+            return ;
+        }
+    }
+    buffer->data.arr[buffer->data.size]='\0';
+}
+
+static int input_end(input_buffer_t *buffer,int ret){
+    if(buffer->auto_terminal){
+        set_terminal_echo(buffer->in,1);
+    }
+    input_nul(buffer);
+    return ret;
+}
+
+static int input_finish_line(input_buffer_t *buffer){
+    input_echo_to_buf(buffer,"\n",1);
+    input_echo_flush(buffer);
+    if(!buffer->now_is_buffer){
+        free(buffer->history.arr[buffer->history.size-1]);
+        da_pop(sizeof(char*),&buffer->history);
+    }
+    buffer->now_is_buffer=1;
+    buffer->done=1;
+    return input_end(buffer,0);
+}
+
+int input_basic(input_buffer_t *buffer){
+    if(!buffer){
+        input_log_err("input_basic: buffer is NULL\n");
+        return -1;
+    }
+    buffer->data.size=0;
+    buffer->pos=0;
+    buffer->done=0;
+    buffer->pending=-1;
+
+    if(buffer->prompt){
+        input_output(buffer,buffer->prompt,strlen(buffer->prompt));
+    }
+
+    for(;;){
+        if(buffer->stream&&!input_readable(buffer->in)){
+            buffer->done=0;
+            input_nul(buffer);
+            return 0;
+        }
+        char c;
+        int ret=read(buffer->in,&c,1);
+        if(ret==-1){
+            if(errno==EINTR){
+                continue;
+            }
+            input_log_err("input_basic: read failed: %s\n",strerror(errno));
+            buffer->done=0;
+            input_nul(buffer);
+            return -1;
+        }
+        if(ret==0){
+            buffer->done=0;
+            input_nul(buffer);
+            return 1;
+        }
+        if(c=='\n'){
+            buffer->done=1;
+            input_nul(buffer);
+            return 0;
+        }
+        if(da_add(sizeof(char),&buffer->data,&c)!=0){
+            buffer->done=0;
+            input_nul(buffer);
+            return -1;
+        }
+    }
+}
+
+int input(input_buffer_t *buffer){
+    if(!buffer){
+        input_log_err("input: buffer is NULL\n");
+        return -1;
+    }
+    if(!isatty(buffer->in)){
+        return input_basic(buffer);
+    }
+
+    /* 重置行状态，保留历史与 echobuf 以便复用 */
+    buffer->data.size=0;
+    if(buffer->data.arr){
+        buffer->data.arr[0]='\0';
+    }
+    buffer->pos=0;
+    buffer->done=0;
+    buffer->pending=-1;
+    buffer->history_pos=buffer->history.size;
+    buffer->now_is_buffer=1;
+
+    if(!buffer->echobuf){
+        buffer->echobuf=malloc(ECHO_BUF_SIZE);
+        if(buffer->echobuf){
+            buffer->echobuf_size=ECHO_BUF_SIZE;
+        }else{
+            input_log_err("input: malloc %d bytes failed: %s\n",ECHO_BUF_SIZE,strerror(errno));
+            buffer->echobuf_size=0;
+        }
+    }
+    buffer->arrange_pos=0;
+
+    buffer->echowidth=0;
+    if(buffer->prompt){
+        input_echo_to_buf(buffer,buffer->prompt,strlen(buffer->prompt));
+        input_echo_flush(buffer);
+        size_t i=0;
+        while(buffer->prompt[i]){
+            buffer->echowidth+=input_char_width(&buffer->prompt[i]);
+            int cl=input_char_len(&buffer->prompt[i]);
+            i+=cl>0?(size_t)cl:1;
+        }
+    }
+
+    if(buffer->auto_terminal){
+        set_terminal_echo(buffer->in,0);
+    }
+
+    for(;;){
+        int c;
+        int sr=input_read_byte(buffer,&c);
+        if(sr==1){
+            buffer->done=0;
+            return input_end(buffer,0);
+        }
+        if(sr==2){
+            buffer->done=0;
+            return input_end(buffer,1);
+        }
+        if(sr==-1){
+            buffer->done=0;
+            return input_end(buffer,-1);
+        }
+
+        if(c==0x04){
+            buffer->done=0;
+            return input_end(buffer,1);
+        }
+        if(c=='\n'){
+            return input_finish_line(buffer);
+        }
+        if(buffer->no_handle_char){
+            char cc=(char)c;
+            input_insert(buffer,&cc,1);
+            continue;
+        }
+        if(input_deal_keys(buffer,(unsigned char)c)==-1){
+            int cr=input_normal_char(buffer,(unsigned char)c);
+            if(cr==1){
+                return input_finish_line(buffer);
+            }
+            if(cr==-1){
+                buffer->done=0;
+                return input_end(buffer,1);
+            }
+            if(cr==-2){
+                buffer->done=0;
+                return input_end(buffer,-1);
             }
         }
-        if(IS_SHOWN(buf[i])){
-            echo[echo_i++]=buf[i];
+    }
+}
+
+/* 处理一个普通字符（可能是多字节）：补齐后续字节直到能转成宽字符再插入。
+   返回 0 继续、1 遇到换行(整行结束)、-1 EOF、-2 读错误 */
+static int input_normal_char(input_buffer_t *buffer,unsigned char c){
+    char mb[8];
+    memset(mb,0,sizeof(mb));
+    mb[0]=(char)c;
+    size_t got=1;
+    int cl=input_char_len(mb);
+    while(cl<=0){
+        char ch;
+        int rr=read(buffer->in,&ch,1);
+        if(rr==0){
+            return -1;
         }
-        for(;j<key_config_size;j++){
-            if(i==key_config[j].len-1&&buf[i]==key_config[j].key[i]){
-                key_config[j].func();
-                return 0;
+        if(rr==-1){
+            if(errno==EINTR){
+                continue;
             }
-            if(i<key_config[j].len&&buf[i]<=key_config[j].key[i]){
-                break;
-            }
+            return -2;
         }
-        if(j==key_config_size||i>=key_config[j].len||buf[i]<key_config[j].key[i]){
-            if(echo_i){
-                echo_i--;
+        if(ch=='\n'){
+            return 1;
+        }
+        if(got+1>=sizeof(mb)){
+            break;
+        }
+        mb[got++]=ch;
+        cl=input_char_len(mb);
+    }
+    if(cl>0){
+        input_insert(buffer,mb,(size_t)cl);
+    }
+    return 0;
+}
+
+/* 扫描第 i 个字节的候选按键：返回完整命中的下标（无则 n），
+   并用 *any_prefix 报告是否还有可继续延伸的前缀 */
+static size_t input_scan_keys(const input_key_config_t *cfg,size_t n,const char *buf,size_t i,int *any_prefix){
+    *any_prefix=0;
+    for(size_t j=0;j<n;j++){
+        size_t len=strlen(cfg[j].key);
+        if(i<len&&(unsigned char)cfg[j].key[i]==(unsigned char)buf[i]){
+            if(i==len-1){
+                return j;
             }
-            insert(echo,echo_i);
+            *any_prefix=1;
+        }
+    }
+    return n;
+}
+
+/* 按键分发：逐字节收窄候选按键。
+   返回 0 命中并执行了回调、1 已把若干字节当文本插入、-1 首字节不是任何按键前缀 */
+static int input_deal_keys(input_buffer_t *buffer,unsigned char c){
+    const input_key_config_t *cfg=buffer->config?buffer->config:input_default_keys;
+    size_t n=buffer->config?buffer->config_size:input_default_keys_size;
+    char buf[16];
+    size_t i=0;
+    buf[i]=(char)c;
+    for(;;){
+        int any_prefix=0;
+        size_t matched=input_scan_keys(cfg,n,buf,i,&any_prefix);
+        if(matched<n){
+            cfg[matched].func(buffer);
+            return 0;
+        }
+        if(!any_prefix){
+            /* buf[i] 不属于任何序列：插入此前收集的可打印字节，
+               当前字节退回 pending，交主循环重新处理，避免丢字节 */
+            input_insert_shown(buffer,buf,i);
+            if(i>0){
+                buffer->pending=(unsigned char)buf[i];
+            }
             return i==0?-1:1;
         }
+        if(i+1>=sizeof(buf)){
+            input_insert_shown(buffer,buf,i+1);
+            return 1;
+        }
+        char ch;
+        int ret=read(buffer->in,&ch,1);
+        if(ret<=0){
+            input_insert_shown(buffer,buf,i+1);
+            return 1;
+        }
+        i++;
+        buf[i]=ch;
     }
-    if(echo_i){
-        echo_i--;
-    }
-    insert(echo,echo_i);
-    return 1;
 }
 
-size_t next_char(const char *str,size_t input_pos,size_t size){
+static void input_insert_shown(input_buffer_t *buffer,const char *buf,size_t count){
+    char echo[16];
+    size_t n=0;
+    for(size_t k=0;k<count;k++){
+        if(IS_SHOWN(buf[k])){
+            echo[n++]=buf[k];
+        }
+    }
+    if(n){
+        input_insert(buffer,echo,n);
+    }
+}
+
+static size_t input_next_char(const char *str,size_t pos,size_t size){
+    if(pos>=size){
+        return pos;
+    }
     wchar_t wc;
-    if(input_pos>=size){
-        return input_pos;
-    }
-    int r=mbtowc(&wc,str+input_pos,size-input_pos);
+    int r=mbtowc(&wc,str+pos,size-pos);
     if(r<=0){
-        return input_pos+1;
+        return pos+1;
     }
-    return input_pos+r;
+    return pos+r;
 }
 
-size_t last_char(const char *str,size_t input_pos){
-    if(!input_pos){
+static size_t input_last_char(const char *str,size_t pos){
+    if(!pos){
         return 0;
     }
     wchar_t wc;
     size_t i=1;
-    while(input_pos-i&&mbtowc(&wc,str+input_pos-i,MB_CUR_MAX)<0){
+    while(pos-i&&mbtowc(&wc,str+pos-i,MB_CUR_MAX)<0){
         i++;
     }
-    return input_pos-i;
+    return pos-i;
 }
 
-size_t get_char_width(const char *c){
+static size_t input_char_width(const char *c){
     wchar_t wc;
     int r=mbtowc(&wc,c,MB_CUR_MAX);
     if(r<0){
@@ -407,443 +593,507 @@ size_t get_char_width(const char *c){
     return w<0?0:(size_t)w;
 }
 
-int get_char_len(const char *c){
+static int input_char_len(const char *c){
     wchar_t wc;
-    int r=mbtowc(&wc,c,MB_CUR_MAX);
-    return r;
+    return mbtowc(&wc,c,MB_CUR_MAX);
 }
 
-void insert(const char *c,unsigned len){
+static size_t input_count_chars(const char *s,size_t size){
+    size_t n=0,pos=0;
+    while(pos<size){
+        pos=input_next_char(s,pos,size);
+        n++;
+    }
+    return n;
+}
 
-    if(input_buffer.size+len+6>=input_buffer.real){
-        if(da_resize(sizeof(char),&input_buffer,input_buffer.size+len+1+6)!=0){
+void input_insert(input_buffer_t *buffer,const char *c,size_t len){
+    if(!buffer||!c||!len){
+        return ;
+    }
+    if(buffer->limit){
+        size_t cur=buffer->limit_count?input_count_chars(buffer->data.arr,buffer->data.size):buffer->data.size;
+        size_t add=buffer->limit_count?input_count_chars(c,len):len;
+        if(cur+add>buffer->limit){
             return ;
         }
     }
-    memmove(input_buffer.arr+input_pos+len,input_buffer.arr+input_pos,input_buffer.size-input_pos);
-    memcpy(input_buffer.arr+input_pos,c,len);
-    input_buffer.size+=len;
-    input_buffer.arr[input_buffer.size]='\0';
-    size_t i=0;
-    output(input_buffer.arr+input_pos,input_buffer.size-input_pos);
-    size_t dpos=input_pos;
-    while(i<len){
-        dpos=next_char(input_buffer.arr,dpos,input_buffer.size);
-        int cl=get_char_len(&c[i]);
-        i+=cl>0?(size_t)cl:1;
+    if(buffer->data.size+len+1>=buffer->data.real){
+        if(da_resize(sizeof(char),&buffer->data,buffer->data.size+len+7)!=0){
+            return ;
+        }
     }
-    input_pos=input_buffer.size;
-    to_pos(dpos);
+    memmove(buffer->data.arr+buffer->pos+len,buffer->data.arr+buffer->pos,buffer->data.size-buffer->pos);
+    memcpy(buffer->data.arr+buffer->pos,c,len);
+    buffer->data.size+=len;
+    buffer->data.arr[buffer->data.size]='\0';
+    input_output(buffer,buffer->data.arr+buffer->pos,buffer->data.size-buffer->pos);
+    size_t dpos=buffer->pos+len;
+    buffer->pos=buffer->data.size;
+    input_to_pos(buffer,dpos);
 }
 
-void clean_show(size_t tpos){
-    size_t dpos=input_pos;
+static void input_clean_show(input_buffer_t *buffer,size_t tpos){
+    size_t dpos=buffer->pos;
     size_t cnt=0,width=0;
-    while(dpos<input_buffer.size){
-        width=get_char_width(&input_buffer.arr[dpos]);
-        echo_to_buf("  ",width);
-        dpos=next_char(input_buffer.arr,dpos,input_buffer.size);
+    while(dpos<buffer->data.size){
+        width=input_char_width(&buffer->data.arr[dpos]);
+        input_echo_to_buf(buffer,"  ",width);
+        dpos=input_next_char(buffer->data.arr,dpos,buffer->data.size);
         cnt+=width;
     }
     while(cnt){
-        echo_to_buf("\b",1);
+        input_echo_to_buf(buffer,"\b",1);
         cnt--;
     }
-    if(tpos<input_pos){
-        dpos=input_pos;
-        if(dpos==input_buffer.size){
-            echo_to_buf("\b \b",3);
-            dpos=last_char(input_buffer.arr,dpos);
+    if(tpos<buffer->pos){
+        dpos=buffer->pos;
+        if(dpos==buffer->data.size){
+            input_echo_to_buf(buffer,"\b \b",3);
+            dpos=input_last_char(buffer->data.arr,dpos);
         }
         while(dpos>tpos){
-            width=get_char_width(&input_buffer.arr[dpos]);
-            echo_to_buf("\b\b",width);
-            echo_to_buf("  ",width);
-            echo_to_buf("\b\b",width);
-            dpos=last_char(input_buffer.arr,dpos);
+            width=input_char_width(&buffer->data.arr[dpos]);
+            input_echo_to_buf(buffer,"\b\b",width);
+            input_echo_to_buf(buffer,"  ",width);
+            input_echo_to_buf(buffer,"\b\b",width);
+            dpos=input_last_char(buffer->data.arr,dpos);
         }
-        input_pos=tpos;
+        buffer->pos=tpos;
     }
-    echo_buf_to_fd(STDOUT_FILENO);
-
+    input_echo_flush(buffer);
 }
 
-void to_pos(size_t tpos){
-    if(tpos>input_pos){
-        input_pos=to_pos_next(input_pos,tpos);
-    }else if(tpos<input_pos){
-        input_pos=to_pos_back(input_pos,tpos);
+static void input_to_pos(input_buffer_t *buffer,size_t tpos){
+    if(tpos>buffer->pos){
+        buffer->pos=input_to_pos_next(buffer,buffer->pos,tpos);
+    }else if(tpos<buffer->pos){
+        buffer->pos=input_to_pos_back(buffer,buffer->pos,tpos);
     }
-    echo_buf_to_fd(STDOUT_FILENO);
+    input_echo_flush(buffer);
 }
 
-size_t to_pos_next(size_t dpos,size_t tpos){
+static size_t input_to_pos_next(input_buffer_t *buffer,size_t dpos,size_t tpos){
     while(dpos<tpos){
-        if(input_buffer.arr[dpos]=='\n'){
-            echo_to_buf("\n\r",2);
+        if(buffer->data.arr[dpos]=='\n'){
+            input_echo_to_buf(buffer,"\n\r",2);
         }else{
-            echo_to_buf("\033[C\033[C",3*get_char_width(&input_buffer.arr[dpos]));
+            input_echo_to_buf(buffer,"\033[C\033[C",3*input_char_width(&buffer->data.arr[dpos]));
         }
-        dpos=next_char(input_buffer.arr,dpos,input_buffer.size);
+        dpos=input_next_char(buffer->data.arr,dpos,buffer->data.size);
     }
     return dpos;
 }
-size_t to_pos_back(size_t dpos,size_t tpos){
+
+static size_t input_to_pos_back(input_buffer_t *buffer,size_t dpos,size_t tpos){
     while(dpos>tpos){
-        dpos=last_char(input_buffer.arr,dpos);
-        if(input_buffer.arr[dpos]=='\n'){
-            echo_to_buf("\033[A\r",4);
+        dpos=input_last_char(buffer->data.arr,dpos);
+        if(buffer->data.arr[dpos]=='\n'){
+            input_echo_to_buf(buffer,"\033[A\r",4);
             size_t i=dpos;
             size_t width=0;
-            while(input_buffer.arr[i]!='\n'&&i){
-                i=last_char(input_buffer.arr,i);
-                width+=get_char_width(&input_buffer.arr[i]);
+            while(buffer->data.arr[i]!='\n'&&i){
+                i=input_last_char(buffer->data.arr,i);
+                width+=input_char_width(&buffer->data.arr[i]);
             }
             if(i==0){
-                width+=echowidth;
+                width+=buffer->echowidth;
             }
-            for(size_t i=0;i<width;i++){
-                echo_to_buf("\033[C",3);
+            for(size_t k=0;k<width;k++){
+                input_echo_to_buf(buffer,"\033[C",3);
             }
         }else{
-            echo_to_buf("\033[D\033[D",3*get_char_width(&input_buffer.arr[dpos]));
+            input_echo_to_buf(buffer,"\033[D\033[D",3*input_char_width(&buffer->data.arr[dpos]));
         }
     }
     return dpos;
 }
 
-void backspace(){
-    if(!input_pos){
+void input_backspace(input_buffer_t *buffer){
+    if(!buffer->pos){
         return ;
     }
-    size_t dpos=last_char(input_buffer.arr,input_pos),opos=input_pos;
-    to_pos(dpos);
-    clean_show(input_pos);
-    memmove(input_buffer.arr+dpos,input_buffer.arr+opos,input_buffer.size-opos);
-    input_buffer.size-=opos-dpos;
-    input_buffer.arr[input_buffer.size]='\0';
-    output(input_buffer.arr+input_pos,input_buffer.size-input_pos);
-    input_pos=input_buffer.size;
-    to_pos(dpos);
-    return ;
+    size_t dpos=input_last_char(buffer->data.arr,buffer->pos),opos=buffer->pos;
+    input_to_pos(buffer,dpos);
+    input_clean_show(buffer,buffer->pos);
+    memmove(buffer->data.arr+dpos,buffer->data.arr+opos,buffer->data.size-opos);
+    buffer->data.size-=opos-dpos;
+    buffer->data.arr[buffer->data.size]='\0';
+    input_output(buffer,buffer->data.arr+buffer->pos,buffer->data.size-buffer->pos);
+    buffer->pos=buffer->data.size;
+    input_to_pos(buffer,dpos);
 }
 
-void delete(){
-    if(input_pos>=input_buffer.size){
+void input_delete(input_buffer_t *buffer){
+    if(buffer->pos>=buffer->data.size){
         return ;
     }
-
-    size_t dpos=next_char(input_buffer.arr,input_pos,input_buffer.size);
-    if(input_pos==input_buffer.size-1){
-        clean_show(input_pos);
-        input_buffer.size-=dpos-input_pos;
-        input_buffer.arr[input_buffer.size]='\0';
+    size_t dpos=input_next_char(buffer->data.arr,buffer->pos,buffer->data.size);
+    if(buffer->pos==buffer->data.size-1){
+        input_clean_show(buffer,buffer->pos);
+        buffer->data.size-=dpos-buffer->pos;
+        buffer->data.arr[buffer->data.size]='\0';
         return ;
     }
-
-    clean_show(input_pos);
-    memmove(input_buffer.arr+input_pos,input_buffer.arr+dpos,input_buffer.size-dpos);
-    input_buffer.size-=dpos-input_pos;
-    input_buffer.arr[input_buffer.size]='\0';
-
-    output(input_buffer.arr+input_pos,input_buffer.size-input_pos);
-
-    dpos=input_pos;
-    input_pos=input_buffer.size;
-    to_pos(dpos);
-
-    return ;
+    input_clean_show(buffer,buffer->pos);
+    memmove(buffer->data.arr+buffer->pos,buffer->data.arr+dpos,buffer->data.size-dpos);
+    buffer->data.size-=dpos-buffer->pos;
+    buffer->data.arr[buffer->data.size]='\0';
+    input_output(buffer,buffer->data.arr+buffer->pos,buffer->data.size-buffer->pos);
+    dpos=buffer->pos;
+    buffer->pos=buffer->data.size;
+    input_to_pos(buffer,dpos);
 }
 
-void left(){
-    if(!input_pos){
+void input_left(input_buffer_t *buffer){
+    if(!buffer->pos){
         return ;
     }
-    size_t dpos=last_char(input_buffer.arr,input_pos);
-    output("\033[D\033[D",3*get_char_width(&input_buffer.arr[dpos]));
-    input_pos=dpos;
-    return ;
+    size_t dpos=input_last_char(buffer->data.arr,buffer->pos);
+    input_output(buffer,"\033[D\033[D",3*input_char_width(&buffer->data.arr[dpos]));
+    buffer->pos=dpos;
 }
 
-void right(){
-    if(input_pos>=input_buffer.size){
+void input_right(input_buffer_t *buffer){
+    if(buffer->pos>=buffer->data.size){
         return ;
     }
-    size_t dpos=next_char(input_buffer.arr,input_pos,input_buffer.size);
-    output("\033[C\033[C",3*get_char_width(&input_buffer.arr[input_pos]));
-    input_pos=dpos;
-    return ;
+    size_t dpos=input_next_char(buffer->data.arr,buffer->pos,buffer->data.size);
+    input_output(buffer,"\033[C\033[C",3*input_char_width(&buffer->data.arr[buffer->pos]));
+    buffer->pos=dpos;
 }
 
-void to_start(){
-    to_pos(0);
-    return ;
+void input_to_start(input_buffer_t *buffer){
+    input_to_pos(buffer,0);
 }
 
-void to_end(){
-    to_pos(input_buffer.size);
-    return ;
+void input_to_end(input_buffer_t *buffer){
+    input_to_pos(buffer,buffer->data.size);
 }
 
-void last_word(){
-    if(!input_pos){
+void input_last_word(input_buffer_t *buffer){
+    if(!buffer->pos){
         return ;
     }
-    size_t dpos=last_char(input_buffer.arr,input_pos);
-    int legal=IS_LEGAL(input_buffer.arr[dpos]);
+    size_t dpos=input_last_char(buffer->data.arr,buffer->pos);
+    int legal=IS_LEGAL(buffer->data.arr[dpos]);
     if(!legal){
-        while(dpos&&!IS_LEGAL(input_buffer.arr[dpos])){
-            dpos=last_char(input_buffer.arr,dpos);
+        while(dpos&&!IS_LEGAL(buffer->data.arr[dpos])){
+            dpos=input_last_char(buffer->data.arr,dpos);
         }
     }
-    while(dpos&&IS_LEGAL(input_buffer.arr[dpos])){
-        dpos=last_char(input_buffer.arr,dpos);
+    while(dpos&&IS_LEGAL(buffer->data.arr[dpos])){
+        dpos=input_last_char(buffer->data.arr,dpos);
     }
-    if(!IS_LEGAL(input_buffer.arr[dpos])){
-        dpos=next_char(input_buffer.arr,dpos,input_buffer.size);
+    if(!IS_LEGAL(buffer->data.arr[dpos])){
+        dpos=input_next_char(buffer->data.arr,dpos,buffer->data.size);
     }
-    to_pos(dpos);
-    return ;
+    input_to_pos(buffer,dpos);
 }
 
-void next_word(){
-    if(input_pos>=input_buffer.size){
+void input_next_word(input_buffer_t *buffer){
+    if(buffer->pos>=buffer->data.size){
         return ;
     }
-    int legal=IS_LEGAL(input_buffer.arr[input_pos]);
-    size_t dpos=input_pos;
+    int legal=IS_LEGAL(buffer->data.arr[buffer->pos]);
+    size_t dpos=buffer->pos;
     if(!legal){
-        while(dpos<input_buffer.size&&!IS_LEGAL(input_buffer.arr[dpos])){
-            dpos=next_char(input_buffer.arr,dpos,input_buffer.size);
+        while(dpos<buffer->data.size&&!IS_LEGAL(buffer->data.arr[dpos])){
+            dpos=input_next_char(buffer->data.arr,dpos,buffer->data.size);
         }
     }
-    while(dpos<input_buffer.size&&IS_LEGAL(input_buffer.arr[dpos])){
-        dpos=next_char(input_buffer.arr,dpos,input_buffer.size);
+    while(dpos<buffer->data.size&&IS_LEGAL(buffer->data.arr[dpos])){
+        dpos=input_next_char(buffer->data.arr,dpos,buffer->data.size);
     }
-    to_pos(dpos);
-    return ;
+    input_to_pos(buffer,dpos);
 }
 
-void clear_left(){
-    while(input_pos){
-        backspace();
+void input_clear_left(input_buffer_t *buffer){
+    while(buffer->pos){
+        input_backspace(buffer);
     }
-    return ;
 }
 
-void clear_right(){
-    while(input_pos!=input_buffer.size){
-        delete();
+void input_clear_right(input_buffer_t *buffer){
+    while(buffer->pos!=buffer->data.size){
+        input_delete(buffer);
     }
-    return ;
 }
 
-void clear_last_word(){
-    if(!input_pos){
+void input_clear_last_word(input_buffer_t *buffer){
+    if(!buffer->pos){
         return ;
     }
-    size_t dpos=last_char(input_buffer.arr,input_pos);
-    int legal=IS_LEGAL(input_buffer.arr[dpos]);
+    size_t dpos=input_last_char(buffer->data.arr,buffer->pos);
+    int legal=IS_LEGAL(buffer->data.arr[dpos]);
     if(!legal){
-        while(dpos&&!IS_LEGAL(input_buffer.arr[dpos])){
-            dpos=last_char(input_buffer.arr,dpos);
+        while(dpos&&!IS_LEGAL(buffer->data.arr[dpos])){
+            dpos=input_last_char(buffer->data.arr,dpos);
         }
     }
-    while(dpos&&IS_LEGAL(input_buffer.arr[dpos])){
-        dpos=last_char(input_buffer.arr,dpos);
+    while(dpos&&IS_LEGAL(buffer->data.arr[dpos])){
+        dpos=input_last_char(buffer->data.arr,dpos);
     }
-    if(!IS_LEGAL(input_buffer.arr[dpos])){
-        dpos=next_char(input_buffer.arr,dpos,input_buffer.size);
+    if(!IS_LEGAL(buffer->data.arr[dpos])){
+        dpos=input_next_char(buffer->data.arr,dpos,buffer->data.size);
     }
-    size_t opos=input_pos;
-    to_pos(dpos);
-    clean_show(input_pos);
-    memmove(input_buffer.arr+dpos,input_buffer.arr+opos,input_buffer.size-opos);
-    input_buffer.size-=opos-dpos;
-    input_buffer.arr[input_buffer.size]='\0';
-    output(input_buffer.arr,input_buffer.size-input_pos);
-    input_pos=input_buffer.size;
-    to_pos(dpos);
-    return ;
+    size_t opos=buffer->pos;
+    input_to_pos(buffer,dpos);
+    input_clean_show(buffer,buffer->pos);
+    memmove(buffer->data.arr+dpos,buffer->data.arr+opos,buffer->data.size-opos);
+    buffer->data.size-=opos-dpos;
+    buffer->data.arr[buffer->data.size]='\0';
+    input_output(buffer,buffer->data.arr,buffer->data.size-buffer->pos);
+    buffer->pos=buffer->data.size;
+    input_to_pos(buffer,dpos);
 }
 
-void last_history(){
-    if(!history_pos){
+/* 用 realloc 载入历史行，失败时保留原内容，不像旧实现那样先清空再 malloc */
+static int input_load_history(input_buffer_t *buffer,const char *line){
+    size_t len=strlen(line);
+    if(da_resize(sizeof(char),&buffer->data,len+7)!=0){
+        return 127;
+    }
+    memcpy(buffer->data.arr,line,len);
+    buffer->data.arr[len]='\0';
+    buffer->data.size=len;
+    buffer->pos=len;
+    return 0;
+}
+
+void input_last_history(input_buffer_t *buffer){
+    if(!buffer->history_pos){
         return ;
     }
-
-    clean_show(0);
-
-    if(now_is_bufffer){
-        char *p=malloc(sizeof(char)*(input_buffer.size+1));
+    input_clean_show(buffer,0);
+    if(buffer->now_is_buffer){
+        size_t size=buffer->data.size+1;
+        char *p=malloc(size);
         if(!p){
-            input_log_err("last_history: malloc %zu bytes failed: %s\n",(size_t)(sizeof(char)*(input_buffer.size+1)),strerror(errno));
+            input_log_err("input_last_history: malloc %zu bytes failed: %s\n",size,strerror(errno));
             return ;
         }
-        if(input_buffer.size){
-            memcpy(p,input_buffer.arr,input_buffer.size);
+        if(buffer->data.size){
+            memcpy(p,buffer->data.arr,buffer->data.size);
         }
-        p[input_buffer.size]='\0';
-        if(da_add(sizeof(char*),&history,&p)!=0){
+        p[buffer->data.size]='\0';
+        if(da_add(sizeof(char*),&buffer->history,&p)!=0){
             free(p);
             return ;
         }
-        now_is_bufffer=0;
+        buffer->now_is_buffer=0;
     }
-    history_pos--;
-    da_clear(&input_buffer);
-    input_buffer.size=strlen(history.arr[history_pos]);
-    input_buffer.arr=malloc(input_buffer.size+7);
-    if(!input_buffer.arr){
-        input_log_err("last_history: malloc %zu bytes failed: %s\n",(size_t)(input_buffer.size+7),strerror(errno));
-        input_buffer.size=0;
-        input_buffer.real=0;
-        input_pos=0;
+    buffer->history_pos--;
+    if(input_load_history(buffer,buffer->history.arr[buffer->history_pos])!=0){
         return ;
     }
-    memcpy(input_buffer.arr,history.arr[history_pos],input_buffer.size);
-    input_buffer.arr[input_buffer.size]='\0';
-    input_buffer.real=input_buffer.size+7;
-    input_pos=input_buffer.size;
-
-    output(input_buffer.arr,input_buffer.size);
-    return ;
+    input_output(buffer,buffer->data.arr,buffer->data.size);
 }
 
-void next_history(){
-    if(!history.size||history_pos>=history.size-1){
+void input_next_history(input_buffer_t *buffer){
+    if(!buffer->history.size||buffer->history_pos>=buffer->history.size-1){
         return ;
     }
-
-    clean_show(0);
-
-    history_pos++;
-    da_clear(&input_buffer);
-    input_buffer.size=strlen(history.arr[history_pos]);
-    input_buffer.arr=malloc(input_buffer.size+7);
-    if(!input_buffer.arr){
-        input_log_err("next_history: malloc %zu bytes failed: %s\n",(size_t)(input_buffer.size+7),strerror(errno));
-        input_buffer.size=0;
-        input_buffer.real=0;
-        input_pos=0;
+    input_clean_show(buffer,0);
+    buffer->history_pos++;
+    if(input_load_history(buffer,buffer->history.arr[buffer->history_pos])!=0){
         return ;
     }
-    memcpy(input_buffer.arr,history.arr[history_pos],input_buffer.size);
-    input_buffer.arr[input_buffer.size]='\0';
-    input_buffer.real=input_buffer.size+7;
-    input_pos=input_buffer.size;
-    if(history_pos==history.size-1){
-        free(history.arr[history.size-1]);
-        da_pop(sizeof(char*),&history);
-        now_is_bufffer=1;
+    if(buffer->history_pos==buffer->history.size-1){
+        free(buffer->history.arr[buffer->history.size-1]);
+        da_pop(sizeof(char*),&buffer->history);
+        buffer->now_is_buffer=1;
     }
-
-    output(input_buffer.arr,input_buffer.size);
-    return ;
+    input_output(buffer,buffer->data.arr,buffer->data.size);
 }
 
-void echo_to_buf(const char *str,size_t size){
-    if(!in_echo){
+void input_add_history(input_buffer_t *buffer,const char *line){
+    if(!buffer||!line){
+        input_log_err("input_add_history: buffer or line is NULL\n");
         return ;
     }
+    size_t size=strlen(line)+1;
+    char *str=malloc(size);
+    if(!str){
+        input_log_err("input_add_history: malloc %zu bytes failed: %s\n",size,strerror(errno));
+        return ;
+    }
+    memcpy(str,line,size);
+    if(da_add(sizeof(char*),&buffer->history,&str)!=0){
+        free(str);
+        return ;
+    }
+    buffer->history_pos=buffer->history.size;
+}
 
-    if(size>=ECHO_BUF_SIZE){
-        echo_buf_to_fd(out_fd);
-        write(out_fd,str,size);
-    }else if(echobufsiz+size>=ECHO_BUF_SIZE){
-        echo_buf_to_fd(out_fd);
-        memcpy(echobuf,str,size);
-        echobufsiz+=size;
+static inline void input_output(input_buffer_t *buffer,const char *s,size_t l){
+    if(!buffer->echo||!l){
+        return ;
+    }
+    if(write(buffer->out,s,l)<0){
+        input_log_err("input_output: write failed: %s\n",strerror(errno));
+    }
+}
+
+static void input_echo_to_buf(input_buffer_t *buffer,const char *str,size_t size){
+    if(!buffer->echo||!size){
+        return ;
+    }
+    if(!buffer->echobuf||!buffer->echobuf_size){
+        input_output(buffer,str,size);
+        return ;
+    }
+    if(size>=buffer->echobuf_size){
+        input_echo_flush(buffer);
+        input_output(buffer,str,size);
+    }else if(buffer->arrange_pos+size>=buffer->echobuf_size){
+        input_echo_flush(buffer);
+        memcpy(buffer->echobuf+buffer->arrange_pos,str,size);
+        buffer->arrange_pos+=size;
     }else{
-        memcpy(echobuf+echobufsiz,str,size);
-        echobufsiz+=size;
+        memcpy(buffer->echobuf+buffer->arrange_pos,str,size);
+        buffer->arrange_pos+=size;
     }
 }
 
-void echo_buf_to_fd(int fd){
-    if(!in_echo){
+static void input_echo_flush(input_buffer_t *buffer){
+    if(!buffer->arrange_pos){
         return ;
     }
-
-    write(out_fd,echobuf,echobufsiz);
-    echobufsiz=0;
+    input_output(buffer,buffer->echobuf,buffer->arrange_pos);
+    buffer->arrange_pos=0;
 }
+
+#ifdef INPUT_READLINE_COMPAT
+
+input_buffer_t input_readline_buffer;
+static int input_readline_ready=0;
+
+static void input_readline_prepare(void){
+    if(!input_readline_ready){
+        input_init(&input_readline_buffer);
+        input_readline_ready=1;
+    }
+}
+
+char *readline(const char *prompt){
+    input_readline_prepare();
+    input_readline_buffer.prompt=prompt;
+    int ret=input(&input_readline_buffer);
+    if(ret!=0){
+        da_clear(&input_readline_buffer.data);
+        return NULL;
+    }
+    /* 把行内存交给调用者 free，缓冲区只保留历史与 echobuf 供下次复用 */
+    char *line=input_readline_buffer.data.arr;
+    input_readline_buffer.data.arr=NULL;
+    input_readline_buffer.data.size=0;
+    input_readline_buffer.data.real=0;
+    return line;
+}
+
+void add_history(const char *line){
+    input_readline_prepare();
+    input_add_history(&input_readline_buffer,line);
+}
+
+#endif
 
 #ifndef DARRAY_H
 
-int da_init(void *array){
-    memset(array,0,sizeof(darray_t(void)));
-    return 0;
+/* 动态数组头：不直接按具体元素类型去别名访问调用方的数组头，
+   而是用 memcpy 读写，避免 -O2/-O3 下严格别名优化导致的错误。 */
+typedef struct {
+    void *arr;
+    size_t size;
+    size_t real;
+}da_generic_t;
+
+static void da_load_header(const void *array,da_generic_t *header){
+    memcpy(header,array,sizeof(*header));
+}
+static void da_store_header(void *array,const da_generic_t *header){
+    memcpy(array,header,sizeof(*header));
 }
 
-int da_add(size_t tp_size,void *array,const void *buf){
-    darray_t(void) *arr=array;
-    if(arr->size+1>=arr->real){
-        void *p=realloc(arr->arr,(arr->real*3/2+1)*tp_size);
+static inline int da_add(size_t tp_size,void *array,const void *buf){
+    da_generic_t header;
+    da_load_header(array,&header);
+    if(header.size+1>=header.real){
+        size_t real=header.real*3/2+1;
+        void *p=realloc(header.arr,real*tp_size);
         if(!p){
-            input_log_err("da_add: realloc %zu bytes failed: %s\n",(size_t)((arr->real*3/2+1)*tp_size),strerror(errno));
+            input_log_err("da_add: realloc %zu bytes failed: %s\n",real*tp_size,strerror(errno));
             return 127;
         }
-        arr->arr=p;
-        arr->real=arr->real*3/2+1;
+        header.arr=p;
+        header.real=real;
     }
-    memcpy(arr->arr+arr->size*tp_size,buf,tp_size);
-    arr->size++;
+    memcpy((char *)header.arr+header.size*tp_size,buf,tp_size);
+    header.size++;
+    da_store_header(array,&header);
     return 0;
 }
 
-int da_resize(size_t tp_size,void *array,size_t size){
-    darray_t(void) *arr=array;
-    void *p=realloc(arr->arr,size*tp_size);
+static inline int da_resize(size_t tp_size,void *array,size_t size){
+    da_generic_t header;
+    da_load_header(array,&header);
+    void *p=realloc(header.arr,size*tp_size);
     if(!p){
-        input_log_err("da_resize: realloc %zu bytes failed: %s\n",(size_t)(size*tp_size),strerror(errno));
+        input_log_err("da_resize: realloc %zu bytes failed: %s\n",size*tp_size,strerror(errno));
         return 127;
     }
-    arr->arr=p;
-    arr->real=size;
-    if(arr->real<arr->size){
-        arr->size=arr->real;
+    header.arr=p;
+    header.real=size;
+    if(header.real<header.size){
+        header.size=header.real;
     }
+    da_store_header(array,&header);
     return 0;
 }
 
-int da_fake_pop(size_t tp_size,void *array){
-    darray_t(void) *arr=array;
-    if(arr->size<arr->real/2){
-        void *p=realloc(arr->arr,arr->real/2*tp_size);
+static inline int da_fake_pop(size_t tp_size,void *array){
+    da_generic_t header;
+    da_load_header(array,&header);
+    if(header.size<header.real/2){
+        void *p=realloc(header.arr,header.real/2*tp_size);
         if(p){
-            arr->arr=p;
-            arr->real/=2;
+            header.arr=p;
+            header.real/=2;
+            da_store_header(array,&header);
         }else{
-            input_log_err("da_fake_pop: realloc %zu bytes failed: %s\n",(size_t)(arr->real/2*tp_size),strerror(errno));
+            input_log_err("da_fake_pop: realloc %zu bytes failed: %s\n",header.real/2*tp_size,strerror(errno));
         }
     }
     return 0;
 }
 
-int da_pop(size_t tp_size,void *array){
-    darray_t(void) *arr=array;
-    if(!arr->size){
+static inline int da_pop(size_t tp_size,void *array){
+    da_generic_t header;
+    da_load_header(array,&header);
+    if(!header.size){
         return 0;
     }
-    arr->size--;
+    header.size--;
+    da_store_header(array,&header);
     return da_fake_pop(tp_size,array);
 }
 
-int da_clear(void *array){
-    darray_t(void) *arr=array;
-    free(arr->arr);
-    memset(arr,0,sizeof(darray_t(void)));
+static inline int da_clear(void *array){
+    da_generic_t header;
+    da_load_header(array,&header);
+    free(header.arr);
+    memset(array,0,sizeof(da_generic_t));
     return 0;
 }
 
 #endif
 
-#undef output
 #undef IS_SHOWN
 #undef IS_LEGAL
 
 #ifdef UNDEF_ECHO_BUF_SIZE
+#undef ECHO_BUF_SIZE
 #undef UNDEF_ECHO_BUF_SIZE
 #endif
 

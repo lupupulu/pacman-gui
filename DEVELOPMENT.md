@@ -121,6 +121,7 @@ src/sdlgui/
   fontlookup.c/.h   字体族名 -> 字体文件（macOS CoreText / Linux fontconfig）
   sdlgui_i18n.h     本地化入口
 src/CDS/       单头文件配置/TOML 解析库
+src/CDS/cds.c  CDS 的唯一实现单元（DARRAY_/CONFC_/INPUT_IMPLEMENTATION）
 packaging/macos/Info.plist   macOS 应用包信息
 build/pacman_pixel_font.c    构建时生成的嵌入字体源（已被 .gitignore 忽略）
 build/lost_icon.c            构建时生成的内置 lost 图标源（已被 .gitignore 忽略）

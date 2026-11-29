@@ -13,7 +13,7 @@
 
 TARGET  := build/pacman-gui
 SRCDIR  := src
-# src/*.c 加上一级子目录（src/CDS/ 里的单头文件库实现）
+# src/*.c 加上一级子目录；CDS 单头文件库的实现单元在 src/CDS/cds.c
 SRCS    := $(wildcard $(SRCDIR)/*.c $(SRCDIR)/*/*.c)
 
 # 嵌入字体：构建时把 assets/ 里的 TTF 转成 build/pacman_pixel_font.c，
