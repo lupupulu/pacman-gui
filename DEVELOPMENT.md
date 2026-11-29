@@ -788,6 +788,10 @@ widget_set_tabs(tabs, pages, 3);
 - 鼠标离开时恢复默认光标
 - 左键点击布局后获取焦点，开始接收键盘输入
 - 点击输入框外部时自动失去焦点
+- 文本和光标由 CDS `input_buffer_t` 维护（`data`/`pos`）：布局只借用它的
+  行编辑函数（`input_insert`/`input_backspace`/`input_delete`/`input_left`…），
+  创建时关掉终端回显和终端模式切换，不启动 CDS 的输入循环
+- 支持选区：`anchor` + `pos`，配合 Shift 扩展、全选、复制/剪切/粘贴
 - 维护 UTF-8 文本、光标位置、最大字节数和焦点状态
 - 内部用文字 draft 绘制输入内容，缓冲区变化时立即重建纹理
 - 聚焦和光标/滚动变化时调用 `SDL_SetTextInputArea()`，把 IME 候选窗锚定到
@@ -831,13 +835,33 @@ while(SDL_PollEvent(&ev)){
 
 支持的编辑操作：
 
-- 普通文字输入
-- `Backspace` / `Delete`
-- `Left` / `Right`
-- `Home` / `End`
+- 普通文字输入（有选区时替换选区）
+- `Backspace` / `Delete`（有选区时删除选区）
+- `Left` / `Right` / `Home` / `End`
+- `Ctrl+Left` / `Ctrl+Right`：按词移动；`Ctrl+Backspace`：删前一个词
+- `Shift+方向` / `Shift+Home` / `Shift+End`：扩展或收缩选区
+- `Ctrl/Cmd+A` 全选，`C` 复制，`X` 剪切，`V` 粘贴
 - `Enter` 调用回调
-- `Esc` 失去焦点
-- `Ctrl+V` / `Cmd+V` 粘贴
+- `Esc`：有选区时先取消选区，再按一次失焦
+
+选区 API（`layout_input_t`）：
+
+```c
+size_t start, end;
+if(layout_input_selection_range(input, &start, &end)){
+    // start/end 是 UTF-8 字节下标，start < end
+}
+layout_input_select_all(input);            // 全选
+layout_input_set_selection(input, a, b);   // 指定固定端/活动端
+layout_input_clear_selection(input);
+layout_input_copy_selection(input);        // 写入系统剪贴板
+layout_input_cut_selection(input);         // 复制后删除
+layout_input_delete_selection(input);      // 只删除
+float x = layout_input_offset_x(input, start);  // 画选区用的窗口横坐标
+```
+
+鼠标选区由控件层处理：按下时把 `anchor` 固定在点击位置，拖拽时移动活动端；
+双击选中单词（`layout_input_select_word_at()`），Shift+点击从原选区扩展。
 
 滚动：
 
@@ -865,7 +889,12 @@ float text_width = input->text_width;
 
 `layout_input` 也提供程序化编辑接口，供控件层组合使用：
 `layout_input_set_text()`、`layout_input_set_cursor()`、
-`layout_input_set_cursor_at()` 和 `layout_input_scroll_into_view()`。
+`layout_input_set_cursor_at()`、`layout_input_set_max_bytes()` 和
+`layout_input_scroll_into_view()`。
+
+> CDS/input 的光标移动用 `mbtowc`/`wcwidth`，依赖多字节 locale。
+> `sdlgui_init()` 会先按环境 locale 初始化，环境是 `C`/POSIX 时回退到
+> `C.UTF-8`、`en_US.UTF-8` 等常见 UTF-8 locale，避免方向键按字节移动。
 
 输入框使用的字体必须包含要显示的文字字形。例如主题默认的 `monospace`
 在 macOS 上通常是 Menlo，不包含中文字形；需要中文时请传入
@@ -904,10 +933,13 @@ widget_input_t *search = widget_create_search_input(
 
 交互：
 
-- 点击文字区后聚焦，并把光标放到离鼠标最近的字符边界；按住拖动继续移动
+- 点击文字区后聚焦，并把光标放到离鼠标最近的字符边界；按住拖动扩展选区
+- 双击选中光标下的单词，Shift+点击从当前选区扩展
+- 选区高亮画在背景之上、文字之下，颜色取 `selection_color`（默认由焦点
+  边框色加 55 alpha），可用 `widget_input_set_selection_color()` 覆盖
 - 点击清除按钮清空内容并保持焦点
 - 内容为空时不显示清除按钮；`controllable=0` 时忽略鼠标但键盘仍可用
-- 回车调用 `submit_callback`，`Esc` 失焦（由 `layout_input` 处理）
+- 回车调用 `submit_callback`；`Esc` 先取消选区，再按一次失焦
 - 文字溢出时自动滚动，让光标保持可见；横向滚轮仍可手动滚动
 
 ```c

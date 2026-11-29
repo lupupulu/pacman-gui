@@ -33,14 +33,24 @@
 
 typedef void (*input_callback_func)(const char *text,void *data);
 
-typedef struct {
+/* 按键过滤器：在输入框处理文本/编辑键之前调用，返回非 0 表示已消费。
+ * 组合控件（下拉补全、快捷键）用它拦截 Up/Down/Tab/Esc。 */
+typedef struct layout_input_t layout_input_t;
+typedef int (*input_key_filter_func)(layout_input_t *input,const SDL_Event *event,void *data);
+
+/* CDS/input.h 的行缓冲区：文字与光标位置都由它维护。
+ * 这里只前置声明，避免把 CDS 头文件（以及它重复的 size_t typedef）
+ * 带进所有包含 sdlgui 的源文件。 */
+struct input_buffer_t;
+
+struct layout_input_t{
     layout_t l;
 
-    char *text;       // 以 '\0' 结尾的 UTF-8 文本，内部持有
-    size_t length;    // 字节长度
-    size_t capacity;  // 缓冲区容量
-    size_t cursor;    // 光标字节下标，总在 UTF-8 字符边界
-    size_t max_bytes; // 允许的最大字节数，0=不限制
+    struct input_buffer_t *buffer; /* 文本与光标：CDS 行编辑（data/pos），归本布局所有 */
+    size_t max_bytes;              /* 允许的最大字节数，0=不限制 */
+
+    size_t anchor;    // 选区固定端（字节下标）；selecting=0 时无选区
+    unsigned selecting:1;
 
     TTF_Font *font;
     unsigned text_color;
@@ -51,9 +61,12 @@ typedef struct {
     input_callback_func callback;
     void *data;
 
+    input_key_filter_func key_filter; /* 可选的按键前置过滤，见 input_key_filter_func */
+    void *key_filter_data;
+
     unsigned focused:1;
     unsigned last_left:1;
-}layout_input_t;
+};
 
 /* 创建输入框布局；text 可为 NULL，font 必须非 NULL；
  * max_bytes=0 表示不限制文本字节数。 */
@@ -68,8 +81,34 @@ int layout_input_event(const SDL_Event *event);
 void layout_input_focus(layout_input_t *input);
 void layout_input_blur(void);
 const char *layout_input_text(const layout_input_t *input);
+size_t layout_input_length(const layout_input_t *input);
 size_t layout_input_cursor(const layout_input_t *input);
 int layout_input_is_focused(const layout_input_t *input);
+
+/* ---- 选区与选区编辑 ----
+ * 选区由固定端 anchor 和活动端 cursor 组成；has_selection 在两端相等时为 0。
+ * 键盘：Shift+方向/Home/End 扩展，Ctrl/Cmd+A 全选，C/X 复制剪切；
+ * 输入、Backspace、Delete、粘贴都会先替换/删除选区。 */
+int layout_input_has_selection(const layout_input_t *input);
+/* 取选区范围（start<end）；没有选区返回 0。 */
+int layout_input_selection_range(const layout_input_t *input,size_t *start,size_t *end);
+void layout_input_select_all(layout_input_t *input);
+void layout_input_clear_selection(layout_input_t *input);
+/* 以 anchor 为固定端、cursor 为活动端设置选区；两者相等等价于清除。 */
+void layout_input_set_selection(layout_input_t *input,size_t anchor,size_t cursor);
+/* 在当前位置开始一次选区（把 anchor 固定在 cursor 上），供鼠标按下使用。 */
+void layout_input_begin_selection(layout_input_t *input);
+/* 鼠标拖拽：把活动端移到窗口横坐标 x 处，保留 anchor。 */
+void layout_input_extend_selection_at(layout_input_t *input,float x);
+/* 选中窗口横坐标 x 下的单词；没有命中返回 0。 */
+int layout_input_select_word_at(layout_input_t *input,float x);
+/* 复制/剪切选区到系统剪贴板；没有选区返回 0。 */
+int layout_input_copy_selection(layout_input_t *input);
+int layout_input_cut_selection(layout_input_t *input);
+/* 删除选区并把光标落到选区起点；没有选区返回 0。 */
+int layout_input_delete_selection(layout_input_t *input);
+/* 字节下标对应的窗口横坐标（已含 l.x 与 text_scroll），用于画选区。 */
+float layout_input_offset_x(const layout_input_t *input,size_t offset);
 
 /* ---- 程序化编辑，供 widget 层的输入框控件组合使用 ---- */
 
@@ -83,6 +122,8 @@ void layout_input_set_cursor(layout_input_t *input,size_t cursor);
 void layout_input_set_cursor_at(layout_input_t *input,float x);
 /* 调整 text_scroll，让当前光标落在文字区内；不会响应横向滚轮，只跟随光标。 */
 void layout_input_scroll_into_view(layout_input_t *input);
+/* 设置最大字节数并立即截断；0 表示不限制。 */
+void layout_input_set_max_bytes(layout_input_t *input,size_t max_bytes);
 
 
 /* 释放输入框的全局焦点、悬停和光标资源；sdlgui_quit() 调用。 */
@@ -122,6 +163,7 @@ typedef struct {
     unsigned placeholder_color;
     unsigned caret_color;
     unsigned clear_color;
+    unsigned selection_color;    /* 选区高亮（含 alpha） */
     unsigned icon_color;         /* 只对控件自己生成的图标生效 */
 
     float padding;
@@ -144,6 +186,8 @@ typedef struct {
     unsigned anim_to_border;
     unsigned long anim_start;
     unsigned long caret_time;    /* 最近一次编辑时间，用于闪烁复位 */
+    unsigned long click_time;    /* 上一次点击时间，用于双击选词 */
+    float click_x;               /* 上一次点击的横坐标 */
 
     size_t last_length;          /* 上一帧的文本状态，用于检测变化 */
     size_t last_cursor;
@@ -205,6 +249,9 @@ void widget_input_focus(widget_input_t *input);
 void widget_input_blur(widget_input_t *input);
 int widget_input_is_focused(const widget_input_t *input);
 void widget_input_set_caret_blink(widget_input_t *input,unsigned long blink_time);
+void widget_input_set_selection_color(widget_input_t *input,unsigned color);
+/* 设置输入框的按键过滤器；filter 为 NULL 时移除。 */
+void widget_input_set_key_filter(widget_input_t *input,input_key_filter_func filter,void *data);
 
 
 

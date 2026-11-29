@@ -30,6 +30,7 @@
 #include "sdlgui_internal.h"
 #include "theme.h"
 #include "CDS/darray.h"
+#include "CDS/input.h"
 
 static layout_input_t *focused_input=NULL;
 static layout_input_t *input_hover=NULL;
@@ -75,13 +76,36 @@ static float input_theme_height(void){
     return height;
 }
 
-/* ---- input layout：鼠标形状/焦点/键盘编辑，文字 draft 只绘制文字 ---- */
+/* ---- input layout：鼠标形状/焦点/键盘编辑/选区，文字 draft 只绘制文字 ---- */
 
 static void input_sync_ime_area(layout_input_t *input);
+void layout_input_scroll_into_view(layout_input_t *input);
 
 #define INPUT_SCROLL_STEP 48.0f
 /* 光标离文字区左右边缘的最小留白，滚动跟随光标时使用 */
 #define INPUT_CARET_MARGIN 2.0f
+
+/* 文字和光标都放在 CDS input_buffer_t 里：data.arr 以 '\0' 结尾，
+ * data.size 是字节数，pos 是光标字节下标。 */
+static const char *input_text(const layout_input_t *input){
+    if(input==NULL||input->buffer==NULL||input->buffer->data.arr==NULL){
+        return "";
+    }
+    return input->buffer->data.arr;
+}
+
+static size_t input_size(const layout_input_t *input){
+    return (input!=NULL&&input->buffer!=NULL)?input->buffer->data.size:0;
+}
+
+static size_t input_pos(const layout_input_t *input){
+    return (input!=NULL&&input->buffer!=NULL)?input->buffer->pos:0;
+}
+
+/* 与 CDS input 的 IS_LEGAL 一致：ASCII 字母数字/下划线和所有非 ASCII 字节 */
+static int input_is_word_char(unsigned char c){
+    return (c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='_'||c>=0x80;
+}
 
 /* 截断到 max_bytes，并保证不切断 UTF-8 字符。max_bytes=0 表示不限制。 */
 static size_t input_limit_prefix(const char *text,size_t length,size_t max_bytes){
@@ -100,13 +124,14 @@ static void input_measure_text(layout_input_t *input){
         return;
     }
     input->text_width=0.0f;
-    if(input->font==NULL||input->text==NULL||input->length==0){
+    size_t length=input_size(input);
+    if(input->font==NULL||length==0){
         return;
     }
 
     int width=0;
     int height=0;
-    if(TTF_GetStringSize(input->font,input->text,input->length,&width,&height)&&width>0){
+    if(TTF_GetStringSize(input->font,input_text(input),length,&width,&height)&&width>0){
         float scale=sdlgui_get_scale();
         if(scale<=0.0f){
             scale=1.0f;
@@ -153,15 +178,27 @@ static void input_position_text(layout_input_t *input){
 }
 
 static int input_trim_to_limit(layout_input_t *input){
-    if(input==NULL||input->max_bytes==0||input->length<=input->max_bytes){
+    if(input==NULL||input->buffer==NULL||input->max_bytes==0){
+        return 0;
+    }
+    if(input->buffer->data.size<=input->max_bytes){
         return 0;
     }
 
-    size_t length=input_limit_prefix(input->text,input->length,input->max_bytes);
-    input->length=length;
-    input->text[length]='\0';
-    if(input->cursor>length){
-        input->cursor=length;
+    size_t length=input_limit_prefix(input_text(input),input->buffer->data.size,
+        input->max_bytes);
+    input->buffer->data.arr[length]='\0';
+    input->buffer->data.size=length;
+    if(input->buffer->pos>length){
+        input->buffer->pos=length;
+    }
+    if(input->selecting){
+        if(input->anchor>length){
+            input->anchor=length;
+        }
+        if(input->anchor==input->buffer->pos){
+            input->selecting=0;
+        }
     }
     return 1;
 }
@@ -172,7 +209,7 @@ static void input_rebuild_text(layout_input_t *input){
     }
 
     if(input->text_draft!=NULL){
-        input->text_draft->context=input->text;
+        input->text_draft->context=(char *)input_text(input);
         input->text_draft->can_enter=0;
         input->text_draft->can_change=0;
         draft_text_clear(input->text_draft);
@@ -182,43 +219,6 @@ static void input_rebuild_text(layout_input_t *input){
     input_measure_text(input);
     input_clamp_scroll(input);
     input_position_text(input);
-}
-
-static int input_reserve(layout_input_t *input,size_t need){
-    if(input==NULL){
-        return 0;
-    }
-    if(need<=input->capacity){
-        return 1;
-    }
-
-    size_t capacity=input->capacity>0?input->capacity:32;
-    while(capacity<need){
-        if(capacity>SIZE_MAX/2){
-            capacity=need;
-            break;
-        }
-        capacity*=2;
-    }
-
-    char *text=realloc(input->text,capacity);
-    if(text==NULL){
-        return 0;
-    }
-    input->text=text;
-    input->capacity=capacity;
-    return 1;
-}
-
-static size_t input_utf8_prev(const char *text,size_t at){
-    if(text==NULL||at==0){
-        return 0;
-    }
-    at--;
-    while(at>0&&((unsigned char)text[at]&0xC0)==0x80){
-        at--;
-    }
-    return at;
 }
 
 static size_t input_utf8_next(const char *text,size_t length,size_t at){
@@ -232,123 +232,17 @@ static size_t input_utf8_next(const char *text,size_t length,size_t at){
     return at;
 }
 
-static int input_insert(layout_input_t *input,const char *text){
-    if(input==NULL){
-        return 0;
-    }
-
-    int trimmed=input_trim_to_limit(input);
-
-    size_t add=(text!=NULL)?strlen(text):0;
-    if(input->max_bytes>0&&add>0){
-        size_t available=input->max_bytes-input->length;
-        if(add>available){
-            add=available>0?input_limit_prefix(text,add,available):0;
-        }
-    }
-
-    if(add==0){
-        if(trimmed){
-            input_rebuild_text(input);
-        }
-        return 1;
-    }
-
-    if(!input_reserve(input,input->length+add+1)){
-        return 0;
-    }
-
-    memmove(input->text+input->cursor+add,
-        input->text+input->cursor,
-        input->length-input->cursor+1);
-    memcpy(input->text+input->cursor,text,add);
-    input->length+=add;
-    input->cursor+=add;
-    input_rebuild_text(input);
-    return 1;
-}
-
-static void input_clear(void *p){
-    layout_input_t *input=p;
-    if(input==NULL){
-        return;
-    }
-
-    if(focused_input==input){
-        layout_input_blur();
-    }
-    if(input_hover==input){
-        SDL_SetCursor(SDL_GetDefaultCursor());
-        input_hover=NULL;
-    }
-
-    if(input->text_draft!=NULL){
-        draft_text_clear(input->text_draft);
-        free(input->text_draft);
-        input->text_draft=NULL;
-    }
-
-    free(input->text);
-    input->text=NULL;
-    input->length=0;
-    input->capacity=0;
-    input->cursor=0;
-    input->text_width=0.0f;
-    input->text_scroll=0.0f;
-}
-
-static void input_mouse(void *p){
-    layout_input_t *input=p;
-    if(input==NULL){
-        return;
-    }
-
-    int inside=input_contains_mouse(&input->l);
-    int left=get_mouse_left();
-
-    if(inside){
-        if(input_hover!=input){
-            if(input_text_cursor==NULL){
-                input_text_cursor=SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
-            }
-            if(input_text_cursor!=NULL){
-                SDL_SetCursor(input_text_cursor);
-            }
-            input_hover=input;
-        }
-        if(left&&!input->last_left){
-            layout_input_focus(input);
-        }
-
-        if(input->text_width>input->l.width&&input->l.width>0.0f){
-            float wheel=get_mouse_wheel_x();
-            if(wheel!=0.0f){
-                input->text_scroll+=wheel*INPUT_SCROLL_STEP;
-                input_clamp_scroll(input);
-                sdlgui_consume_wheel();
-                input_position_text(input);
-                input_sync_ime_area(input);
-            }
-        }
-    }else if(input_hover==input){
-        SDL_SetCursor(SDL_GetDefaultCursor());
-        input_hover=NULL;
-    }
-
-    input->last_left=left?1:0;
-}
-
 /* 光标前缀宽度：at 个字节的文字宽度（逻辑像素）。
  * TTF_GetStringSize(...,0,...) 会测量整段字符串，传入 0 会得到
  * “光标在末尾”的宽度，必须单独处理 at==0。 */
 static float input_width_at(const layout_input_t *input,size_t at){
-    if(input==NULL||input->font==NULL||input->text==NULL||at==0){
+    if(input==NULL||input->font==NULL||at==0){
         return 0.0f;
     }
 
     int width=0;
     int height=0;
-    if(!TTF_GetStringSize(input->font,input->text,at,&width,&height)||width<=0){
+    if(!TTF_GetStringSize(input->font,input_text(input),at,&width,&height)||width<=0){
         return 0.0f;
     }
 
@@ -360,7 +254,305 @@ static float input_width_at(const layout_input_t *input,size_t at){
 }
 
 float layout_input_prefix_width(const layout_input_t *input){
-    return input!=NULL?input_width_at(input,input->cursor):0.0f;
+    return input!=NULL?input_width_at(input,input_pos(input)):0.0f;
+}
+
+float layout_input_offset_x(const layout_input_t *input,size_t offset){
+    if(input==NULL){
+        return 0.0f;
+    }
+    if(offset>input_size(input)){
+        offset=input_size(input);
+    }
+    return input->l.x+input_width_at(input,offset)-input->text_scroll;
+}
+
+/* 把窗口横坐标换算成最近的字符边界 */
+static size_t input_cursor_from_x(const layout_input_t *input,float x){
+    if(input==NULL){
+        return 0;
+    }
+
+    float local=x-(input->l.x-input->text_scroll);
+    size_t size=input_size(input);
+    size_t best=0;
+    float best_distance=SDL_fabsf(local);
+    size_t at=0;
+    while(1){
+        float width=input_width_at(input,at);
+        float distance=SDL_fabsf(local-width);
+        if(distance<best_distance){
+            best=at;
+            best_distance=distance;
+        }
+        if(at>=size||width>local){
+            break;
+        }
+        at=input_utf8_next(input_text(input),size,at);
+    }
+    return best;
+}
+
+/* ---- 选区 ---- */
+
+int layout_input_has_selection(const layout_input_t *input){
+    return layout_input_selection_range(input,NULL,NULL);
+}
+
+int layout_input_selection_range(const layout_input_t *input,size_t *start,size_t *end){
+    if(input==NULL||!input->selecting||input->buffer==NULL){
+        return 0;
+    }
+
+    size_t size=input_size(input);
+    size_t a=input->anchor;
+    size_t b=input->buffer->pos;
+    if(a>size){
+        a=size;
+    }
+    if(b>size){
+        b=size;
+    }
+    if(a==b){
+        return 0;
+    }
+    if(a>b){
+        size_t tmp=a;
+        a=b;
+        b=tmp;
+    }
+    if(start!=NULL){
+        *start=a;
+    }
+    if(end!=NULL){
+        *end=b;
+    }
+    return 1;
+}
+
+void layout_input_clear_selection(layout_input_t *input){
+    if(input==NULL){
+        return;
+    }
+    input->selecting=0;
+    input->anchor=input_pos(input);
+}
+
+void layout_input_select_all(layout_input_t *input){
+    if(input==NULL||input->buffer==NULL){
+        return;
+    }
+    size_t size=input_size(input);
+    if(size==0){
+        layout_input_clear_selection(input);
+        return;
+    }
+    input->anchor=0;
+    input->buffer->pos=size;
+    input->selecting=1;
+    layout_input_scroll_into_view(input);
+}
+
+void layout_input_begin_selection(layout_input_t *input){
+    if(input==NULL||input->buffer==NULL){
+        return;
+    }
+    input->anchor=input->buffer->pos;
+    input->selecting=1;
+}
+
+void layout_input_set_selection(layout_input_t *input,size_t anchor,size_t cursor){
+    if(input==NULL||input->buffer==NULL){
+        return;
+    }
+
+    size_t size=input_size(input);
+    if(anchor>size){
+        anchor=size;
+    }
+    if(cursor>size){
+        cursor=size;
+    }
+    while(anchor>0&&((unsigned char)input_text(input)[anchor]&0xC0)==0x80){
+        anchor--;
+    }
+    while(cursor>0&&((unsigned char)input_text(input)[cursor]&0xC0)==0x80){
+        cursor--;
+    }
+
+    input->buffer->pos=cursor;
+    input->anchor=anchor;
+    input->selecting=anchor!=cursor;
+    layout_input_scroll_into_view(input);
+}
+
+/* 删除 [start,end)，光标落到 start；调用方负责重建/滚动 */
+static void input_delete_range(layout_input_t *input,size_t start,size_t end){
+    if(input==NULL||input->buffer==NULL||start>=end){
+        return;
+    }
+
+    char *text=input->buffer->data.arr;
+    memmove(text+start,text+end,input->buffer->data.size-end+1);
+    input->buffer->data.size-=end-start;
+    input->buffer->pos=start;
+    input->selecting=0;
+    input_rebuild_text(input);
+}
+
+int layout_input_delete_selection(layout_input_t *input){
+    size_t start=0;
+    size_t end=0;
+    if(!layout_input_selection_range(input,&start,&end)){
+        return 0;
+    }
+    input_delete_range(input,start,end);
+    layout_input_scroll_into_view(input);
+    return 1;
+}
+
+int layout_input_copy_selection(layout_input_t *input){
+    size_t start=0;
+    size_t end=0;
+    if(!layout_input_selection_range(input,&start,&end)){
+        return 0;
+    }
+
+    size_t length=end-start;
+    char *copy=malloc(length+1);
+    if(copy==NULL){
+        return 0;
+    }
+    memcpy(copy,input_text(input)+start,length);
+    copy[length]='\0';
+    int ok=SDL_SetClipboardText(copy)?1:0;
+    free(copy);
+    return ok;
+}
+
+int layout_input_cut_selection(layout_input_t *input){
+    if(!layout_input_has_selection(input)){
+        return 0;
+    }
+    int copied=layout_input_copy_selection(input);
+    layout_input_delete_selection(input);
+    return copied;
+}
+
+void layout_input_extend_selection_at(layout_input_t *input,float x){
+    if(input==NULL||input->buffer==NULL){
+        return;
+    }
+    if(!input->selecting){
+        input->anchor=input->buffer->pos;
+        input->selecting=1;
+    }
+    input->buffer->pos=input_cursor_from_x(input,x);
+    layout_input_scroll_into_view(input);
+}
+
+int layout_input_select_word_at(layout_input_t *input,float x){
+    if(input==NULL||input->buffer==NULL){
+        return 0;
+    }
+
+    size_t size=input_size(input);
+    if(size==0){
+        return 0;
+    }
+
+    size_t pos=input_cursor_from_x(input,x);
+    if(pos>=size){
+        pos=size-1;
+    }
+    const char *text=input_text(input);
+
+    size_t start=pos;
+    size_t end=pos;
+    if(input_is_word_char((unsigned char)text[pos])){
+        while(start>0&&input_is_word_char((unsigned char)text[start-1])){
+            start--;
+        }
+        while(end<size&&input_is_word_char((unsigned char)text[end])){
+            end++;
+        }
+    }else{
+        while(start>0&&!input_is_word_char((unsigned char)text[start-1])){
+            start--;
+        }
+        while(end<size&&!input_is_word_char((unsigned char)text[end])){
+            end++;
+        }
+    }
+
+    if(start==end){
+        return 0;
+    }
+    input->buffer->pos=end;
+    input->anchor=start;
+    input->selecting=1;
+    layout_input_scroll_into_view(input);
+    return 1;
+}
+
+/* 整段替换：text 可能指向自己的缓冲区，先复制出来再改 */
+static int input_replace_text(layout_input_t *input,const char *text,size_t length){
+    if(input==NULL||input->buffer==NULL){
+        return 0;
+    }
+
+    char *copy=NULL;
+    if(text==input->buffer->data.arr){
+        copy=malloc(length+1);
+        if(copy==NULL){
+            return 0;
+        }
+        memcpy(copy,text,length);
+        copy[length]='\0';
+        text=copy;
+    }
+
+    if(da_resize(sizeof(char),&input->buffer->data,length+1)!=0){
+        free(copy);
+        return 0;
+    }
+    if(length>0){
+        memmove(input->buffer->data.arr,text,length);
+    }
+    input->buffer->data.arr[length]='\0';
+    input->buffer->data.size=length;
+    free(copy);
+    return 1;
+}
+
+/* 插入文本：先替换选区，再按 max_bytes 截断；实际插入交给 CDS input_insert */
+static int input_layout_insert(layout_input_t *input,const char *text){
+    if(input==NULL||input->buffer==NULL||text==NULL){
+        return 0;
+    }
+
+    layout_input_delete_selection(input);
+    input_trim_to_limit(input);
+
+    size_t add=strlen(text);
+    if(input->max_bytes>0){
+        size_t used=input->buffer->data.size;
+        size_t available=used<input->max_bytes?input->max_bytes-used:0;
+        if(add>available){
+            add=available>0?input_limit_prefix(text,add,available):0;
+        }
+    }
+
+    if(add==0){
+        input_rebuild_text(input);
+        return 1;
+    }
+
+    input_insert(input->buffer,text,add);
+    layout_input_clear_selection(input);
+    input_rebuild_text(input);
+    layout_input_scroll_into_view(input);
+    return 1;
 }
 
 /* 把 IME/候选窗的位置同步到输入框和当前光标。
@@ -436,14 +628,15 @@ void layout_input_blur(void){
 }
 
 const char *layout_input_text(const layout_input_t *input){
-    if(input==NULL||input->text==NULL){
-        return "";
-    }
-    return input->text;
+    return input_text(input);
+}
+
+size_t layout_input_length(const layout_input_t *input){
+    return input_size(input);
 }
 
 size_t layout_input_cursor(const layout_input_t *input){
-    return input!=NULL?input->cursor:0;
+    return input_pos(input);
 }
 
 int layout_input_is_focused(const layout_input_t *input){
@@ -451,7 +644,7 @@ int layout_input_is_focused(const layout_input_t *input){
 }
 
 void layout_input_scroll_into_view(layout_input_t *input){
-    if(input==NULL||input->font==NULL||input->text==NULL){
+    if(input==NULL||input->font==NULL){
         return;
     }
 
@@ -477,77 +670,75 @@ void layout_input_scroll_into_view(layout_input_t *input){
 }
 
 void layout_input_set_text(layout_input_t *input,const char *text){
-    if(input==NULL){
+    if(input==NULL||input->buffer==NULL){
         return;
     }
 
-    size_t length=text!=NULL?strlen(text):0;
-    length=input_limit_prefix(text,length,input->max_bytes);
-    if(!input_reserve(input,length+1)){
+    const char *src=text!=NULL?text:"";
+    size_t length=input_limit_prefix(src,strlen(src),input->max_bytes);
+    if(!input_replace_text(input,src,length)){
         return;
     }
 
-    /* text 可能指向 input->text 本身（set_max_bytes 会这样调用） */
-    if(length>0){
-        memmove(input->text,text,length);
-    }
-    input->text[length]='\0';
-    input->length=length;
-
-    if(input->cursor>length){
-        input->cursor=length;
-    }
-    /* 新文本可能让原来的光标落到半个 UTF-8 字符里 */
-    while(input->cursor>0&&((unsigned char)input->text[input->cursor]&0xC0)==0x80){
-        input->cursor--;
-    }
-
+    input->buffer->pos=length;
+    input->buffer->limit=input->max_bytes;
+    layout_input_clear_selection(input);
     input_rebuild_text(input);
     layout_input_scroll_into_view(input);
 }
 
 void layout_input_set_cursor(layout_input_t *input,size_t cursor){
-    if(input==NULL||input->text==NULL){
+    if(input==NULL||input->buffer==NULL){
         return;
     }
 
-    if(cursor>input->length){
-        cursor=input->length;
+    size_t size=input_size(input);
+    if(cursor>size){
+        cursor=size;
     }
-    while(cursor>0&&((unsigned char)input->text[cursor]&0xC0)==0x80){
+    while(cursor>0&&((unsigned char)input_text(input)[cursor]&0xC0)==0x80){
         cursor--;
     }
 
-    input->cursor=cursor;
+    input->buffer->pos=cursor;
+    layout_input_clear_selection(input);
     layout_input_scroll_into_view(input);
 }
 
 void layout_input_set_cursor_at(layout_input_t *input,float x){
-    if(input==NULL||input->text==NULL){
+    if(input==NULL||input->buffer==NULL){
         return;
     }
-
-    /* x 是窗口坐标，换算成相对文字起点的位置（已包含 text_scroll），
-     * 然后找横坐标最接近的字符边界。 */
-    float local=x-(input->l.x-input->text_scroll);
-    size_t best=0;
-    float best_distance=SDL_fabsf(local);
-    size_t at=0;
-    while(1){
-        float width=input_width_at(input,at);
-        float distance=SDL_fabsf(local-width);
-        if(distance<best_distance){
-            best=at;
-            best_distance=distance;
-        }
-        if(at>=input->length||width>local){
-            break;
-        }
-        at=input_utf8_next(input->text,input->length,at);
-    }
-
-    input->cursor=best;
+    input->buffer->pos=input_cursor_from_x(input,x);
+    layout_input_clear_selection(input);
     layout_input_scroll_into_view(input);
+}
+
+void layout_input_set_max_bytes(layout_input_t *input,size_t max_bytes){
+    if(input==NULL||input->buffer==NULL){
+        return;
+    }
+    input->max_bytes=max_bytes;
+    input->buffer->limit=max_bytes;
+    if(input_trim_to_limit(input)){
+        input_rebuild_text(input);
+        layout_input_scroll_into_view(input);
+    }
+}
+
+/* Shift+方向键扩展选区；普通方向键先收起选区 */
+static void input_extend_from_key(layout_input_t *input,int shift){
+    if(input==NULL){
+        return;
+    }
+    if(shift){
+        if(!input->selecting){
+            input->anchor=input->buffer->pos;
+            input->selecting=1;
+        }
+    }else{
+        layout_input_clear_selection(input);
+    }
 }
 
 int layout_input_event(const SDL_Event *event){
@@ -557,16 +748,29 @@ int layout_input_event(const SDL_Event *event){
 
     layout_input_t *input=focused_input;
 
+    /* 组合控件可以先拦截 Up/Down/Tab/Esc 等按键 */
+    if(input->key_filter!=NULL&&input->key_filter(input,event,input->key_filter_data)){
+        return 1;
+    }
+
     if(event->type==SDL_EVENT_TEXT_INPUT){
-        input_insert(input,event->text.text);
+        input_layout_insert(input,event->text.text);
         return 1;
     }
     if(event->type!=SDL_EVENT_KEY_DOWN){
         return 0;
     }
 
+    int shift=(event->key.mod&SDL_KMOD_SHIFT)!=0;
+    int ctrl=(event->key.mod&(SDL_KMOD_CTRL|SDL_KMOD_GUI))!=0;
+
     switch(event->key.key){
     case SDLK_ESCAPE:
+        /* 有选区时先取消选区，再按一次才失焦 */
+        if(layout_input_has_selection(input)){
+            layout_input_clear_selection(input);
+            return 1;
+        }
         layout_input_blur();
         return 1;
     case SDLK_RETURN:
@@ -576,43 +780,84 @@ int layout_input_event(const SDL_Event *event){
         }
         return 1;
     case SDLK_BACKSPACE:
-        if(input->cursor>0){
-            size_t prev=input_utf8_prev(input->text,input->cursor);
-            memmove(input->text+prev,
-                input->text+input->cursor,
-                input->length-input->cursor+1);
-            input->length-=input->cursor-prev;
-            input->cursor=prev;
-            input_rebuild_text(input);
+        if(layout_input_delete_selection(input)){
+            return 1;
         }
+        if(ctrl){
+            /* Ctrl+Backspace：删前一个词 */
+            size_t end=input_pos(input);
+            if(end>0){
+                input_last_word(input->buffer);
+                input_delete_range(input,input_pos(input),end);
+                layout_input_scroll_into_view(input);
+            }
+            return 1;
+        }
+        input_backspace(input->buffer);
+        layout_input_clear_selection(input);
+        input_rebuild_text(input);
+        layout_input_scroll_into_view(input);
         return 1;
     case SDLK_DELETE:
-        if(input->cursor<input->length){
-            size_t next=input_utf8_next(input->text,input->length,input->cursor);
-            memmove(input->text+input->cursor,
-                input->text+next,
-                input->length-next+1);
-            input->length-=next-input->cursor;
-            input_rebuild_text(input);
+        if(layout_input_delete_selection(input)){
+            return 1;
         }
+        input_delete(input->buffer);
+        layout_input_clear_selection(input);
+        input_rebuild_text(input);
+        layout_input_scroll_into_view(input);
         return 1;
     case SDLK_LEFT:
-        input->cursor=input_utf8_prev(input->text,input->cursor);
+        input_extend_from_key(input,shift);
+        if(ctrl){
+            input_last_word(input->buffer);
+        }else{
+            input_left(input->buffer);
+        }
+        layout_input_scroll_into_view(input);
         return 1;
     case SDLK_RIGHT:
-        input->cursor=input_utf8_next(input->text,input->length,input->cursor);
+        input_extend_from_key(input,shift);
+        if(ctrl){
+            input_next_word(input->buffer);
+        }else{
+            input_right(input->buffer);
+        }
+        layout_input_scroll_into_view(input);
         return 1;
     case SDLK_HOME:
-        input->cursor=0;
+        input_extend_from_key(input,shift);
+        input_to_start(input->buffer);
+        layout_input_scroll_into_view(input);
         return 1;
     case SDLK_END:
-        input->cursor=input->length;
+        input_extend_from_key(input,shift);
+        input_to_end(input->buffer);
+        layout_input_scroll_into_view(input);
         return 1;
+    case SDLK_A:
+        if(ctrl){
+            layout_input_select_all(input);
+            return 1;
+        }
+        break;
+    case SDLK_C:
+        if(ctrl){
+            layout_input_copy_selection(input);
+            return 1;
+        }
+        break;
+    case SDLK_X:
+        if(ctrl){
+            layout_input_cut_selection(input);
+            return 1;
+        }
+        break;
     case SDLK_V:
-        if((event->key.mod&(SDL_KMOD_CTRL|SDL_KMOD_GUI))!=0){
+        if(ctrl){
             char *clipboard=SDL_GetClipboardText();
             if(clipboard!=NULL){
-                input_insert(input,clipboard);
+                input_layout_insert(input,clipboard);
                 SDL_free(clipboard);
             }
             return 1;
@@ -623,6 +868,76 @@ int layout_input_event(const SDL_Event *event){
     }
 
     return 0;
+}
+
+static void input_layout_clear(void *p){
+    layout_input_t *input=p;
+    if(input==NULL){
+        return;
+    }
+
+    if(focused_input==input){
+        layout_input_blur();
+    }
+    if(input_hover==input){
+        SDL_SetCursor(SDL_GetDefaultCursor());
+        input_hover=NULL;
+    }
+
+    if(input->text_draft!=NULL){
+        draft_text_clear(input->text_draft);
+        free(input->text_draft);
+        input->text_draft=NULL;
+    }
+
+    if(input->buffer!=NULL){
+        input_clear(input->buffer);
+        free(input->buffer);
+        input->buffer=NULL;
+    }
+    input->text_width=0.0f;
+    input->text_scroll=0.0f;
+}
+
+static void input_mouse(void *p){
+    layout_input_t *input=p;
+    if(input==NULL){
+        return;
+    }
+
+    int inside=input_contains_mouse(&input->l);
+    int left=get_mouse_left();
+
+    if(inside){
+        if(input_hover!=input){
+            if(input_text_cursor==NULL){
+                input_text_cursor=SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
+            }
+            if(input_text_cursor!=NULL){
+                SDL_SetCursor(input_text_cursor);
+            }
+            input_hover=input;
+        }
+        if(left&&!input->last_left){
+            layout_input_focus(input);
+        }
+
+        if(input->text_width>input->l.width&&input->l.width>0.0f){
+            float wheel=get_mouse_wheel_x();
+            if(wheel!=0.0f){
+                input->text_scroll+=wheel*INPUT_SCROLL_STEP;
+                input_clamp_scroll(input);
+                sdlgui_consume_wheel();
+                input_position_text(input);
+                input_sync_ime_area(input);
+            }
+        }
+    }else if(input_hover==input){
+        SDL_SetCursor(SDL_GetDefaultCursor());
+        input_hover=NULL;
+    }
+
+    input->last_left=left?1:0;
 }
 
 static void input_update(void *p){
@@ -665,7 +980,7 @@ layout_input_t *create_layout_input(void *parent,float w,float h,align_t align,
         h,
         input_draw,
         input_update,
-        input_clear,
+        input_layout_clear,
         input_mouse,
         align
     );
@@ -673,21 +988,18 @@ layout_input_t *create_layout_input(void *parent,float w,float h,align_t align,
         return NULL;
     }
 
-    size_t full_length=text!=NULL?strlen(text):0;
-    size_t length=input_limit_prefix(text,full_length,max_bytes);
-    input->text=malloc(length+1);
-    if(input->text==NULL){
+    input->buffer=malloc(sizeof(*input->buffer));
+    if(input->buffer==NULL){
         delete_layout((layout_t *)input);
         return NULL;
     }
+    /* 只借用 CDS 的行编辑函数：关掉终端回显和终端模式切换 */
+    input_init(input->buffer);
+    input->buffer->echo=0;
+    input->buffer->auto_terminal=0;
+    input->buffer->limit=max_bytes;
+    input->buffer->limit_count=0;
 
-    if(length>0){
-        memcpy(input->text,text,length);
-    }
-    input->text[length]='\0';
-    input->length=length;
-    input->capacity=length+1;
-    input->cursor=length;
     input->max_bytes=max_bytes;
     input->font=font;
     input->text_color=color;
@@ -695,9 +1007,19 @@ layout_input_t *create_layout_input(void *parent,float w,float h,align_t align,
     input->data=data;
     input->focused=0;
     input->last_left=0;
+    input->selecting=0;
+    input->anchor=0;
+
+    const char *initial=text!=NULL?text:"";
+    size_t length=input_limit_prefix(initial,strlen(initial),max_bytes);
+    if(!input_replace_text(input,initial,length)){
+        delete_layout((layout_t *)input);
+        return NULL;
+    }
+    input->buffer->pos=length;
 
     align_t zero=make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f);
-    input->text_draft=draft_create_text(zero,font,input->text,0.0f,0.0f,color);
+    input->text_draft=draft_create_text(zero,font,(char *)input_text(input),0.0f,0.0f,color);
     if(input->text_draft==NULL){
         delete_layout((layout_t *)input);
         return NULL;
@@ -874,6 +1196,43 @@ static SDL_Texture *input_icon_create(int kind,float size){
     return texture;
 }
 
+/* 选区高亮画在背景之后、文字之前；裁剪到文字区，滚动时一起移动 */
+static void input_widget_draw_selection(widget_input_t *widget){
+    layout_input_t *input=widget->input;
+    size_t start=0;
+    size_t end=0;
+    if(!layout_input_selection_range(input,&start,&end)){
+        return;
+    }
+
+    float left=input->l.x;
+    float right=input->l.x+input->l.width;
+    float x1=layout_input_offset_x(input,start);
+    float x2=layout_input_offset_x(input,end);
+    if(x1<left){
+        x1=left;
+    }
+    if(x2>right){
+        x2=right;
+    }
+    if(x2<=x1){
+        return;
+    }
+
+    float height=widget->line_height+widget->caret_inset;
+    if(height>input->l.height){
+        height=input->l.height;
+    }
+    SDL_FRect rect={
+        .x=x1,
+        .y=input->l.y+(input->l.height-height)/2.0f,
+        .w=x2-x1,
+        .h=height
+    };
+    input_widget_draw_color(widget->selection_color);
+    SDL_RenderFillRect(get_renderer(),&rect);
+}
+
 static void input_widget_draw(void *p){
     widget_input_t *widget=p;
     if(widget==NULL||widget->box==NULL||get_renderer()==NULL){
@@ -881,6 +1240,9 @@ static void input_widget_draw(void *p){
     }
 
     draft_draw_rrect(widget->box);
+    if(widget->input!=NULL){
+        input_widget_draw_selection(widget);
+    }
 
     draft_texture_t *icon=widget->icon;
     if(icon==NULL||icon->tex==NULL){
@@ -907,7 +1269,7 @@ static void input_placeholder_draw(void *p){
     if(widget==NULL||widget->placeholder==NULL||widget->input==NULL){
         return;
     }
-    if(widget->input->length>0){
+    if(layout_input_length(widget->input)>0){
         return;
     }
 
@@ -1010,9 +1372,9 @@ static void input_widget_update(void *p){
 
     /* 键盘/粘贴在 sdlgui.c 里直接改 layout_input；这里统一检测并转发 change 回调。 */
     const char *text=layout_input_text(input);
-    int text_changed=input->length!=widget->last_length||
+    int text_changed=layout_input_length(input)!=widget->last_length||
         (widget->last_text!=NULL?strcmp(text,widget->last_text)!=0:text[0]!='\0');
-    int cursor_changed=input->cursor!=widget->last_cursor;
+    int cursor_changed=layout_input_cursor(input)!=widget->last_cursor;
 
     if(text_changed&&widget->change_callback!=NULL){
         widget->change_callback(text,widget->change_data);
@@ -1037,15 +1399,15 @@ static void input_widget_update(void *p){
             widget->last_text=copy;
         }
     }
-    widget->last_length=input->length;
-    widget->last_cursor=input->cursor;
+    widget->last_length=layout_input_length(input);
+    widget->last_cursor=layout_input_cursor(input);
 
     /* 几何：左图标 + 文字区 + 右清除按钮 */
     float icon_width=0.0f;
     if(widget->icon!=NULL){
         icon_width=widget->icon->width+widget->icon_gap;
     }
-    int clear_visible=widget->show_clear&&input->length>0&&(focused||hover);
+    int clear_visible=widget->show_clear&&layout_input_length(input)>0&&(focused||hover);
     widget->clear_visible=clear_visible?1u:0u;
     float clear_width=clear_visible?widget->clear_size+widget->clear_gap:0.0f;
 
@@ -1156,10 +1518,30 @@ static void input_widget_mouse(void *p){
         }
     }
 
-    /* 文字区按下或按住拖动：光标贴到离鼠标最近的字符边界 */
+    /* 文字区：按下定位光标并记下选区起点，拖拽扩展；双击选词 */
     if(pressed&&inside&&!clear_hit){
+        float mouse_x=get_mouse_x();
         layout_input_focus(widget->input);
-        layout_input_set_cursor_at(widget->input,get_mouse_x());
+        if(!widget->last_left){
+            unsigned long now=(unsigned long)SDL_GetTicks();
+            int shift=(SDL_GetModState()&SDL_KMOD_SHIFT)!=0;
+            if(widget->click_time!=0&&now-widget->click_time<400&&
+               SDL_fabsf(mouse_x-widget->click_x)<4.0f){
+                layout_input_select_word_at(widget->input,mouse_x);
+                widget->click_time=0;
+            }else{
+                if(shift){
+                    layout_input_extend_selection_at(widget->input,mouse_x);
+                }else{
+                    layout_input_set_cursor_at(widget->input,mouse_x);
+                    layout_input_begin_selection(widget->input);
+                }
+                widget->click_time=now;
+                widget->click_x=mouse_x;
+            }
+        }else{
+            layout_input_extend_selection_at(widget->input,mouse_x);
+        }
         widget->caret_time=SDL_GetTicks();
     }
 
@@ -1294,7 +1676,7 @@ void widget_input_set_text(widget_input_t *widget,const char *text){
 
     layout_input_set_text(widget->input,text);
     /* 程序化改写文本后光标放到末尾，用户可以直接接着输入 */
-    layout_input_set_cursor(widget->input,widget->input->length);
+    layout_input_set_cursor(widget->input,layout_input_length(widget->input));
     widget->caret_time=SDL_GetTicks();
 }
 
@@ -1310,11 +1692,7 @@ void widget_input_set_max_bytes(widget_input_t *widget,size_t max_bytes){
         return;
     }
 
-    widget->input->max_bytes=max_bytes;
-    if(max_bytes>0&&widget->input->length>max_bytes){
-        /* 复用 set_text 的截断逻辑，保证不会切出半个 UTF-8 字符 */
-        layout_input_set_text(widget->input,widget->input->text);
-    }
+    layout_input_set_max_bytes(widget->input,max_bytes);
 }
 
 void widget_input_focus(widget_input_t *widget){
@@ -1332,6 +1710,20 @@ void widget_input_blur(widget_input_t *widget){
 
 int widget_input_is_focused(const widget_input_t *widget){
     return widget!=NULL&&layout_input_is_focused(widget->input);
+}
+
+void widget_input_set_key_filter(widget_input_t *widget,input_key_filter_func filter,void *data){
+    if(widget==NULL||widget->input==NULL){
+        return;
+    }
+    widget->input->key_filter=filter;
+    widget->input->key_filter_data=data;
+}
+
+void widget_input_set_selection_color(widget_input_t *widget,unsigned color){
+    if(widget!=NULL){
+        widget->selection_color=color;
+    }
 }
 
 void widget_input_set_caret_blink(widget_input_t *widget,unsigned long blink_time){
@@ -1417,6 +1809,7 @@ widget_input_t *widget_create_raw_input(void *parent,float w,float h,float r,ali
     widget->placeholder_color=placeholder_color;
     widget->caret_color=caret_color;
     widget->clear_color=clear_color;
+    widget->selection_color=(focus_border_color&0xFFFFFF00u)|0x55u;
     widget->icon_color=text_color;
 
     widget->corner_radius=r>=0.0f?r:h/2.0f;

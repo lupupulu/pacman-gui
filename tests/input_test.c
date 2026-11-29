@@ -170,7 +170,7 @@ int main(void)
 
     input->l.x = FIELD_X;
     input->l.y = FIELD_Y;
-    input->cursor = 0;          /* 让初始光标从行首开始，便于观察 */
+    layout_input_set_cursor(input, 0);  /* 让初始光标从行首开始，便于观察 */
     input->text_scroll = 0.0f;
 
     update_root();
