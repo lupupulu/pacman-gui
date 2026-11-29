@@ -69,8 +69,8 @@ typedef struct {
 struct pacman_t {
     char *name; // 管理器名
 
-    /* 1 表示官方/非 AUR 仓库，允许用 pacman 检查更新、安装、删除。
-     * AUR 或第三方后端应保持 0，自己不实现这些能力时 UI 不显示操作按钮。 */
+    /* 1 表示后端实现了安装/更新/删除，UI 可以显示操作按钮。
+     * AUR 等不提供这些能力的后端保持 0，只显示信息。 */
     unsigned official:1;
 
     int (*init)(void);

@@ -699,8 +699,8 @@ Makefile 在构建时检查 `PATH`、`HOMEBREW_PREFIX`、`/opt/homebrew`、
 交叉编译或打包机没装 brew 时，可以用 `make HAVE_HOMEBREW=1` 强制编入；
 想明确排除时用 `make HAVE_HOMEBREW=0`。
 
-`pacman_homebrew.c` 实现了 `pacman_t` 的 Homebrew 版本。Homebrew 的
-`official` 为 0，因此不显示 pacman 的安装/更新/删除按钮：
+`pacman_homebrew.c` 实现了 `pacman_t` 的 Homebrew 版本。`official=1`，
+因此已安装页会显示安装/更新/删除按钮：
 
 - `pacman_homebrew_available()` 依次检查 `HOMEBREW_PREFIX/bin/brew`、
   `/opt/homebrew/bin/brew`、`/usr/local/bin/brew`、
@@ -710,12 +710,21 @@ Makefile 在构建时检查 `PATH`、`HOMEBREW_PREFIX`、`/opt/homebrew`、
   `brew list --versions --cask`，再通过 `pkg_add()` 加入全局数组；
 - 每个包创建一条 `package_t`，`stat` 统一设为 `PKG_STAT_INSTALLED`，
   `from` 指向 Homebrew 后端，`meta_data` 标记 `formula` 或 `cask`；
+- `check_updates()` 清空本后端的更新标记后运行
+  `brew outdated --verbose`，解析 `name (old) < new` / `name (old) != new`，
+  写入 `update_available` 和 `new_version`；
+- `query_installed()` 在已安装注册表里按后端+名字查找，补全版本、`stat`
+  并清掉更新字段；
+- `install_package` / `update_package` / `uninstall_package` 分别调用
+  `brew install|upgrade|uninstall --formula|--cask <name>`，
+  包名先过 `[A-Za-z0-9@._+-/]` 白名单，命令带 `HOMEBREW_NO_AUTO_UPDATE=1`；
+- `update()` / `update_all()` 分别对应 `brew update` / `brew upgrade`；
 - Homebrew CLI 文本没有 licenses、maintainer、submitter、描述等字段，这些内容
   使用卡片的空值回退；
 - `search(keyword)` 调用 `brew search --formula <keyword>` 和
   `brew search --cask <keyword>`（带 `HOMEBREW_NO_AUTO_UPDATE=1`，避免搜索时
   触发自动更新），逐行取包名并通过 `pkg_available_add()` 加入可安装视图；
-- 关键词只保留 `[A-Za-z0-9@._+-/]`，确保不会被拼进 shell 命令；
+- 搜索关键词只保留 `[A-Za-z0-9@._+-/]`，确保不会被拼进 shell 命令；
 - 搜索结果没有版本号，先填 `unknown`；命中已安装列表时由页面补上本地版本号。
 
 `pacman_init_all()` 只初始化各后端，不再枚举软件包。`main()` 在

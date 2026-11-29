@@ -897,8 +897,8 @@ layout_rect_t *create_layout_package(package_t *package){
         return NULL;
     }
 
-    /* 只有官方/非 AUR 后端才显示操作按钮；AUR 或没有包管理能力的
-     * 后端（例如 Homebrew）只显示信息。 */
+    /* 只有实现了安装/更新/删除的后端才显示操作按钮；AUR 等
+     * 没有包管理能力的后端只显示信息。 */
     int manageable=package->from!=NULL&&package->from->official&&!package->foreign;
 
     const char *primary_text="\\install install";
