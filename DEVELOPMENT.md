@@ -112,6 +112,7 @@ src/pacman.c   包管理器后端注册表、统一包视图与软件包卡片
 src/pacman.h    package_t、pacman_t 和后端接口
 src/pacman_alpm.c/.h      libalpm 已安装包后端
 src/pacman_homebrew.c/.h  Homebrew 后端（已安装枚举与可安装包搜索）
+src/pkg_search.c/.h       包搜索输入框控件（异步补全/标签/命令预览）
 src/sdlgui/
   sdlgui.c/.h       窗口、鼠标、绘制、事件循环与高 DPI 处理
   layout.c/.h       布局树、draft、label、list、tab、bbox 与 layout button
@@ -538,7 +539,7 @@ layout_label_t *label = create_layout_label(
   后台线程，不会在回调里直接跑 pacman。
 
 `init.c` 里创建 tabs 和页面布局，`main.c` 只负责初始化和事件循环：
-- `package` 页：搜索可安装包，结果卡片带 install 按钮
+- `package` 页：包搜索输入框（`pkg_search`），搜索补全 + 待处理标签 + 命令预览
 - `installed` 页：所有已注册后端的已安装包列表，可滚动，右侧带滑块
 - `settings` 页：空矩形
 
@@ -557,36 +558,31 @@ installed 页是一个容器，里面放 `layout_list_t`、右侧 `widget_slider
 `installed_page_update()` 里做，避免在遍历子布局的过程中删除列表项。
 过滤不区分 ASCII 大小写，只匹配包名；没有命中时显示 “No matching packages”。
 
-### packages 搜索
+### packages 搜索（pkg_search 控件）
 
-`package` 页走的是后端搜索，不依赖本地已安装列表：
+`package` 页复用独立控件 `pkg_search`（`src/pkg_search.c/.h`），不再自己维护
+搜索列表：
 
-- 输入停顿 `PACKAGES_SEARCH_DELAY`（350 ms）后自动搜索，回车立即搜索
-- 搜索在 `pthread` 里调用 `pacman_search_all(keyword)`，结果写进独立的
-  可安装包注册表 `pkg_available`；主线程 `pthread_join` 之后才读取，
-  和已安装列表的线程约定一致
-- `join` 后用 `pacman_available_count()/pacman_available_at()` 按
-  `PAGE_CARDS_PER_FRAME` 每帧补卡片，所以结果很多时界面也不卡
-- 结果里已经安装过的包会被标记为 `PKG_STAT_INSTALLED` 并补上本地版本号，
-  有更新时同步 `update_available/new_version`，卡片显示 update/delete 或
-  reinstall/delete 按钮
-- 显式已安装列表不包含作为依赖安装的包；搜索结果会再通过后端的
-  `query_installed()` 查本地数据库，所以 `gnu-free-fonts` 这类依赖包也会正确
-  显示为 reinstall/delete，而不会显示成可以 install
-- 已安装列表装载完成前（`pacman_installed_ready()` 为 0）不会读取
-  `pkg_installed`；loader 完成后主循环会再刷新一次 packages 页，补上安装状态
-- 关键词为空时只清空结果，不启动线程；没有结果时显示 “No matching packages”，
-  还没搜索时显示输入提示
-
-页面与 tabs 一样大，selector 浮在页面之上。`widget_create_tabs()` 会把传入的
-selector 标记为 `draw_last`，保证它晚于页面绘制。两个包页面都把列表的
-`front_offset` 设为 selector 高度加搜索框高度，`back_offset` 留出 selector
-高度：第一个 item 从搜索框下缘开始，滚动时可以从 selector 和搜索框底下经过；
-末尾也留出同样的空间。
+- 输入停顿 300 ms 后由后台 pthread 调用 `pacman_search_all(keyword)`；
+  主线程 join 之后才读取 `pkg_available`，搜索期间界面不卡顿
+- 下拉每项显示 `包名 · 后端/仓库 · 版本 · [installed]`，最多 8 条
+- `Up`/`Down` 选择，`Tab` 补全选中包名，`Esc` 关闭，回车把选中项加入待处理
+  并刷新命令预览（不执行任何命令）
+- 选中项变成可点击删除的小标签；同名同后端不会重复加入
+- 输入框下方实时生成命令：alpm 后端走 `sudo pacman -S --needed ...`，
+  homebrew 走 `brew install ...`；混选时用 `&&` 连接
+- 内核/驱动/关键组件（`linux`、`nvidia`、`xf86-video`、`mesa`、`systemd` 等）
+  会在命令下方显示橙色提醒，对应标签加橙色描边
+- 控件本身只占 输入框 + 标签 + 命令 + 提醒 的高度；下拉面板挂在父布局上并
+  置为 `draw_last`，浮在页面内容之上，删除控件时一并释放
+- `init_ui_refresh_available_packages()` 在安装/删除完成后刷新 `[installed]`
+  标记；`init_ui_stop_threads()` 在 `sdlgui_quit()` 前 join 搜索线程
 
 ```c
-page_apply_header(&installed_page->rect,&installed_page->header_offset,
-    installed_page->search,installed_page->list,selector->l.l.height);
+align_t zero=make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f);
+pkg_search_t *search=pkg_search_create(page,zero,NULL,NULL);
+pkg_search_place(search,40.0f,60.0f,520.0f);
+pkg_search_focus(search);
 ```
 
 ## 包管理器后端
