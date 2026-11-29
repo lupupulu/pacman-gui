@@ -30,6 +30,18 @@ LOST_ICON_OBJ := build/obj/lost_icon.o
 CC       ?= cc
 PKGCONF  ?= pkg-config
 PYTHON   ?= python3
+MSGFMT   ?= msgfmt
+
+# 翻译目录：po/*.po 编译成 build/locale/<lang>/LC_MESSAGES/pacman-gui.mo。
+# 运行时优先从可执行文件旁边的 locale 目录读取；没有 msgfmt 时跳过，
+# 界面回退英文（内建主题本来也不启用 gettext）。
+PO_FILES := $(wildcard po/*.po)
+HAVE_MSGFMT := $(shell command -v $(MSGFMT) >/dev/null 2>&1 && echo 1)
+ifeq ($(HAVE_MSGFMT),1)
+LOCALE_MOS := $(patsubst po/%.po,build/locale/%/LC_MESSAGES/pacman-gui.mo,$(PO_FILES))
+else
+LOCALE_MOS :=
+endif
 
 UNAME_S := $(shell uname -s)
 HAVE_PKGCONFIG := $(shell command -v $(PKGCONF) >/dev/null 2>&1 && echo 1)
@@ -148,13 +160,19 @@ CFLAGS  += -O0 -g3 -fsanitize=address,undefined
 LDFLAGS += -fsanitize=address,undefined
 endif
 
-.PHONY: all run debug clean font app run-app compdb test-input
+.PHONY: all run debug clean font locale app run-app compdb test-input
 
-all: $(TARGET)
+all: $(TARGET) $(LOCALE_MOS)
 
 $(TARGET): $(OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(OBJS) -o $@ $(LDFLAGS) $(LDLIBS)
+
+locale: $(LOCALE_MOS)
+
+build/locale/%/LC_MESSAGES/pacman-gui.mo: po/%.po
+	@mkdir -p $(dir $@)
+	$(MSGFMT) --check --check-format -o $@ $<
 
 # 输入框测试程序：不包含 src/main.o，使用自己的 main
 TEST_INPUT      := build/input-test
@@ -194,7 +212,7 @@ $(LOST_ICON_OBJ): $(LOST_ICON_C)
 	@mkdir -p $(dir $@) $(COMPDB_DIR)
 	$(CC) $(CFLAGS) $(COMPDB_ICON_FLAG) -c $(LOST_ICON_C) -o $@
 
-run: $(TARGET)
+run: $(TARGET) $(LOCALE_MOS)
 	./$(TARGET)
 
 debug:
@@ -226,12 +244,12 @@ ICONSET   := build/pacman-gui.iconset
 ICNS      := $(APP)/Contents/Resources/pacman-gui.icns
 PLIST_SRC := packaging/macos/Info.plist
 
-app: $(APP_BIN) $(ICNS) $(PLIST_SRC)
+app: $(APP_BIN) $(ICNS) $(PLIST_SRC) $(LOCALE_MOS)
 	@mkdir -p $(APP)/Contents/Resources
 	cp $(PLIST_SRC) $(APP)/Contents/Info.plist
 	@rm -rf $(APP)/Contents/Resources/assets
 	cp -R assets $(APP)/Contents/Resources/assets
-	@if [ -d locale ]; then rm -rf $(APP)/Contents/Resources/locale; cp -R locale $(APP)/Contents/Resources/locale; fi
+	@if [ -d build/locale ]; then rm -rf $(APP)/Contents/Resources/locale; cp -R build/locale $(APP)/Contents/Resources/locale; fi
 	@echo "已生成 $(APP)"
 
 $(APP_BIN): $(TARGET)

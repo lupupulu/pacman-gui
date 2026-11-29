@@ -117,7 +117,8 @@ static const icon_pair_t icon_default_rules[]={
     {.name="installed",.index=ICON_INSTALLED},
     {.name="install",.index=ICON_INSTALL},
     {.name="update",.index=ICON_UPDATE},
-    {.name="delete",.index=ICON_DELETE}
+    {.name="delete",.index=ICON_DELETE},
+    {.name="warning",.index=ICON_WARNING}
 };
 
 static darray_t(icon_pair_t) icon_rules;
@@ -310,6 +311,15 @@ int theme_init(void){
 
     if(!theme_load_default_font()){
         return 0;
+    }
+
+    /* 内建主题也把所有字号预热，卡片首次出现时不再现场加载字体。 */
+    for(size_t i=0;i<theme.text_size;i++){
+        for(size_t j=0;j<theme.font_size;j++){
+            if(theme.fonts[j]!=NULL){
+                obtain_font(theme.fonts[j],(float)theme.text[i]);
+            }
+        }
     }
 
     if(!theme_create_builtin_lost()){
@@ -634,11 +644,15 @@ void theme_set(const char *path,const char *file){
                              _("theme_set: failed to copy font name %s"),family);
                 goto fail;
             }
-            /* 统一从 obtain_font 入口取字体：命中缓存直接复用，找不到时回退内嵌字体 */
-            if(obtain_font(family,(float)tmp.text[0])==NULL){
-                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                             _("theme_set: failed to obtain font %s"),family);
-                goto fail;
+            /* 统一从 obtain_font 入口取字体：命中缓存直接复用，找不到时回退内嵌字体。
+             * 三档字号一并预热，避免第一张卡片创建 TEXT_SUBTITLE 时才加载字体，
+             * 在用户输入/浏览时卡一帧。 */
+            for(size_t j=0;j<tmp.text_size;j++){
+                if(obtain_font(family,(float)tmp.text[j])==NULL){
+                    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                                 _("theme_set: failed to obtain font %s"),family);
+                    goto fail;
+                }
             }
         }
     }else{

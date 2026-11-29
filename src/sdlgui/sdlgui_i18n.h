@@ -55,7 +55,8 @@
 
 #define _(String) gettext(String)
 
-/* 按环境 locale 启用 gettext；由 theme_set() 成功加载主题后调用 */
+/* 按环境 locale 启用 gettext；由 theme_set() 成功加载外部主题后调用。
+ * 内建主题不调用它，只补 LC_CTYPE，界面保持英文。 */
 void sdlgui_i18n_init(void);
 
 #endif

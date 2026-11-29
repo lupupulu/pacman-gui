@@ -108,13 +108,14 @@ static int gui_path_list_add(char **list,const char *entry){
     return 1;
 }
 
-/* 优先跟随环境 locale；环境不是多字节编码（例如 LANG=C）时退回常见
- * UTF-8 locale。CDS/input 的 UTF-8 光标移动依赖 MB_CUR_MAX>1。 */
-static void gui_setup_locale(void){
-    if(setlocale(LC_ALL,"")==NULL){
-        setlocale(LC_ALL,"C");
-    }
+/* 环境 locale 不可用（例如 LANG=C）时，只在 LC_CTYPE 上退回常见 UTF-8
+ * locale。CDS/input 的 UTF-8 光标移动依赖 MB_CUR_MAX>1，而 LC_MESSAGES
+ * 继续留在 C，避免内建主题意外启用了系统 messages 域的翻译。 */
+static void gui_setup_ctype(void){
     if(MB_CUR_MAX>1){
+        return;
+    }
+    if(setlocale(LC_CTYPE,"")!=NULL&&MB_CUR_MAX>1){
         return;
     }
 
@@ -126,6 +127,14 @@ static void gui_setup_locale(void){
             return;
         }
     }
+}
+
+/* 加载外部主题后按环境 locale 启用完整的本地化（含 LC_MESSAGES）。 */
+static void gui_setup_locale(void){
+    if(setlocale(LC_ALL,"")==NULL){
+        setlocale(LC_ALL,"C");
+    }
+    gui_setup_ctype();
 }
 
 void sdlgui_i18n_init(void){
@@ -146,6 +155,13 @@ void sdlgui_i18n_init(void){
             if(!gui_path_readable(from_parent)){
                 free(from_parent);
                 from_parent=NULL;
+                /* macOS 应用包：可执行文件在 Contents/MacOS，翻译在
+                 * Contents/Resources/locale。 */
+                from_parent=gui_join_path(base,"../Resources/locale");
+                if(!gui_path_readable(from_parent)){
+                    free(from_parent);
+                    from_parent=NULL;
+                }
             }
         }
     }
@@ -464,9 +480,9 @@ void sdlgui_init(const char *title,int width,int height,const char *iconpath,con
 
     ui_scale_locked=1;
 
-    /* 没有加载到主题配置时 theme_set 不会调用 i18n 初始化，这里兜底，
-     * 保证输入框的光标按 UTF-8 字符移动而不是按字节。 */
-    gui_setup_locale();
+    /* 内建主题只补 LC_CTYPE，LC_MESSAGES 保持 C（界面为英文）；
+     * 外部主题已经在 theme_set() 里启用完整的 gettext 本地化。 */
+    gui_setup_ctype();
 
     if(iconpath!=NULL){
         /* macOS 上窗口图标无效，但开发时其他平台仍然需要 */

@@ -39,6 +39,7 @@ make debug    # ASan/UBSan 版本，查内存问题
 make app      # macOS：生成 build/pacman-gui.app
 make run-app  # macOS：生成并用 Finder 打开 .app
 make font     # 重新生成嵌入字体的 build/pacman_pixel_font.c
+make locale   # 编译 po/*.po 到 build/locale
 make clean    # 清理
 
 # 优化级别 / 链接时优化；切换时 Makefile 会自动重建对象文件
@@ -112,7 +113,6 @@ src/pacman.c   包管理器后端注册表、统一包视图与软件包卡片
 src/pacman.h    package_t、pacman_t 和后端接口
 src/pacman_alpm.c/.h      libalpm 已安装包后端
 src/pacman_homebrew.c/.h  Homebrew 后端（已安装枚举与可安装包搜索）
-src/pkg_search.c/.h       包搜索输入框控件（异步补全/标签/命令预览）
 src/sdlgui/
   sdlgui.c/.h       窗口、鼠标、绘制、事件循环与高 DPI 处理
   layout.c/.h       布局树、draft、label、list、tab、bbox 与 layout button
@@ -126,6 +126,8 @@ src/CDS/cds.c  CDS 的唯一实现单元（DARRAY_/CONFC_/INPUT_IMPLEMENTATION�
 packaging/macos/Info.plist   macOS 应用包信息
 build/pacman_pixel_font.c    构建时生成的嵌入字体源（已被 .gitignore 忽略）
 build/lost_icon.c            构建时生成的内置 lost 图标源（已被 .gitignore 忽略）
+build/locale/<lang>/LC_MESSAGES/pacman-gui.mo  由 po/*.po 编译的翻译（已被 .gitignore 忽略）
+po/*.po                      界面翻译源文件
 assets/theme.toml            主题名映射（theme 参数 -> 主题目录名）
 assets/Default/icon/*.svg     默认主题图标源文件
 assets/Default/icon/lost.png  默认主题自带的 lost 图标（由 gen_lost_icon.py 生成）
@@ -136,6 +138,8 @@ assets/Default/icon/install.png 安装图标
 assets/Default/icon/update.png 更新图标
 assets/Default/icon/delete.png 删除图标
 assets/Default/icon/settings.png 设置图标
+assets/Default/icon/warning.svg   关键包操作前二次确认的警告图标源文件
+assets/Default/icon/warning.png   警告图标运行时 PNG
 tools/         字体、图标、icns 与编译数据库生成脚本
 assets/        主题、字体、图标
 build/         构建产物（已被 .gitignore 忽略）
@@ -525,7 +529,9 @@ layout_label_t *label = create_layout_label(
 `pacman.h` 只暴露这一个构造函数：
 
 - 包名：`TEXT_SUBTITLE`
-- 版本、维护者/提交者、许可证：`TEXT_CONTEXT`
+- 版本、来源、维护者/提交者、许可证：`TEXT_CONTEXT`
+- 来源显示在首行右侧：普通后端取 `pacman_t.name`；alpm 后端里非 AUR 包
+  显示为 `pacman`，AUR/`pacman -Qm` 标记的外部包显示为 `aur`
 - 右侧按钮上下排列且等宽：
   - 未安装：`\\install install`
   - 已安装且检测到新版本：上方 `\\update update`，下方 `\\delete delete`
@@ -533,13 +539,25 @@ layout_label_t *label = create_layout_label(
 - 版本行在可更新时显示 `Version: 旧版本 -> 新版本`
 - maintainer 和 submitter 都为空时，整行人员信息不创建、不显示
 - `licenses` 为空时不创建许可证行
-- 只有 `package->from->official` 为 1 且 `package->foreign == 0`
-  （官方同步仓库、非 AUR/手动安装）的卡片才创建按钮；AUR/外部包或没有
-  包管理能力的后端只显示信息。按钮通过 `pacman_action_start()` 把操作交给
-  后台线程，不会在回调里直接跑 pacman。
+- 只有 `package->from->official` 为 1，且
+  `package->foreign == 0 || package->from->foreign_manageable == 1`
+  的卡片才创建按钮：alpm 找到 AUR helper 后 `foreign_manageable` 为 1，
+  AUR 包也能操作；没有包管理能力的后端只显示信息。按钮通过
+  `pacman_action_start()` 把操作交给后台线程，不会在回调里直接跑 pacman。
+- 内核、驱动、基础库等关键包在 `pkg_add()` / `pkg_available_add()` 时通过
+  `pacman_package_is_critical()` 写入 `package_t.need_warning`：第一次点击
+  只把按钮文字改成 `\\warning + 原操作`（例如 `\\warning \\install reinstall`），
+  第二次点击才真正启动操作；操作被后端拒绝时按钮恢复原文。图标规则名是
+  `warning`，默认主题提供 `assets/Default/icon/warning.png`。
+- 关键包规则在 `pacman.c` 的 `package_critical_rules[]`，按名字前缀 +
+  `-` 边界匹配，包含 `linux*`、`nvidia*`、`xf86-video*`、`mesa*`、
+  `amdgpu*`、`dkms*`、`systemd*`、`glibc*`、`gcc-libs*`、`grub*`、
+  `refind*`、`zfs*`、`virtualbox-host-modules*`、`pacman*`、`filesystem*`、
+  `pam*`、`openssl*`、`dbus*`、`mkinitcpio*`、`dracut*`、`plymouth*`、
+  `sudo*`、`bash*`、`coreutils*`。
 
 `init.c` 里创建 tabs 和页面布局，`main.c` 只负责初始化和事件循环：
-- `package` 页：包搜索输入框（`pkg_search`），搜索补全 + 待处理标签 + 命令预览
+- `package` 页：搜索可安装包，结果卡片带 install 按钮
 - `installed` 页：所有已注册后端的已安装包列表，可滚动，右侧带滑块
 - `settings` 页：空矩形
 
@@ -548,42 +566,59 @@ installed 页是一个容器，里面放 `layout_list_t`、右侧 `widget_slider
 滑块通过 `list_get_content_height()` 获取内容总长度，并在页面更新时同步
 `list_get_slide()`。卡片宽度由所在的 `layout_list_t` 决定，内部标签和按钮会在
 `package_update()` 中按卡片宽度重新定位。后端没有提供 maintainer/submitter 时，
-人员信息行会被省略。UI 初始化时列表为空，后台枚举线程结束后由主循环
-推进“已枚举”游标：`init_ui_begin_refresh_packages()` 记录包总数，
-`init_ui_refresh_packages_batch(32)` 每帧推进游标，卡片则由
-`installed_page_update()` 按 `PAGE_CARDS_PER_FRAME` 每帧补进列表，
-因此建卡和输入搜索词期间界面都保持可响应。包操作完成后的整表重建会先记下
-列表滚动位置，等卡片重新长到足够高再恢复，更新单个包不会跳回顶部。
+人员信息行会被省略。UI 初始化时列表为空；后台枚举每完成一个后端，
+`pacman_installed_progress()` 就递增一次。主循环发现进度变化后调用
+`init_ui_begin_refresh_packages()`：它从当前注册表取一份稳定指针快照
+`pacman_package_snapshot()`，清空旧卡片后从快照补卡片；每帧同时受
+`PAGE_CARDS_PER_FRAME` 和 4 ms 时间预算限制，避免输入时长时间占用主线程。因此 alpm 先枚举完时可以先显示 alpm 的包，不必等
+Homebrew 或其他后端全部结束；后续后端完成时再取新快照重建。包操作完成后的
+整表重建会先记下滚动位置，等卡片重新长到足够高再恢复，更新单个包不会跳回顶部。
 
 搜索框的 `change_callback` 只记录过滤词和脏标记，清空列表并重新扫描放在
 `installed_page_update()` 里做，避免在遍历子布局的过程中删除列表项。
 过滤不区分 ASCII 大小写，只匹配包名；没有命中时显示 “No matching packages”。
 
-### packages 搜索（pkg_search 控件）
+### packages 搜索
 
-`package` 页复用独立控件 `pkg_search`（`src/pkg_search.c/.h`），不再自己维护
-搜索列表：
+`package` 页走的是后端搜索，不依赖本地已安装列表：
 
-- 输入停顿 300 ms 后由后台 pthread 调用 `pacman_search_all(keyword)`；
-  主线程 join 之后才读取 `pkg_available`，搜索期间界面不卡顿
-- 下拉每项显示 `包名 · 后端/仓库 · 版本 · [installed]`，最多 8 条
-- `Up`/`Down` 选择，`Tab` 补全选中包名，`Esc` 关闭，回车把选中项加入待处理
-  并刷新命令预览（不执行任何命令）
-- 选中项变成可点击删除的小标签；同名同后端不会重复加入
-- 输入框下方实时生成命令：alpm 后端走 `sudo pacman -S --needed ...`，
-  homebrew 走 `brew install ...`；混选时用 `&&` 连接
-- 内核/驱动/关键组件（`linux`、`nvidia`、`xf86-video`、`mesa`、`systemd` 等）
-  会在命令下方显示橙色提醒，对应标签加橙色描边
-- 控件本身只占 输入框 + 标签 + 命令 + 提醒 的高度；下拉面板挂在父布局上并
-  置为 `draw_last`，浮在页面内容之上，删除控件时一并释放
-- `init_ui_refresh_available_packages()` 在安装/删除完成后刷新 `[installed]`
-  标记；`init_ui_stop_threads()` 在 `sdlgui_quit()` 前 join 搜索线程
+- 输入停顿 `PACKAGES_SEARCH_DELAY`（350 ms）后自动搜索，回车立即搜索；
+  输入一旦变化就把旧结果标记为过期并清空，立即显示“正在搜索软件包...”，
+  不再继续展示上一个关键词的卡片
+- UI 线程先调用 `pacman_search_begin(keyword)` 清空旧注册表，再在
+  `pthread` 里调用 `pacman_search_run()`；结果写进独立的可安装包注册表
+  `pkg_available`。每完成一批（后端或后端内部检查点），搜索线程按相关性
+  排序并推进 `pacman_search_progress()`
+- 主线程发现进度变化后用 `pacman_available_snapshot()` 取稳定指针快照，
+  按 `PAGE_CARDS_PER_FRAME` 和 4 ms 时间预算每帧补卡片；一个后端结束就先
+  列出它的结果，不必等所有后端都搜完，所以结果很多时界面也不卡
+- 相关性顺序：包名完全匹配 > 包名前缀匹配 > 包名子串匹配 > 来源/描述命中；
+  同分时按名称、官方包优先、后端名的顺序稳定排列
+- 每次 commit 后只保留相关性最高的 `PKG_AVAILABLE_LIMIT`（300）条：
+  AUR 模糊搜索可能返回上千条，全部建卡会持续占用主线程；保留结果已经
+  足够浏览和操作。被截断的包先放进 retired 数组，等下一次清空搜索时再
+  释放，避免 UI 上一份快照里的指针失效
+- 结果里已经安装过的包会被标记为 `PKG_STAT_INSTALLED` 并补上本地版本号，
+  有更新时同步 `update_available/new_version`，卡片显示 update/delete 或
+  reinstall/delete 按钮
+- 显式已安装列表不包含作为依赖安装的包；搜索结果会再通过后端的
+  `query_installed()` 查本地数据库，所以 `gnu-free-fonts` 这类依赖包也会正确
+  显示为 reinstall/delete，而不会显示成可以 install
+- 已安装列表装载完成前（`pacman_installed_ready()` 为 0）不会读取
+  `pkg_installed` 的完整状态；搜索完成后如果 loader 还没结束，主线程会在
+  loader 完成后刷新一次 packages 页，补上已安装标记
+- 关键词为空时只清空结果，不启动线程；没有结果时显示 “No matching packages”，
+  还没搜索时显示输入提示
+
+页面与 tabs 一样大，selector 浮在页面之上。`widget_create_tabs()` 会把传入的
+selector 标记为 `draw_last`，保证它晚于页面绘制。两个包页面都把列表的
+`front_offset` 设为 selector 高度加搜索框高度，`back_offset` 留出 selector
+高度：第一个 item 从搜索框下缘开始，滚动时可以从 selector 和搜索框底下经过；
+末尾也留出同样的空间。
 
 ```c
-align_t zero=make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f);
-pkg_search_t *search=pkg_search_create(page,zero,NULL,NULL);
-pkg_search_place(search,40.0f,60.0f,520.0f);
-pkg_search_focus(search);
+page_apply_header(&installed_page->rect,&installed_page->header_offset,
+    installed_page->search,installed_page->list,selector->l.l.height);
 ```
 
 ## 包管理器后端
@@ -599,7 +634,11 @@ for(size_t i=0;i<count;i++){
 }
 ```
 
-`pkg_installed` 以 `package_t.name` 升序排列，增删由 `pacman.c` 统一负责：
+`pkg_installed` 以 `package_t.name` 升序排列，增删由 `pacman.c` 统一负责。
+数组里存的是独立 malloc 的 `package_t *`，追加/排序只移动指针，不移动
+`package_t` 本身；因此 UI 卡片可以持有稳定指针，后台线程继续加载也不会失效。
+注册表数组由 `registry_lock` 保护，`pacman_package_snapshot()` 在锁内复制一份
+指针快照供 UI 逐帧建卡。
 
 - `package_t.from` 现在是指向所属后端的 `pacman_t *`；它不再是字符串，
   AUR 后端将来只需要提供自己的 `pacman_t`，注册表就能区分来源。
@@ -623,15 +662,22 @@ for(size_t i=0;i<count;i++){
   注册表接管；
 - `pkg_available_add()` 按 `from/name/meta_data` 去重，和 `pkg_add()` 不同，
   它不会触发 `pkg_resync()`，避免在搜索线程里回头写已安装数组；
-- 新条目追加到末尾，**保持后端的返回顺序、不按字母排序**：搜索结果的相关性
-  由后端决定，页面也只按数组顺序生成卡片；
-- `pacman_search_all(keyword)` 先清空注册表，再依次调用所有支持搜索的后端；
-- 主线程用 `pacman_available_count()` / `pacman_available_at()` 按数组顺序遍历；
+- 新条目先追加，每个检查点由 `pacman_search_commit()` 在锁内按相关性
+  qsort：包名完全匹配 > 前缀 > 子串 > 来源/描述命中；同分时官方包优先；
+- `pacman_search_begin(keyword)` 在 UI 线程清空注册表并重置进度；
+  `pacman_search_run()` 在后台线程依次调用所有支持搜索的后端，每完成一批
+  就通过 `pacman_search_commit()` 排序、推进 `pacman_search_progress()`，
+  最后置 `pacman_search_done()`。清空必须发生在 UI 释放旧快照之后，否则
+  后台线程释放 `package_t` 会让页面拿到悬空指针。alpm 在官方
+  仓库结果解析完、开始 AUR 网络搜索前会先 commit 一次，所以官方结果可以先
+  显示；Homebrew 的 formula/cask 也各 commit 一次；
+- 主线程按进度变化调用 `pacman_available_snapshot()`，从有序快照逐帧生成卡片；
+  搜索线程继续追加下一批结果时，旧快照里的 `package_t` 指针仍然有效；
+- 窗口关闭时先调用 `pacman_search_cancel()`，再 join 搜索/枚举线程；
+  `alpm_run()` 用 `poll(...,100ms)` 轮询并在取消时 `SIGKILL` 子进程，
+  避免 `pacman`/`yay` 网络卡住导致窗口无法退出；
 - `pacman_installed_find(package->from,name)` 用来判断搜索结果是否已安装；
 - `pacman_quit_all()` 会一并释放可安装注册表。
-
-搜索线程只写 `pkg_available`，主线程 `pthread_join` 之后才读；页面在等待结果
-期间把 `scan_running` 置 0，因此不会并发访问。
 
 默认注册逻辑在 `register_default_backends()` 中：
 
@@ -660,9 +706,10 @@ for(size_t i=0;i<count;i++){
 安装事务交给 `pacman` 命令本身，避免在 GUI 里重复解析 `pacman.conf`：
 
 - `search(keyword)` 执行
-  `pacman -Ss --color never -- <keyword>`，只解析官方同步仓库的结果；
+  `pacman -Ss --color never -- <keyword>`，解析官方同步仓库的结果；
   每行的 `repo/name version` 变成 `package_t`，`from` 指向 alpm 后端，
-  `meta_data` 为 NULL，`stat = PKG_STAT_NULL`。
+  `meta_data` 为 NULL，`stat = PKG_STAT_NULL`。之后如果找到了 AUR helper，
+  再追加 AUR 搜索（见下面的“AUR 支持”）。
 - `list_installed()` 结束后执行 `pacman -Qm --color never`，把不在官方同步
   仓库里的 AUR/手动安装包标记为 `foreign = 1`；`pacman -Qm` 失败时保守地
   把所有 alpm 包标成 foreign，避免误操作。
@@ -680,13 +727,38 @@ for(size_t i=0;i<count;i++){
   动作不捕获 pacman 的 stdout/stderr，只看退出码：pacman hook 可能 fork 出
   继承管道的后台进程，如果等待 pipe EOF，包已经删掉但后台线程会一直不结束，
   主循环就不会重新枚举注册表。
-- 只有 `official = 1` 且包本身不是 foreign 的后端/包允许这些操作；当前只有
-  alpm 设置 official，Homebrew 和未来的 AUR 后端不会走 pacman 事务。
+- `official = 1` 且（包本身不是 foreign，或后端的 `foreign_manageable = 1`）
+  时才允许这些操作；alpm 设置 official，并在找到 AUR helper 时设置
+  `foreign_manageable`，把 foreign 包的安装/更新交给 helper。
 - 所有命令都在后台线程执行。`pacman_action_start()` 会复制包名等字段，
   不继续持有注册表里的 `package_t`；主循环用 `pacman_action_poll()` 等待
   完成，然后清空旧卡片、重新枚举并重建 UI。
 - 测试时可以设置 `PACMAN_GUI_DRY_RUN=1` 只记录命令不执行；
   `PACMAN_GUI_PACMAN=/path/to/fake-pacman` 可以替换 pacman 命令做解析测试。
+
+### AUR 支持
+
+AUR 没有独立的 libalpm 仓库，安装事务必须由 helper 完成；这里不新建一个
+会重复枚举 installed 的后端，而是让 alpm 后端在找到 helper 时获得
+`foreign_manageable = 1`：
+
+- helper 按 `PACMAN_GUI_AUR_HELPER`、`yay`、`paru`、`pikaur` 的顺序查找，
+  常见目录和 `PATH` 都会检查；找不到时 AUR 搜索跳过，foreign 包保持只读；
+- `search()` 在 `pacman -Ss` 之后追加
+  `helper -Ss --aur --color never -- <keyword>`，解析 `aur/name version`
+  行；结果 `from` 仍指向 alpm 后端、`foreign = 1`、`meta_data = "aur"`，
+  同名官方结果已存在时跳过，避免重复卡片；
+- 卡片来源因此显示 `aur`，`foreign_manageable` 让 AUR 包也显示按钮；
+  `pacman_action_start()` 和 `package_update()` 使用同一条件判断；
+- `check_updates()` 在 pacman 官方更新之后追加
+  `helper -Qu --aur --color never`，只给 foreign 包写 `new_version`；
+- foreign 包的 install/update/reinstall 走
+  `helper -S [--needed|--rebuild] --noconfirm <name>`，由 helper 自己提权；
+  以 root 运行时拒绝执行（AUR 构建不能以 root 进行）；删除仍走
+  `pacman -R`，因为 AUR 包在 pacman 本地数据库里就是普通包；
+- helper 失败不会破坏注册表，主循环仍按原有流程重新枚举已安装包。
+- AUR helper 的安装/更新动作与 pacman 一样不捕获 stdout/stderr，避免提权
+  子进程继承管道导致操作线程永久等待；搜索和更新检查仍捕获输出并解析。
 
 Makefile 通过 `pkg-config --exists libalpm` 做编译期判断：找到时定义
 `HAVE_LIBALPM=1`、编译 `pacman_alpm.c` 并链接 `-lalpm`；没找到时不把该源文件
@@ -731,13 +803,14 @@ Makefile 在构建时检查 `PATH`、`HOMEBREW_PREFIX`、`/opt/homebrew`、
 `pacman_init_all()` 只初始化各后端，不再枚举软件包。`main()` 在
 `sdlgui_init()` 之前调用它；`init_ui()` 完成后，主线程创建一个 pthread 执行
 `pacman_list_installed_all()`，该线程通过各后端的 `list_installed()` /
-`pkg_add()` 填充全局数组。主循环用 `SDL_AtomicInt` 轮询完成标志，
-`pthread_join` 之后调用 `init_ui_begin_refresh_packages()`；之后每帧调用
-`init_ui_refresh_packages_batch(32)` 追加一批卡片，建卡期间仍回到事件循环，
-因此窗口可以先显示，枚举和建卡都不会长时间阻塞交互。
+`pkg_add()` 填充全局数组。每完成一个后端，`pacman_installed_progress()`
+递增；主循环发现进度变化就调用 `init_ui_begin_refresh_packages()` 取当前
+快照并重建列表，之后每帧按 `PAGE_CARDS_PER_FRAME` 补卡片。因此第一个后端
+结束时就能看到它的包，不必等所有后端完成。
 
-枚举期间 UI 不读取 `pkg_installed`；退出时主线程也会先 join 枚举线程，
-再调用 `pacman_quit_all()` 释放后端和包数据。
+后台线程只追加注册表项；UI 读取的是快照指针，`package_t` 本身不会因数组
+扩容而移动。退出时主线程会先 join 枚举线程，再调用 `pacman_quit_all()`
+释放后端和包数据。
 
 ## Tabs 控件
 
@@ -1025,11 +1098,27 @@ macOS 的窗口图标 API 本身不生效，图标由应用包里的 `.icns` 提
 
 ## 本地化
 
-日志和错误消息的 msgid 统一使用英语，通过 gettext 本地化，textdomain 为 `pacman-gui`。
-运行时优先使用 `<可执行文件目录>/locale`，其次 `<可执行文件目录>/../locale`，
-最后退回编译时的 `SDLGUI_LOCALEDIR`（默认当前目录的 `locale`）；也可以用
-`-DSDLGUI_LOCALEDIR=\"...\"` 指定其他目录。`sdlgui_init()` 先把 locale 固定为 C，
-内置主题保持英文；`theme_set()` 成功加载主题后才按环境 locale 调用 gettext。
+界面文字和日志的 msgid 统一使用英语，textdomain 为 `pacman-gui`。
+`po/*.po` 由 `msgfmt` 编译到 `build/locale/<lang>/LC_MESSAGES/pacman-gui.mo`，
+`make` 和 `make locale` 都会生成；没有安装 `msgfmt` 时跳过，界面回退英文。
+仓库里的 `po/zh_CN.po` 只翻译界面文字，日志保持英文 msgid，方便对照源码排查。
+
+运行时依次查找：
+
+1. `<可执行文件目录>/locale`
+2. `<可执行文件目录>/../locale`（开发时从 `build/` 回到仓库根）
+3. `<可执行文件目录>/../Resources/locale`（macOS 应用包）
+4. 编译时的 `SDLGUI_LOCALEDIR`（默认当前目录的 `locale`）
+
+也可以用 `-DSDLGUI_LOCALEDIR=\"...\"` 指定其他目录。
+
+`sdlgui_init()` 先把 locale 固定为 C，再加载主题：
+
+- 内置主题（没有加载到 `config.toml`）保持英文；为了 UTF-8 输入光标，
+  只在 `LC_CTYPE` 上回退到可用的 UTF-8 locale，`LC_MESSAGES` 仍是 C。
+- 非内置主题：`theme_set()` 成功加载配置后才按环境 locale 启用完整的
+  gettext，界面跟随系统语言。仓库自带 `po/zh_CN.po`，`LANG=zh_CN.UTF-8`
+  时显示简体中文；其他语言可以按同样方式添加 `po/<lang>.po`。
 
 macOS 默认没有 `libintl`。`src/sdlgui/sdlgui_i18n.h` 检测不到 `<libintl.h>` 时会把
 `gettext` / `bindtextdomain` 换成空操作，界面回退英文；装了 Homebrew gettext 后

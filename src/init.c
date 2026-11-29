@@ -21,6 +21,7 @@
 
 #include <SDL3/SDL.h>
 #include <ctype.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,13 +30,17 @@
 #include "widget.h"
 #include "sdlgui_i18n.h"
 #include "pacman.h"
-#include "pkg_search.h"
 #include "init.h"
 
 #define PAGE_MARGIN 16.0f
 #define PAGE_SEARCH_GAP 8.0f
-/* 每帧最多创建的卡片数：搜索输入、后台枚举时都保持界面可响应 */
+/* 每帧最多创建的卡片数，以及建卡时间预算；搜索输入、后台枚举时都
+ * 保持界面可响应。达到任一上限就回到事件循环。 */
 #define PAGE_CARDS_PER_FRAME 12
+#define PAGE_CARD_BUDGET_NS 4000000ull
+/* 停止输入多久后才发起后端搜索，避免每敲一个字符都起一个 brew 进程 */
+#define PACKAGES_SEARCH_DELAY 350
+
 /* 通过 pacman.c 的统一包视图生成列表。 */
 static layout_list_t *create_package_list(layout_t *parent){
     layout_list_t *list=create_layout_list(
@@ -53,15 +58,206 @@ static layout_list_t *create_package_list(layout_t *parent){
     return list;
 }
 
-/* ---- packages 页：包搜索输入框 ---- */
+static char *page_strdup(const char *text){
+    if(text==NULL){
+        return NULL;
+    }
+    size_t size=strlen(text)+1;
+    char *copy=malloc(size);
+    if(copy!=NULL){
+        memcpy(copy,text,size);
+    }
+    return copy;
+}
+
+/* ---- packages 页：搜索可安装包 ---- */
 
 typedef struct {
     layout_rect_t rect;
-    pkg_search_t *search;
-    float header_offset;   /* selector 占用的高度，控件从这里开始 */
+    layout_list_t *list;
+    widget_slider_t *slider;
+    widget_input_t *search;
+    layout_label_t *intro_hint;     /* 还没输入关键词 */
+    layout_label_t *searching_hint; /* 正在等后端结果 */
+    layout_label_t *empty_hint;     /* 搜索完成但没有结果 */
+
+    char keyword[128];          /* 搜索框当前内容 */
+    package_t **results;        /* 当前显示结果的稳定指针快照 */
+    size_t results_count;
+    size_t scan_index;          /* 已经生成卡片的结果下标 */
+    float header_offset;        /* selector 占用的高度，搜索框从这里开始 */
+    float restore_slide;        /* 新一批结果到达前记下的滚动位置 */
+    unsigned long change_time;  /* 最近一次输入时间，用于防抖 */
+    int last_progress;          /* 已经消费的搜索进度 */
+
+    unsigned keyword_dirty:1;
+    unsigned scan_running:1;
+    unsigned searching:1;       /* 后台搜索线程在跑 */
+
+    pthread_t thread;
 }packages_page_t;
 
 static packages_page_t *packages_page_view=NULL;
+
+static void packages_page_sync_hints(packages_page_t *page);
+static void packages_page_start_search(packages_page_t *page);
+
+/* 后台线程：只写 pacman 的可安装注册表；主线程按 progress 取快照 */
+static void *packages_page_search_thread(void *data){
+    (void)data;
+    pacman_search_run();
+    return NULL;
+}
+
+/* 单个搜索结果如果已经装过，就补上本地版本和更新标记，卡片会显示
+ * update/delete。这个函数在创建卡片时按帧调用，避免一次性扫描几百条结果
+ * 把主线程卡住。 */
+static void packages_page_mark_installed(package_t *package){
+    if(!pacman_installed_ready()||package==NULL||package->name==NULL){
+        return;
+    }
+
+    package_t *installed=pacman_installed_find(package->from,package->name);
+    if(installed==NULL){
+        /* 依赖包不在 installed 页的显式列表里，但仍然算已安装。 */
+        if(pacman_query_installed(package)){
+            return;
+        }
+        /* 之前标记成已安装、但已经被删掉的搜索结果恢复为可安装。
+         * AUR 搜索结果靠 meta_data 记住来源，不能退回 pacman。 */
+        package->stat=PKG_STAT_NULL;
+        package->foreign=(package->meta_data!=NULL&&
+            strcmp(package->meta_data,"aur")==0)?1u:0u;
+        package->update_available=0;
+        free(package->new_version);
+        package->new_version=NULL;
+        return;
+    }
+
+    package->stat=PKG_STAT_INSTALLED;
+    package->foreign=installed->foreign;
+    char *version=page_strdup(installed->version);
+    if(version!=NULL){
+        free(package->version);
+        package->version=version;
+    }
+    free(package->new_version);
+    package->new_version=NULL;
+    package->update_available=0;
+    if(installed->update_available&&installed->new_version!=NULL){
+        char *new_version=page_strdup(installed->new_version);
+        if(new_version!=NULL){
+            package->new_version=new_version;
+            package->update_available=1;
+        }
+    }
+}
+
+/* 清空当前显示结果（新搜索/刷新前用） */
+static void packages_page_reset_results(packages_page_t *page){
+    if(page==NULL){
+        return;
+    }
+    if(page->list!=NULL){
+        list_clear(page->list);
+        list_set_slide(page->list,0.0f);
+    }
+    free(page->results);
+    page->results=NULL;
+    page->results_count=0;
+    page->scan_index=0;
+    page->scan_running=0;
+    page->restore_slide=0.0f;
+    if(page->slider!=NULL){
+        page->slider->all_height=0.0f;
+        widget_slider_set(page->slider,0.0f);
+    }
+}
+
+/* 从注册表取一份稳定快照并重建卡片来源。每次后端搜索完成都会调用，
+ * 所以列表可以边搜边显示；旧快照的 package_t 指针仍然有效，直接释放
+ * 数组即可。 */
+static void packages_page_rebuild_results(packages_page_t *page){
+    if(page==NULL||page->list==NULL){
+        return;
+    }
+
+    float slide=list_get_slide(page->list);
+    if(slide>0.5f&&page->results_count>0){
+        page->restore_slide=slide;
+    }
+    list_clear(page->list);
+    free(page->results);
+    page->results=NULL;
+    page->results_count=0;
+
+    page->results=pacman_available_snapshot(&page->results_count);
+    page->scan_index=0;
+    page->scan_running=page->results_count>0?1:0;
+    if(page->results_count==0){
+        page->restore_slide=0.0f;
+    }
+    if(page->slider!=NULL){
+        page->slider->all_height=0.0f;
+        widget_slider_set(page->slider,0.0f);
+    }
+}
+
+static void packages_page_sync_hints(packages_page_t *page){
+    if(page==NULL){
+        return;
+    }
+
+    int empty=page->list==NULL||page->list->sons.size==0;
+    int has_keyword=page->keyword[0]!='\0';
+    int busy=page->searching||page->scan_running||page->keyword_dirty;
+    /* 清空关键词时不需要等后端，直接回到输入提示。 */
+    int show_intro=!has_keyword&&empty;
+    int show_searching=has_keyword&&busy&&empty;
+    int show_empty=has_keyword&&empty&&!busy;
+
+    if(page->intro_hint!=NULL){
+        page->intro_hint->l.enable=show_intro?1:0;
+    }
+    if(page->searching_hint!=NULL){
+        page->searching_hint->l.enable=show_searching?1:0;
+    }
+    if(page->empty_hint!=NULL){
+        page->empty_hint->l.enable=show_empty?1:0;
+    }
+}
+
+static void packages_page_scan(packages_page_t *page){
+    if(page==NULL||page->list==NULL||!page->scan_running){
+        return;
+    }
+
+    size_t budget=PAGE_CARDS_PER_FRAME;
+    Uint64 started=SDL_GetTicksNS();
+    while(page->scan_index<page->results_count&&budget>0&&
+          SDL_GetTicksNS()-started<PAGE_CARD_BUDGET_NS){
+        size_t index=page->scan_index++;
+        package_t *package=page->results[index];
+        if(package==NULL){
+            continue;
+        }
+        packages_page_mark_installed(package);
+        budget--;
+
+        layout_rect_t *card=create_layout_package(package);
+        if(card==NULL||!list_add(page->list,(layout_t *)card)){
+            if(card!=NULL){
+                delete_layout((layout_t *)card);
+            }
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         _("Failed to create package card %zu"),index);
+        }
+    }
+
+    if(page->scan_index>=page->results_count){
+        page->scan_running=0;
+    }
+}
 
 static void packages_page_draw(void *p){
     packages_page_t *page=p;
@@ -77,13 +273,145 @@ static void packages_page_update(void *p){
     }
 
     layout_update(&page->rect.l);
-    if(page->search!=NULL){
-        pkg_search_place(
-            page->search,
-            page->rect.l.x+PAGE_MARGIN,
-            page->rect.l.y+page->header_offset,
-            page->rect.l.width-PAGE_MARGIN*2.0f
-        );
+
+    unsigned long now=SDL_GetTicks();
+
+    /* 输入框已经变化：旧结果立即视为过期并清空，让用户马上看到
+     * “正在搜索”，而不是继续显示上一个关键词的卡片。 */
+    if(page->keyword_dirty&&page->results_count>0){
+        packages_page_reset_results(page);
+    }
+
+    if(page->keyword_dirty&&!page->searching&&
+       now-page->change_time>=PACKAGES_SEARCH_DELAY){
+        page->keyword_dirty=0;
+        packages_page_start_search(page);
+    }
+
+    if(page->searching){
+        /* 新关键词已经排队时，旧搜索线程的中间结果不再刷新到界面。 */
+        if(!page->keyword_dirty){
+            int progress=pacman_search_progress();
+            if(progress!=page->last_progress){
+                page->last_progress=progress;
+                packages_page_rebuild_results(page);
+            }
+        }
+        if(pacman_search_done()){
+            pthread_join(page->thread,NULL);
+            page->searching=0;
+            int final_progress=pacman_search_progress();
+            if(!page->keyword_dirty&&final_progress!=page->last_progress){
+                page->last_progress=final_progress;
+                packages_page_rebuild_results(page);
+            }
+        }
+    }
+
+    packages_page_scan(page);
+    packages_page_sync_hints(page);
+
+    if(page->restore_slide>0.0f&&page->list!=NULL&&
+       page->scan_index>=page->results_count){
+        if(page->list->can_be_slided){
+            list_set_slide(page->list,page->restore_slide);
+        }
+        page->restore_slide=0.0f;
+    }
+
+    float width=page->rect.l.width;
+    float hint_y=0.0f;
+    if(width>0.0f){
+        if(page->search!=NULL){
+            page->search->l.x=page->rect.l.x+PAGE_MARGIN;
+            page->search->l.y=page->rect.l.y+page->header_offset;
+            page->search->l.width=width-PAGE_MARGIN*2.0f;
+            hint_y=page->search->l.y+page->search->l.height+32.0f;
+        }
+
+        layout_label_t *hints[]={
+            page->intro_hint,
+            page->searching_hint,
+            page->empty_hint
+        };
+        for(size_t i=0;i<sizeof(hints)/sizeof(hints[0]);i++){
+            if(hints[i]==NULL){
+                continue;
+            }
+            hints[i]->l.x=page->rect.l.x+PAGE_MARGIN;
+            hints[i]->l.y=hint_y;
+            hints[i]->l.width=width-PAGE_MARGIN*2.0f;
+            hints[i]->l.height=32.0f;
+        }
+    }
+
+    if(page->list!=NULL&&page->slider!=NULL){
+        page->slider->all_height=list_get_content_height(page->list);
+        widget_slider_set(page->slider,list_get_slide(page->list));
+    }
+}
+
+/* 搜索框变化：只记录关键词和输入时间，真正的搜索在 update 里防抖触发 */
+static void packages_page_search_change(const char *text,void *data){
+    packages_page_t *page=data;
+    if(page==NULL){
+        return;
+    }
+
+    if(text==NULL){
+        text="";
+    }
+    if(strcmp(page->keyword,text)==0){
+        return;
+    }
+
+    snprintf(page->keyword,sizeof(page->keyword),"%s",text);
+    page->change_time=SDL_GetTicks();
+    page->keyword_dirty=1;
+}
+
+/* 回车立即搜索，跳过防抖等待 */
+static void packages_page_search_submit(const char *text,void *data){
+    packages_page_t *page=data;
+    if(page==NULL||page->searching){
+        return;
+    }
+
+    if(text!=NULL&&strcmp(page->keyword,text)!=0){
+        snprintf(page->keyword,sizeof(page->keyword),"%s",text);
+    }
+    page->change_time=SDL_GetTicks();
+    page->keyword_dirty=0;
+    packages_page_start_search(page);
+}
+
+static void packages_page_slide(float offset,void *data){
+    list_set_slide((layout_list_t *)data,offset);
+}
+
+static layout_label_t *packages_page_hint(layout_t *parent,const char *text){
+    layout_label_t *label=create_layout_label(
+        parent,
+        1.0f,
+        32.0f,
+        make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f),
+        make_align(3,3,0,0,0.0f,0.0f,0.0f,0.0f),
+        obtain_font(get_font(TEXT_CONTEXT),get_text_size(TEXT_CONTEXT)),
+        text,
+        get_text_color(TEXT_CONTEXT)
+    );
+    if(label!=NULL){
+        label->l.enable=0;
+    }
+    return label;
+}
+
+static void packages_page_clear(void *p){
+    packages_page_t *page=p;
+    if(page!=NULL){
+        free(page->results);
+        page->results=NULL;
+        page->results_count=0;
     }
 }
 
@@ -96,7 +424,7 @@ static packages_page_t *create_packages_page(void){
         0.0f,
         packages_page_draw,
         packages_page_update,
-        NULL,
+        packages_page_clear,
         NULL,
         zero
     );
@@ -105,22 +433,112 @@ static packages_page_t *create_packages_page(void){
     }
 
     page->rect.color=get_color(COLOR_MAIN);
-    page->search=pkg_search_create(&page->rect.l,zero,NULL,NULL);
-    if(page->search==NULL){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("Failed to create package search"));
-        delete_layout(&page->rect.l);
+
+    page->list=create_package_list((layout_t *)&page->rect.l);
+    if(page->list==NULL){
+        delete_layout((layout_t *)page);
         return NULL;
     }
+
+    page->slider=create_layout_slider(
+        (layout_t *)&page->rect.l,
+        make_align(1,3,0,1,-get_theme()->slider_width,0.0f,0.0f,1.0f),
+        zero,
+        0.0f,
+        0,
+        packages_page_slide,
+        page->list
+    );
+    if(page->slider==NULL){
+        delete_layout((layout_t *)page);
+        return NULL;
+    }
+
+    page->search=widget_create_search_input(
+        (layout_t *)&page->rect.l,
+        1.0f,
+        zero,
+        _("Search packages to install"),
+        packages_page_search_change,
+        page,
+        packages_page_search_submit,
+        page
+    );
+    if(page->search==NULL){
+        delete_layout((layout_t *)page);
+        return NULL;
+    }
+    widget_input_set_max_bytes(page->search,sizeof(page->keyword)-1);
+
+    page->intro_hint=packages_page_hint((layout_t *)&page->rect.l,
+        _("Type a package name in the search box"));
+    page->searching_hint=packages_page_hint((layout_t *)&page->rect.l,
+        _("Searching packages..."));
+    page->empty_hint=packages_page_hint((layout_t *)&page->rect.l,
+        _("No matching packages"));
+    if(page->intro_hint==NULL||page->searching_hint==NULL||page->empty_hint==NULL){
+        delete_layout((layout_t *)page);
+        return NULL;
+    }
+
+    page->last_progress=-1;
+    packages_page_sync_hints(page);
     return page;
+}
+
+/* 清空当前结果并发起一次搜索；关键词为空时只清空，不启动线程 */
+static void packages_page_start_search(packages_page_t *page){
+    if(page==NULL||page->searching){
+        return;
+    }
+
+    packages_page_reset_results(page);
+
+    /* 在 UI 线程清空旧注册表/释放旧包，再交给后台线程；否则后台清空时
+     * 页面可能还拿着上一轮的快照指针。 */
+    pacman_search_begin(page->keyword);
+
+    if(page->keyword[0]=='\0'){
+        packages_page_sync_hints(page);
+        return;
+    }
+
+    page->last_progress=-1;
+    if(pthread_create(&page->thread,NULL,packages_page_search_thread,page)!=0){
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     _("Failed to create the package search thread"));
+        /* 线程起不来时退回同步搜索，保证功能仍可用 */
+        pacman_search_run();
+        page->last_progress=pacman_search_progress();
+        packages_page_rebuild_results(page);
+        packages_page_sync_hints(page);
+        return;
+    }
+    page->searching=1;
+    packages_page_sync_hints(page);
+}
+
+static void packages_page_stop(packages_page_t *page){
+    if(page==NULL){
+        return;
+    }
+    if(page->searching){
+        /* 窗口关闭时不能无限等外部 pacman/yay 进程：先请求取消，
+         * 搜索线程会在命令轮询/后端循环里尽快退出。 */
+        pacman_search_cancel();
+        pthread_join(page->thread,NULL);
+        page->searching=0;
+    }
 }
 
 /* 包操作完成后刷新搜索结果的已安装标记（搜索线程在跑时跳过）。 */
 int init_ui_refresh_available_packages(void){
     packages_page_t *page=packages_page_view;
-    if(page==NULL||page->search==NULL){
+    if(page==NULL||page->list==NULL||page->searching||page->keyword_dirty){
         return 0;
     }
-    return pkg_search_refresh_installed(page->search);
+    packages_page_rebuild_results(page);
+    return 1;
 }
 
 typedef struct {
@@ -131,6 +549,8 @@ typedef struct {
     layout_label_t *empty_hint;
 
     char filter[128];      /* 当前过滤词，空串表示不过滤 */
+    package_t **snapshot;  /* 当前已加载包的稳定指针快照 */
+    size_t snapshot_count;
     size_t scan_index;     /* 已经扫过的包下标，卡片由 scan 逐步补进列表 */
     float header_offset;   /* selector 占用的高度，搜索框从这里开始 */
     float restore_slide;   /* 整表重建前记下的滚动位置，重建完成后恢复 */
@@ -141,10 +561,6 @@ typedef struct {
 
 /* 供异步加载完成后的刷新函数使用；UI 销毁前清空。 */
 static installed_page_t *installed_page_view=NULL;
-
-/* 已枚举（可以生成卡片）的包数和总数；由 begin/batch 推进，页面负责按帧补卡片。 */
-static size_t package_refresh_index=0;
-static size_t package_refresh_total=0;
 
 /* 不区分 ASCII 大小写的子串匹配；filter 为空时全部命中。 */
 static int package_name_matches(const package_t *package,const char *filter){
@@ -170,7 +586,10 @@ static int package_name_matches(const package_t *package,const char *filter){
 }
 
 static void installed_page_add_card(installed_page_t *page,size_t index){
-    package_t *package=pacman_package_at(index);
+    if(page==NULL||page->snapshot==NULL||index>=page->snapshot_count){
+        return;
+    }
+    package_t *package=page->snapshot[index];
     if(package==NULL){
         return;
     }
@@ -191,7 +610,7 @@ static void installed_page_scan(installed_page_t *page){
     if(page==NULL||page->list==NULL){
         return;
     }
-    if(page->scan_index<package_refresh_index){
+    if(page->scan_index<page->snapshot_count){
         page->scan_running=1;
     }
     if(!page->scan_running){
@@ -199,9 +618,11 @@ static void installed_page_scan(installed_page_t *page){
     }
 
     size_t budget=PAGE_CARDS_PER_FRAME;
-    while(page->scan_index<package_refresh_index&&budget>0){
+    Uint64 started=SDL_GetTicksNS();
+    while(page->scan_index<page->snapshot_count&&budget>0&&
+          SDL_GetTicksNS()-started<PAGE_CARD_BUDGET_NS){
         size_t index=page->scan_index++;
-        package_t *package=pacman_package_at(index);
+        package_t *package=page->snapshot!=NULL?page->snapshot[index]:NULL;
         if(package==NULL||!package_name_matches(package,page->filter)){
             continue;
         }
@@ -209,7 +630,7 @@ static void installed_page_scan(installed_page_t *page){
         installed_page_add_card(page,index);
     }
 
-    if(page->scan_index>=package_refresh_index){
+    if(page->scan_index>=page->snapshot_count){
         page->scan_running=0;
     }
 }
@@ -262,8 +683,7 @@ static void installed_page_update(void *p){
         if(max_offset<0.0f){
             max_offset=0.0f;
         }
-        int done=package_refresh_index>=package_refresh_total&&
-                 page->scan_index>=package_refresh_index;
+        int done=page->scan_index>=page->snapshot_count;
         if(page->list->can_be_slided&&(max_offset+0.5f>=page->restore_slide||done)){
             list_set_slide(page->list,page->restore_slide);
             page->restore_slide=0.0f;
@@ -315,6 +735,15 @@ static void installed_page_slide(float offset,void *data){
     list_set_slide((layout_list_t *)data,offset);
 }
 
+static void installed_page_clear(void *p){
+    installed_page_t *page=p;
+    if(page!=NULL){
+        free(page->snapshot);
+        page->snapshot=NULL;
+        page->snapshot_count=0;
+    }
+}
+
 static installed_page_t *create_installed_page(void){
     align_t zero=make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f);
     installed_page_t *page=create_layout(
@@ -324,7 +753,7 @@ static installed_page_t *create_installed_page(void){
         0.0f,
         installed_page_draw,
         installed_page_update,
-        NULL,
+        installed_page_clear,
         NULL,
         zero
     );
@@ -401,18 +830,22 @@ int init_ui_begin_refresh_packages(void){
         return 0;
     }
 
-    /* 调用方负责保证此时没有后台线程再写 pkg_installed（例如先 join）。
-     * 重建会清空列表；先记下当前滚动位置，等卡片重新长回来再由
+    /* 重建会清空列表；先记下当前滚动位置，等卡片重新长回来再由
      * installed_page_update() 恢复（首次加载时位置为 0，不受影响）。 */
     float slide=list_get_slide(page->list);
     if(slide>0.5f){
         page->restore_slide=slide;
     }
     list_clear(page->list);
-    package_refresh_index=0;
-    package_refresh_total=pacman_package_count();
+    free(page->snapshot);
+    page->snapshot=NULL;
+    page->snapshot_count=0;
+    page->snapshot=pacman_package_snapshot(&page->snapshot_count);
     page->scan_index=0;
-    page->scan_running=1;
+    page->scan_running=page->snapshot_count>0?1:0;
+    if(page->snapshot_count==0){
+        page->restore_slide=0.0f;
+    }
     if(page->slider!=NULL){
         page->slider->all_height=0.0f;
         widget_slider_set(page->slider,0.0f);
@@ -422,28 +855,17 @@ int init_ui_begin_refresh_packages(void){
 }
 
 int init_ui_refresh_packages_batch(size_t max_items){
+    (void)max_items;
     installed_page_t *page=installed_page_view;
     if(page==NULL||page->list==NULL){
         return 0;
     }
-    if(max_items==0){
-        max_items=1;
-    }
-
-    /* 这里只推进“已枚举”游标；卡片由 installed_page_update() 按帧限额补进列表，
-     * 过滤和后台枚举因此共用同一套增量逻辑。 */
-    if(package_refresh_index<package_refresh_total){
-        size_t remaining=package_refresh_total-package_refresh_index;
-        package_refresh_index+=remaining<max_items?remaining:max_items;
-    }
-    return package_refresh_index<package_refresh_total?1:0;
+    return page->scan_running?1:0;
 }
 
 void init_ui_stop_threads(void){
     /* 必须在 sdlgui_quit() 删除布局之前 join，因为页面指针随后会失效。 */
-    if(packages_page_view!=NULL){
-        pkg_search_stop(packages_page_view->search);
-    }
+    packages_page_stop(packages_page_view);
 }
 
 void init_ui_quit(void){
@@ -489,9 +911,9 @@ int init_ui(void){
         get_root_w()/4.0f,
         NULL,
         NULL,
-        "\\package package",
-        "\\installed installed",
-        "\\settings settings",
+        _("\\package package"),
+        _("\\installed installed"),
+        _("\\settings settings"),
         NULL
     );
 
@@ -513,7 +935,8 @@ int init_ui(void){
     installed_page_view=installed_page;
 
     float selector_height=selector->l.l.height;
-    packages_page->header_offset=selector_height+PAGE_SEARCH_GAP;
+    page_apply_header(&packages_page->rect,&packages_page->header_offset,
+        packages_page->search,packages_page->list,selector_height);
     page_apply_header(&installed_page->rect,&installed_page->header_offset,
         installed_page->search,installed_page->list,selector_height);
 

@@ -20,12 +20,14 @@
  */
 
 #include <SDL3/SDL.h>
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
 #include "pacman.h"
 #include "widget.h"
+#include "sdlgui_i18n.h"
 #include "CDS/darray.h"
 #ifdef HAVE_LIBALPM
 #include "pacman_alpm.h"
@@ -39,20 +41,23 @@ static size_t backend_count=0;
 static int defaults_registered=0;
 
 /* 所有后端共用的已安装包视图：按 package_t.name 升序排列。
- * pkg_add/pkg_del 可能移动数组，pacman_package_at() 返回的指针只在
- * 下一次增删之前有效。 */
-/* darray_t(package_t) 每次展开都是不同的匿名结构体，用来做函数参数会出现
- * 指针类型不兼容的警告；这里显式命名一次，da_* 仍然按 void* 操作。 */
+ * 数组里存的是独立 malloc 的 package_t 指针，后端追加/排序时不会移动
+ * package_t 本身；这样 UI 卡片可以放心持有指针，后台线程继续加载。 */
 typedef struct {
-    package_t *arr;
+    package_t **arr;
     size_t size;
     size_t real;
 }package_array_t;
+
+/* 两个注册表都可能被后台加载线程和主线程同时访问。锁只保护数组和
+ * package_t 的增删；package_t 里的字段由 UI/搜索线程按各自流程更新。 */
+static pthread_mutex_t registry_lock=PTHREAD_MUTEX_INITIALIZER;
 
 static package_array_t pkg_installed;
 static int pkg_registry_ready=0;
 static int pkg_resyncing=0;
 static SDL_AtomicInt installed_ready;
+static SDL_AtomicInt installed_progress;
 
 /* ---- 已安装包注册表 ---- */
 
@@ -75,7 +80,7 @@ static void pkg_free_fields(package_t *pkg){
     free(pkg->submitter);
 }
 
-static void pkg_registry_ensure(void){
+static void pkg_registry_ensure_locked(void){
     if(!pkg_registry_ready){
         da_init(&pkg_installed);
         pkg_registry_ready=1;
@@ -83,11 +88,16 @@ static void pkg_registry_ensure(void){
 }
 
 static void pkg_registry_clear(void){
-    for(size_t i=0;i<pkg_installed.size;i++){
-        pkg_free_fields(&pkg_installed.arr[i]);
+    pthread_mutex_lock(&registry_lock);
+    if(pkg_registry_ready){
+        for(size_t i=0;i<pkg_installed.size;i++){
+            pkg_free_fields(pkg_installed.arr[i]);
+            free(pkg_installed.arr[i]);
+        }
+        da_clear(&pkg_installed);
+        pkg_registry_ready=0;
     }
-    da_clear(&pkg_installed);
-    pkg_registry_ready=0;
+    pthread_mutex_unlock(&registry_lock);
 }
 
 static int pkg_str_equal(const char *a,const char *b){
@@ -104,13 +114,14 @@ static int pkg_same(const package_t *a,const package_t *b){
         &&pkg_str_equal(a->version,b->version);
 }
 
-/* 第一个 name 不小于 name 的下标；注册表和可用包注册表共用 */
+/* 第一个 name 不小于 name 的下标；注册表和可用包注册表共用。
+ * 调用方必须持有 registry_lock。 */
 static size_t pkg_array_lower_bound(const package_array_t *array,const char *name){
     size_t low=0;
     size_t high=array->size;
     while(low<high){
         size_t mid=low+(high-low)/2;
-        const char *mid_name=array->arr[mid].name;
+        const char *mid_name=array->arr[mid]->name;
         if(mid_name==NULL||strcmp(mid_name,name)<0){
             low=mid+1;
         }else{
@@ -131,7 +142,7 @@ static int pkg_find(const package_t *key,size_t *index){
 
     size_t i=pkg_lower_bound(key->name);
     for(;i<pkg_installed.size;i++){
-        package_t *item=&pkg_installed.arr[i];
+        package_t *item=pkg_installed.arr[i];
         if(!pkg_str_equal(item->name,key->name)){
             break;
         }
@@ -162,30 +173,52 @@ void pkg_add(package_t *pkg){
     if(pkg==NULL){
         return;
     }
-    pkg_registry_ensure();
+
+    pacman_t *resync_from=NULL;
+    pthread_mutex_lock(&registry_lock);
+    pkg_registry_ensure_locked();
     if(pkg->name==NULL){
+        pthread_mutex_unlock(&registry_lock);
         pkg_free_fields(pkg);
         return;
     }
 
     size_t index=pkg_lower_bound(pkg->name);
     for(size_t i=index;i<pkg_installed.size;i++){
-        package_t *item=&pkg_installed.arr[i];
+        package_t *item=pkg_installed.arr[i];
         if(!pkg_str_equal(item->name,pkg->name)){
             break;
         }
         if(pkg_same(item,pkg)){
             /* 相同包已经存在：说明该管理器的缓存过期，清掉后重新枚举。
-             * 入参由 pkg_add 接管，去重时负责释放。 */
-            pacman_t *from=pkg->from;
-            pkg_free_fields(pkg);
-            pkg_resync(from);
-            return;
+             * 去重逻辑在锁内，真正的 resync 放到锁外，避免后端回调 pkg_add
+             * 时重入。 */
+            resync_from=pkg->from;
+            break;
         }
     }
 
-    if(da_add_loc(sizeof(*pkg),&pkg_installed,pkg,index)!=0){
+    if(resync_from==NULL){
+        pkg->need_warning=pacman_package_is_critical(pkg)?1u:0u;
+        package_t *copy=malloc(sizeof(*copy));
+        if(copy==NULL){
+            pthread_mutex_unlock(&registry_lock);
+            pkg_free_fields(pkg);
+            return;
+        }
+        *copy=*pkg;
+        if(da_add_loc(sizeof(*pkg_installed.arr),&pkg_installed,&copy,index)!=0){
+            free(copy);
+            pthread_mutex_unlock(&registry_lock);
+            pkg_free_fields(pkg);
+            return;
+        }
+    }
+    pthread_mutex_unlock(&registry_lock);
+
+    if(resync_from!=NULL){
         pkg_free_fields(pkg);
+        pkg_resync(resync_from);
     }
 }
 
@@ -193,14 +226,19 @@ void pkg_del(package_t *pkg){
     if(pkg==NULL){
         return;
     }
-    pkg_registry_ensure();
 
+    pthread_mutex_lock(&registry_lock);
+    pkg_registry_ensure_locked();
     size_t index=0;
     if(pkg_find(pkg,&index)){
-        pkg_free_fields(&pkg_installed.arr[index]);
-        da_del(sizeof(package_t),&pkg_installed,index);
+        package_t *item=pkg_installed.arr[index];
+        pkg_free_fields(item);
+        free(item);
+        da_del(sizeof(*pkg_installed.arr),&pkg_installed,index);
+        pthread_mutex_unlock(&registry_lock);
         return;
     }
+    pthread_mutex_unlock(&registry_lock);
 
     /* 没找到说明注册表和后端不一致，按这个包的管理器重新同步 */
     pkg_resync(pkg->from);
@@ -210,28 +248,60 @@ void pkg_del_from(pacman_t *from){
     if(from==NULL){
         return;
     }
-    pkg_registry_ensure();
 
+    pthread_mutex_lock(&registry_lock);
+    pkg_registry_ensure_locked();
     for(size_t i=pkg_installed.size;i>0;i--){
-        package_t *pkg=&pkg_installed.arr[i-1];
+        package_t *pkg=pkg_installed.arr[i-1];
         if(pkg->from==from){
             pkg_free_fields(pkg);
-            da_del(sizeof(package_t),&pkg_installed,i-1);
+            free(pkg);
+            da_del(sizeof(*pkg_installed.arr),&pkg_installed,i-1);
         }
     }
+    pthread_mutex_unlock(&registry_lock);
 }
 
 size_t pacman_package_count(void){
-    pkg_registry_ensure();
-    return pkg_installed.size;
+    pthread_mutex_lock(&registry_lock);
+    pkg_registry_ensure_locked();
+    size_t count=pkg_installed.size;
+    pthread_mutex_unlock(&registry_lock);
+    return count;
 }
 
 package_t *pacman_package_at(size_t index){
-    pkg_registry_ensure();
-    if(index>=pkg_installed.size){
-        return NULL;
+    pthread_mutex_lock(&registry_lock);
+    pkg_registry_ensure_locked();
+    package_t *pkg=index<pkg_installed.size?pkg_installed.arr[index]:NULL;
+    pthread_mutex_unlock(&registry_lock);
+    return pkg;
+}
+
+/* 取当前已安装注册表的稳定指针副本。package_t 本身不会因为后续追加
+ * 而移动；调用方只负责 free() 这个指针数组。 */
+package_t **pacman_package_snapshot(size_t *count){
+    if(count!=NULL){
+        *count=0;
     }
-    return &pkg_installed.arr[index];
+
+    pthread_mutex_lock(&registry_lock);
+    pkg_registry_ensure_locked();
+    size_t size=pkg_installed.size;
+    package_t **result=NULL;
+    if(size>0){
+        result=malloc(size*sizeof(*result));
+        if(result!=NULL){
+            for(size_t i=0;i<size;i++){
+                result[i]=pkg_installed.arr[i];
+            }
+            if(count!=NULL){
+                *count=size;
+            }
+        }
+    }
+    pthread_mutex_unlock(&registry_lock);
+    return result;
 }
 
 /* 按 from+name 在已安装注册表里查找；找不到返回 NULL。
@@ -240,19 +310,23 @@ package_t *pacman_installed_find(const pacman_t *from,const char *name){
     if(name==NULL){
         return NULL;
     }
-    pkg_registry_ensure();
 
+    pthread_mutex_lock(&registry_lock);
+    pkg_registry_ensure_locked();
+    package_t *found=NULL;
     size_t i=pkg_lower_bound(name);
     for(;i<pkg_installed.size;i++){
-        package_t *item=&pkg_installed.arr[i];
+        package_t *item=pkg_installed.arr[i];
         if(!pkg_str_equal(item->name,name)){
             break;
         }
         if(item->from==from){
-            return item;
+            found=item;
+            break;
         }
     }
-    return NULL;
+    pthread_mutex_unlock(&registry_lock);
+    return found;
 }
 
 /* ---- 后端注册表 ---- */
@@ -296,6 +370,7 @@ void pacman_register(pacman_t *m){
 int pacman_init_all(void){
     register_default_backends();
     SDL_SetAtomicInt(&installed_ready,0);
+    SDL_SetAtomicInt(&installed_progress,0);
     pkg_registry_clear();
 
     int initialized=0;
@@ -317,11 +392,14 @@ int pacman_init_all(void){
 void pacman_list_installed_all(void){
     register_default_backends();
     SDL_SetAtomicInt(&installed_ready,0);
+    SDL_SetAtomicInt(&installed_progress,0);
     for(size_t i=0;i<backend_count;i++){
         pacman_t *backend=backends[i];
         if(backend!=NULL&&backend->list_installed!=NULL){
             backend->list_installed();
         }
+        /* 每个后端枚举完成后推进一次，主线程可以先把这一批画出来。 */
+        SDL_AddAtomicInt(&installed_progress,1);
     }
     pacman_check_updates_all();
     SDL_SetAtomicInt(&installed_ready,1);
@@ -340,12 +418,14 @@ void pacman_check_updates_all(void){
 void pacman_reload_installed_all(void){
     register_default_backends();
     SDL_SetAtomicInt(&installed_ready,0);
+    SDL_SetAtomicInt(&installed_progress,0);
     pkg_registry_clear();
     for(size_t i=0;i<backend_count;i++){
         pacman_t *backend=backends[i];
         if(backend!=NULL&&backend->list_installed!=NULL){
             backend->list_installed();
         }
+        SDL_AddAtomicInt(&installed_progress,1);
     }
     pacman_check_updates_all();
     SDL_SetAtomicInt(&installed_ready,1);
@@ -353,6 +433,10 @@ void pacman_reload_installed_all(void){
 
 int pacman_installed_ready(void){
     return SDL_GetAtomicInt(&installed_ready);
+}
+
+int pacman_installed_progress(void){
+    return SDL_GetAtomicInt(&installed_progress);
 }
 
 int pacman_query_installed(package_t *pkg){
@@ -427,9 +511,9 @@ int pacman_action_start(package_t *pkg,pacman_action_t action){
     if(action<0||action>PACMAN_ACTION_UNINSTALL){
         return 0;
     }
-    if(!pkg->from->official||pkg->foreign){
+    if(!pkg->from->official||(pkg->foreign&&!pkg->from->foreign_manageable)){
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                    "package %s is not from an official non-AUR repository",pkg->name);
+                    "package %s is not manageable by its backend",pkg->name);
         return 0;
     }
 
@@ -535,12 +619,24 @@ pacman_t *pacman_backend_find(char *name){
 
 /* ---- 可安装包（packages 栏目）注册表 ----
  * 与已安装注册表分开：这里存后端搜索出来的“可安装”包，stat 通常为
- * PKG_STAT_NULL。搜索在后台线程写、主线程 join 后才读，约定与
- * pacman_list_installed_all() 相同。 */
-static package_array_t pkg_available;
-static int pkg_available_ready=0;
+ * PKG_STAT_NULL。搜索在后台线程写，每个检查点排序并推进 progress；
+ * 主线程通过 pacman_available_snapshot() 取稳定快照。 */
+/* 搜索页一次最多建这么多卡片。AUR 的模糊搜索可能返回上千条，
+ * 全部建卡会持续占用主线程；保留相关性最高的结果即可。 */
+#define PKG_AVAILABLE_LIMIT 300
 
-static void pkg_available_ensure(void){
+static package_array_t pkg_available;
+/* 被相关性截断的包不能立刻 free：UI 可能还持有上一份快照里的指针。
+ * 先放到 retired 数组，等下一次清空搜索/退出时统一释放。 */
+static package_array_t pkg_available_retired;
+static int pkg_available_ready=0;
+static int pkg_available_retired_ready=0;
+static char available_keyword[128];
+static SDL_AtomicInt search_progress;
+static SDL_AtomicInt search_done;
+static SDL_AtomicInt search_cancel;
+
+static void pkg_available_ensure_locked(void){
     if(!pkg_available_ready){
         da_init(&pkg_available);
         pkg_available_ready=1;
@@ -548,70 +644,283 @@ static void pkg_available_ensure(void){
 }
 
 void pacman_available_clear(void){
-    pkg_available_ensure();
-    for(size_t i=0;i<pkg_available.size;i++){
-        pkg_free_fields(&pkg_available.arr[i]);
+    pthread_mutex_lock(&registry_lock);
+    if(pkg_available_ready){
+        for(size_t i=0;i<pkg_available.size;i++){
+            pkg_free_fields(pkg_available.arr[i]);
+            free(pkg_available.arr[i]);
+        }
+        da_clear(&pkg_available);
+        pkg_available_ready=0;
     }
-    da_clear(&pkg_available);
-    pkg_available_ready=0;
+    if(pkg_available_retired_ready){
+        for(size_t i=0;i<pkg_available_retired.size;i++){
+            pkg_free_fields(pkg_available_retired.arr[i]);
+            free(pkg_available_retired.arr[i]);
+        }
+        da_clear(&pkg_available_retired);
+        pkg_available_retired_ready=0;
+    }
+    pthread_mutex_unlock(&registry_lock);
+}
+
+/* 大小写不敏感的子串查找；找到时把位置写入 pos。 */
+static int pkg_find_text(const char *text,const char *needle,size_t *pos){
+    if(text==NULL||needle==NULL||needle[0]=='\0'){
+        return 0;
+    }
+    for(size_t i=0;text[i]!='\0';i++){
+        size_t j=0;
+        while(needle[j]!='\0'&&text[i+j]!='\0'&&
+              tolower((unsigned char)text[i+j])==
+              tolower((unsigned char)needle[j])){
+            j++;
+        }
+        if(needle[j]=='\0'){
+            if(pos!=NULL){
+                *pos=i;
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* 越小越相关：完全匹配 > 名称前缀 > 名称子串 > 来源/描述命中。 */
+static int pkg_relevance_score(const package_t *pkg){
+    const char *keyword=available_keyword;
+    const char *name=pkg!=NULL&&pkg->name!=NULL?pkg->name:"";
+    if(keyword[0]=='\0'){
+        return 0;
+    }
+
+    size_t keyword_size=strlen(keyword);
+    size_t name_size=strlen(name);
+    if(SDL_strcasecmp(name,keyword)==0){
+        return 0;
+    }
+    if(SDL_strncasecmp(name,keyword,keyword_size)==0){
+        return 10+(int)(name_size-keyword_size);
+    }
+
+    size_t position=0;
+    if(pkg_find_text(name,keyword,&position)){
+        return 100+(int)position*2+(int)(name_size-keyword_size);
+    }
+    if(pkg_find_text(pkg->meta_data,keyword,&position)){
+        return 300+(int)position;
+    }
+    if(pkg_find_text(pkg->description,keyword,&position)){
+        return 400+(int)position;
+    }
+    return 1000;
+}
+
+static int pkg_available_compare(const void *left,const void *right){
+    const package_t *a=*(package_t *const *)left;
+    const package_t *b=*(package_t *const *)right;
+    int score_a=pkg_relevance_score(a);
+    int score_b=pkg_relevance_score(b);
+    if(score_a!=score_b){
+        return score_a<score_b?-1:1;
+    }
+
+    int name_cmp=SDL_strcasecmp(a->name!=NULL?a->name:"",b->name!=NULL?b->name:"");
+    if(name_cmp!=0){
+        return name_cmp;
+    }
+    if(a->foreign!=b->foreign){
+        return a->foreign?1:-1;
+    }
+    const char *from_a=a->from!=NULL&&a->from->name!=NULL?a->from->name:"";
+    const char *from_b=b->from!=NULL&&b->from->name!=NULL?b->from->name:"";
+    int from_cmp=strcmp(from_a,from_b);
+    if(from_cmp!=0){
+        return from_cmp;
+    }
+    return strcmp(a->meta_data!=NULL?a->meta_data:"",
+                  b->meta_data!=NULL?b->meta_data:"");
+}
+
+static void pkg_available_sort_locked(void){
+    if(pkg_available.size>1){
+        qsort(pkg_available.arr,pkg_available.size,sizeof(*pkg_available.arr),
+              pkg_available_compare);
+    }
+    if(pkg_available.size>PKG_AVAILABLE_LIMIT){
+        if(!pkg_available_retired_ready){
+            da_init(&pkg_available_retired);
+            pkg_available_retired_ready=1;
+        }
+        for(size_t i=PKG_AVAILABLE_LIMIT;i<pkg_available.size;i++){
+            package_t *extra=pkg_available.arr[i];
+            if(da_add(sizeof(*pkg_available_retired.arr),
+                      &pkg_available_retired,&extra)!=0){
+                /* 极端情况下不能腾出空间，但也不能 free：旧 UI 快照可能
+                 * 仍然引用它。数组已在这里用不到，留给退出时清理。 */
+                continue;
+            }
+        }
+        /* 保留已经分配的容量，只缩小逻辑长度，避免额外 realloc 失败。 */
+        pkg_available.size=PKG_AVAILABLE_LIMIT;
+    }
 }
 
 /* 接管 pkg 的字符串字段；按 from+name+meta_data 去重（不触发 resync，
  * 避免在搜索线程里回头写已安装注册表）。重复时负责释放入参。
- * 结果保持后端的返回顺序，不按字母排序：相关性由后端决定，直接追加即可。 */
+ * 新条目先追加，后端搜索结束后由 pkg_available_sort_locked() 按相关性排序。 */
 void pkg_available_add(package_t *pkg){
     if(pkg==NULL){
         return;
     }
-    pkg_available_ensure();
+
+    pthread_mutex_lock(&registry_lock);
+    pkg_available_ensure_locked();
     if(pkg->name==NULL){
+        pthread_mutex_unlock(&registry_lock);
         pkg_free_fields(pkg);
         return;
     }
 
-    /* 没有排序就不能二分，结果量级只有几十到几百条，线性去重足够 */
+    /* 结果量级只有几十到几百条，线性去重足够 */
     for(size_t i=0;i<pkg_available.size;i++){
-        package_t *item=&pkg_available.arr[i];
+        package_t *item=pkg_available.arr[i];
         if(pkg_str_equal(item->name,pkg->name)&&
            item->from==pkg->from&&
            pkg_str_equal(item->meta_data,pkg->meta_data)){
+            pthread_mutex_unlock(&registry_lock);
             pkg_free_fields(pkg);
             return;
         }
     }
 
-    if(da_add(sizeof(*pkg),&pkg_available,pkg)!=0){
+    pkg->need_warning=pacman_package_is_critical(pkg)?1u:0u;
+    package_t *copy=malloc(sizeof(*copy));
+    if(copy==NULL){
+        pthread_mutex_unlock(&registry_lock);
         pkg_free_fields(pkg);
+        return;
     }
+    *copy=*pkg;
+    if(da_add(sizeof(*pkg_available.arr),&pkg_available,&copy)!=0){
+        free(copy);
+        pthread_mutex_unlock(&registry_lock);
+        pkg_free_fields(pkg);
+        return;
+    }
+    pthread_mutex_unlock(&registry_lock);
 }
 
 size_t pacman_available_count(void){
-    pkg_available_ensure();
-    return pkg_available.size;
+    pthread_mutex_lock(&registry_lock);
+    pkg_available_ensure_locked();
+    size_t count=pkg_available.size;
+    pthread_mutex_unlock(&registry_lock);
+    return count;
 }
 
 package_t *pacman_available_at(size_t index){
-    pkg_available_ensure();
-    if(index>=pkg_available.size){
-        return NULL;
-    }
-    return &pkg_available.arr[index];
+    pthread_mutex_lock(&registry_lock);
+    pkg_available_ensure_locked();
+    package_t *pkg=index<pkg_available.size?pkg_available.arr[index]:NULL;
+    pthread_mutex_unlock(&registry_lock);
+    return pkg;
 }
 
-/* 清空可安装注册表并让所有支持搜索的后端按 keyword 填充。
- * 只应在后台线程调用；主线程 join 之后再读 pacman_available_*。 */
-void pacman_search_all(const char *keyword){
-    register_default_backends();
-    pacman_available_clear();
-    if(keyword==NULL||keyword[0]=='\0'){
-        return;
+/* 取当前搜索结果的有序稳定指针副本；调用方只 free() 数组。 */
+package_t **pacman_available_snapshot(size_t *count){
+    if(count!=NULL){
+        *count=0;
     }
-    for(size_t i=0;i<backend_count;i++){
-        pacman_t *backend=backends[i];
-        if(backend!=NULL&&backend->search!=NULL){
-            backend->search(keyword);
+
+    pthread_mutex_lock(&registry_lock);
+    pkg_available_ensure_locked();
+    size_t size=pkg_available.size;
+    package_t **result=NULL;
+    if(size>0){
+        result=malloc(size*sizeof(*result));
+        if(result!=NULL){
+            for(size_t i=0;i<size;i++){
+                result[i]=pkg_available.arr[i];
+            }
+            if(count!=NULL){
+                *count=size;
+            }
         }
     }
+    pthread_mutex_unlock(&registry_lock);
+    return result;
+}
+
+void pacman_search_commit(void){
+    pthread_mutex_lock(&registry_lock);
+    pkg_available_ensure_locked();
+    pkg_available_sort_locked();
+    pthread_mutex_unlock(&registry_lock);
+    SDL_AddAtomicInt(&search_progress,1);
+}
+
+int pacman_search_progress(void){
+    return SDL_GetAtomicInt(&search_progress);
+}
+
+int pacman_search_done(void){
+    return SDL_GetAtomicInt(&search_done);
+}
+
+void pacman_search_cancel(void){
+    SDL_SetAtomicInt(&search_cancel,1);
+}
+
+int pacman_search_is_cancelled(void){
+    return SDL_GetAtomicInt(&search_cancel);
+}
+
+/* 在 UI 线程清空旧搜索。旧卡片/快照必须先由页面释放，否则搜索线程
+ * 清空注册表时会留下悬空 package_t 指针。 */
+void pacman_search_begin(const char *keyword){
+    register_default_backends();
+    pacman_available_clear();
+    SDL_SetAtomicInt(&search_progress,0);
+    SDL_SetAtomicInt(&search_done,0);
+    SDL_SetAtomicInt(&search_cancel,0);
+
+    if(keyword==NULL||keyword[0]=='\0'){
+        available_keyword[0]='\0';
+        SDL_SetAtomicInt(&search_done,1);
+        return;
+    }
+    snprintf(available_keyword,sizeof(available_keyword),"%s",keyword);
+}
+
+/* 后台搜索主体：按可用包注册表追加结果，每批 commit 一次。
+ * 关键词已经由 pacman_search_begin() 写入。 */
+void pacman_search_run(void){
+    if(available_keyword[0]=='\0'){
+        SDL_SetAtomicInt(&search_done,1);
+        return;
+    }
+
+    for(size_t i=0;i<backend_count;i++){
+        if(pacman_search_is_cancelled()){
+            break;
+        }
+        pacman_t *backend=backends[i];
+        if(backend!=NULL&&backend->search!=NULL){
+            backend->search(available_keyword);
+        }
+        if(pacman_search_is_cancelled()){
+            break;
+        }
+        pacman_search_commit();
+    }
+    SDL_SetAtomicInt(&search_done,1);
+}
+
+/* 同步入口：begin + run。 */
+void pacman_search_all(const char *keyword){
+    pacman_search_begin(keyword);
+    pacman_search_run();
 }
 
 /* ---- 软件包卡片（原 pacman_gui.c，迁移至此） ---- */
@@ -621,6 +930,7 @@ void pacman_search_all(const char *keyword){
 #define PACKAGE_BUTTON_GAP 8.0f
 #define PACKAGE_PRIMARY_WIDTH 148.0f
 #define PACKAGE_DELETE_WIDTH PACKAGE_PRIMARY_WIDTH
+#define PACKAGE_SOURCE_WIDTH 150.0f
 
 typedef struct {
     layout_rect_t rect;
@@ -628,12 +938,81 @@ typedef struct {
 
     layout_label_t *name;
     layout_label_t *version;
+    layout_label_t *source;
     layout_label_t *people;
     layout_label_t *license;
 
     widget_button_t *primary;
     widget_button_t *remove;
+
+    char primary_text[160];   /* 按钮原始文字，确认后恢复/拼接用 */
+    char remove_text[64];
+
+    unsigned primary_warned:1;
+    unsigned remove_warned:1;
 }layout_package_t;
+
+const char *pacman_package_source_name(const package_t *package){
+    if(package==NULL||package->from==NULL||package->from->name==NULL){
+        return "-";
+    }
+
+    /* alpm 只是本地数据库的访问层，用户看到的是 pacman；不在官方同步
+     * 仓库里的包（AUR/手动安装）单独标成 aur。 */
+    if(strcmp(package->from->name,"alpm")==0){
+        return package->foreign?"aur":"pacman";
+    }
+    return package->from->name;
+}
+
+/* 关键包规则：按名字前缀匹配，要求前缀后是字符串结尾或 '-'，
+ * 这样 linux-firmware / linux-zen 都能命中，普通名字不会误判。 */
+static const struct {
+    const char *prefix;
+    const char *reason;
+}package_critical_rules[]={
+    {"linux","内核/内核模块"},
+    {"nvidia","显卡驱动"},
+    {"xf86-video","显卡驱动"},
+    {"mesa","图形驱动"},
+    {"amdgpu","显卡驱动"},
+    {"intel-media-driver","显卡驱动"},
+    {"dkms","内核模块"},
+    {"systemd","系统核心组件"},
+    {"glibc","系统 C 库"},
+    {"gcc-libs","系统运行库"},
+    {"grub","引导器"},
+    {"refind","引导器"},
+    {"zfs","文件系统内核模块"},
+    {"virtualbox-host-modules","内核模块"},
+    {"pacman","包管理器"},
+    {"filesystem","基础文件系统"},
+    {"pam","认证库"},
+    {"openssl","加密库"},
+    {"dbus","系统总线"},
+    {"mkinitcpio","initramfs 生成器"},
+    {"dracut","initramfs 生成器"},
+    {"plymouth","启动画面"},
+    {"sudo","权限提升工具"},
+    {"bash","系统 shell"},
+    {"coreutils","基础工具"}
+};
+
+int pacman_package_is_critical(const package_t *package){
+    if(package==NULL||package->name==NULL){
+        return 0;
+    }
+
+    for(size_t i=0;i<sizeof(package_critical_rules)/sizeof(package_critical_rules[0]);i++){
+        const char *prefix=package_critical_rules[i].prefix;
+        size_t length=strlen(prefix);
+        if(strncmp(package->name,prefix,length)==0&&
+           (package->name[length]=='\0'||package->name[length]=='-')){
+            return 1;
+        }
+    }
+    return 0;
+}
 
 static void package_set_box(layout_t *l,float x,float y,float w,float h){
     if(l==NULL){
@@ -692,7 +1071,16 @@ static void package_update(void *p){
 
     float left=card->rect.l.x+PACKAGE_MARGIN;
     float top=card->rect.l.y;
-    package_set_box(&card->name->l,left,top+8.0f,info_width,22.0f);
+    float name_width=info_width;
+    if(card->source!=NULL&&info_width>PACKAGE_SOURCE_WIDTH+80.0f){
+        name_width=info_width-PACKAGE_SOURCE_WIDTH-PACKAGE_MARGIN;
+    }
+    package_set_box(&card->name->l,left,top+8.0f,name_width,22.0f);
+    if(card->source!=NULL){
+        float source_width=info_width<PACKAGE_SOURCE_WIDTH?info_width:PACKAGE_SOURCE_WIDTH;
+        package_set_box(&card->source->l,left+info_width-source_width,top+8.0f,
+            source_width,22.0f);
+    }
     package_set_box(&card->version->l,left,top+32.0f,info_width,20.0f);
     if(card->people!=NULL){
         package_set_box(&card->people->l,left,top+54.0f,info_width,20.0f);
@@ -745,6 +1133,29 @@ static layout_label_t *package_label(layout_t *card,TTF_Font *font,
     return label;
 }
 
+/* 关键包第一次点击只把按钮文字换成 \warning + 原操作，第二次点击才
+ * 真正把操作交给后台线程。 */
+static int package_button_warn(widget_button_t *button,const char *original){
+    if(button==NULL||original==NULL){
+        return 0;
+    }
+
+    char text[224];
+    snprintf(text,sizeof(text),"\\warning %s",original);
+    if(!widget_button_set_text(button,text)){
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "Failed to update the package warning button");
+        return 0;
+    }
+    return 1;
+}
+
+static void package_restore_button(widget_button_t *button,const char *original){
+    if(button!=NULL&&original!=NULL){
+        widget_button_set_text(button,original);
+    }
+}
+
 /* 卡片按钮只把操作交给后台线程；真正的 pacman 事务在 pacman.c 的
  * action job 里运行，完成后主循环重建列表。 */
 static void package_primary_click(int status,void *data){
@@ -752,12 +1163,24 @@ static void package_primary_click(int status,void *data){
     if(status!=BUTTON_STATUS_TRIGGER||card==NULL||card->package==NULL){
         return;
     }
+
+    if(card->package->need_warning&&!card->primary_warned){
+        if(package_button_warn(card->primary,card->primary_text)){
+            card->primary_warned=1;
+        }
+        return;
+    }
+
     pacman_action_t action=card->package->stat==PKG_STAT_NULL?
         PACMAN_ACTION_INSTALL:PACMAN_ACTION_UPDATE;
     if(!pacman_action_start(card->package,action)){
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                     "package action rejected for %s",
                     card->package->name!=NULL?card->package->name:"-");
+        if(card->primary_warned){
+            card->primary_warned=0;
+            package_restore_button(card->primary,card->primary_text);
+        }
     }
 }
 
@@ -766,10 +1189,22 @@ static void package_remove_click(int status,void *data){
     if(status!=BUTTON_STATUS_TRIGGER||card==NULL||card->package==NULL){
         return;
     }
+
+    if(card->package->need_warning&&!card->remove_warned){
+        if(package_button_warn(card->remove,card->remove_text)){
+            card->remove_warned=1;
+        }
+        return;
+    }
+
     if(!pacman_action_start(card->package,PACMAN_ACTION_UNINSTALL)){
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                     "package action rejected for %s",
                     card->package->name!=NULL?card->package->name:"-");
+        if(card->remove_warned){
+            card->remove_warned=0;
+            package_restore_button(card->remove,card->remove_text);
+        }
     }
 }
 
@@ -827,13 +1262,27 @@ layout_rect_t *create_layout_package(package_t *package){
     }
     card->name=package_label((layout_t *)card,subtitle,name,get_text_color(TEXT_TITLE));
 
+    char source_text[256];
+    snprintf(source_text,sizeof(source_text),_("Source: %s"),
+        pacman_package_source_name(package));
+    card->source=create_layout_label(
+        (layout_t *)card,
+        PACKAGE_SOURCE_WIDTH,
+        22.0f,
+        make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f),
+        make_align(1,3,0,0,0.0f,0.0f,0.0f,0.0f),
+        context,
+        source_text,
+        get_text_color(TEXT_CONTEXT)
+    );
+
     char version_text[512];
     if(package->update_available&&package->new_version!=NULL&&
        package->new_version[0]!='\0'){
-        snprintf(version_text,sizeof(version_text),"Version: %s -> %s",
+        snprintf(version_text,sizeof(version_text),_("Version: %s -> %s"),
                  version,package->new_version);
     }else{
-        snprintf(version_text,sizeof(version_text),"Version: %s",version);
+        snprintf(version_text,sizeof(version_text),_("Version: %s"),version);
     }
     card->version=package_label((layout_t *)card,context,version_text,get_text_color(TEXT_CONTEXT));
 
@@ -843,12 +1292,14 @@ layout_rect_t *create_layout_package(package_t *package){
         char people_text[512];
         people_text[0]='\0';
         if(has_maintainer){
-            snprintf(people_text,sizeof(people_text),"Maintainer: %s",maintainer);
+            snprintf(people_text,sizeof(people_text),_("Maintainer: %s"),maintainer);
         }
         if(has_submitter){
+            char submitter_text[256];
+            snprintf(submitter_text,sizeof(submitter_text),_("Submitter: %s"),submitter);
             size_t used=strlen(people_text);
             snprintf(people_text+used,sizeof(people_text)-used,
-                     "%sSubmitter: %s",used>0?"    ":"",submitter);
+                     "%s%s",used>0?"    ":"",submitter_text);
         }
         card->people=package_label((layout_t *)card,context,people_text,
             get_text_color(TEXT_CONTEXT));
@@ -869,7 +1320,7 @@ layout_rect_t *create_layout_package(package_t *package){
     }
     if(has_license){
         char license_text[512];
-        size_t used=(size_t)snprintf(license_text,sizeof(license_text),"License: ");
+        size_t used=(size_t)snprintf(license_text,sizeof(license_text),_("License: "));
         if(used>=sizeof(license_text)){
             used=sizeof(license_text)-1;
         }
@@ -891,27 +1342,30 @@ layout_rect_t *create_layout_package(package_t *package){
             get_text_color(TEXT_CONTEXT));
     }
 
-    if(card->name==NULL||card->version==NULL||
+    if(card->name==NULL||card->version==NULL||card->source==NULL||
        (has_license&&card->license==NULL)){
         delete_layout((layout_t *)card);
         return NULL;
     }
 
-    /* 只有实现了安装/更新/删除的后端才显示操作按钮；AUR 等
-     * 没有包管理能力的后端只显示信息。 */
-    int manageable=package->from!=NULL&&package->from->official&&!package->foreign;
+    /* 只有实现了安装/更新/删除的后端才显示操作按钮；alpm 通过 AUR
+     * helper 也能管理 foreign（AUR）包，其他不支持的后端只显示信息。 */
+    int manageable=package->from!=NULL&&package->from->official&&
+        (!package->foreign||package->from->foreign_manageable);
 
-    const char *primary_text="\\install install";
+    const char *primary_text=_("\\install install");
     if(package->stat!=PKG_STAT_NULL){
         primary_text=package->update_available?
-            "\\update update":"\\install reinstall";
+            _("\\update update"):_("\\install reinstall");
     }
+    snprintf(card->primary_text,sizeof(card->primary_text),"%s",primary_text);
+    snprintf(card->remove_text,sizeof(card->remove_text),"%s",_("\\delete delete"));
     if(manageable){
         card->primary=widget_create_button(
             card,
             PACKAGE_PRIMARY_WIDTH,
             make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f),
-            primary_text,
+            card->primary_text,
             package_primary_click,
             card
         );
@@ -924,7 +1378,7 @@ layout_rect_t *create_layout_package(package_t *package){
                 card,
                 PACKAGE_DELETE_WIDTH,
                 make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f),
-                "\\delete delete",
+                card->remove_text,
                 package_remove_click,
                 card
             );

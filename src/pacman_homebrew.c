@@ -289,7 +289,7 @@ static int homebrew_search_flag(const char *flag,const char *meta,const char *ke
 }
 
 static void homebrew_search(const char *keyword){
-    if(!pacman_homebrew_available()){
+    if(!pacman_homebrew_available()||pacman_search_is_cancelled()){
         return;
     }
 
@@ -300,7 +300,15 @@ static void homebrew_search(const char *keyword){
     }
 
     homebrew_search_flag("--formula","formula",filtered);
+    if(pacman_search_is_cancelled()){
+        return;
+    }
+    pacman_search_commit();
     homebrew_search_flag("--cask","cask",filtered);
+    if(pacman_search_is_cancelled()){
+        return;
+    }
+    pacman_search_commit();
 }
 
 /* 包名只允许 brew 能识别的字符；所有拼进 shell 的名字都先过一遍。 */

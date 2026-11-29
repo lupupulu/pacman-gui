@@ -21,6 +21,9 @@
 
 #include <SDL3/SDL.h>
 #include <errno.h>
+#include <limits.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,6 +35,10 @@
 
 static pacman_t alpm_backend;
 static pacman_t *alpm_self(void);
+static const char *alpm_aur_helper(void);
+static void alpm_search_aur(const char *keyword);
+static int alpm_check_aur_updates(void);
+static int alpm_run_aur_action(package_t *pkg,int action);
 static alpm_handle_t *alpm_handle=NULL;
 /* 外部 pacman 事务不会更新本进程的 libalpm 本地数据库缓存；每次重新
  * 枚举前重建 handle，避免删除后还从缓存里读到旧包。递归 resync 期间
@@ -205,6 +212,58 @@ static const char *alpm_find_tool(const char *name){
     return NULL;
 }
 
+/* AUR helper：优先用 PACMAN_GUI_AUR_HELPER，其次在常见目录和 PATH 里找
+ * yay/paru/pikaur。找到后 alpm 后端就能把 foreign 包交给它处理。 */
+static const char *alpm_aur_helper(void){
+    static int checked=0;
+    static char path[PATH_MAX];
+    static const char *cached=NULL;
+    if(checked){
+        return cached;
+    }
+    checked=1;
+
+    const char *override=getenv("PACMAN_GUI_AUR_HELPER");
+    if(override!=NULL&&override[0]!='\0'&&access(override,X_OK)==0){
+        cached=override;
+        return cached;
+    }
+
+    static const char *names[]={"yay","paru","pikaur"};
+    static const char *dirs[]={"/usr/bin","/usr/sbin","/usr/local/bin","/bin"};
+    for(size_t i=0;i<sizeof(names)/sizeof(names[0]);i++){
+        for(size_t j=0;j<sizeof(dirs)/sizeof(dirs[0]);j++){
+            int written=snprintf(path,sizeof(path),"%s/%s",dirs[j],names[i]);
+            if(written>0&&(size_t)written<sizeof(path)&&access(path,X_OK)==0){
+                cached=path;
+                return cached;
+            }
+        }
+    }
+
+    const char *search=getenv("PATH");
+    if(search!=NULL){
+        while(*search!='\0'){
+            const char *end=strchr(search,':');
+            size_t length=end!=NULL?(size_t)(end-search):strlen(search);
+            for(size_t i=0;i<sizeof(names)/sizeof(names[0]);i++){
+                int written=snprintf(path,sizeof(path),"%.*s/%s",
+                    (int)length,search,names[i]);
+                if(length>0&&written>0&&(size_t)written<sizeof(path)&&
+                   access(path,X_OK)==0){
+                    cached=path;
+                    return cached;
+                }
+            }
+            if(end==NULL){
+                break;
+            }
+            search=end+1;
+        }
+    }
+    return NULL;
+}
+
 /* 运行命令并可选捕获 stdout/stderr；返回退出码，-1 表示 fork/exec 失败。
  * 不经过 shell，包名和关键词都作为独立参数传入。 */
 static int alpm_run(char *const argv[],char **output){
@@ -238,9 +297,32 @@ static int alpm_run(char *const argv[],char **output){
     size_t used=0;
     size_t capacity=0;
     char chunk[4096];
+    int cancelled=0;
     for(;;){
+        /* 窗口关闭时搜索线程要能打断 pacman/yay，不能一直卡在 read()。 */
+        if(pacman_search_is_cancelled()){
+            cancelled=1;
+            break;
+        }
+
+        struct pollfd pfd={
+            .fd=fds[0],
+            .events=POLLIN,
+            .revents=0
+        };
+        int ready=poll(&pfd,1,100);
+        if(ready<0){
+            if(errno==EINTR){
+                continue;
+            }
+            break;
+        }
+        if(ready==0){
+            continue;
+        }
+
         ssize_t got=read(fds[0],chunk,sizeof(chunk));
-        if(got<0&&errno==EINTR){
+        if(got<0&&(errno==EINTR||errno==EAGAIN)){
             continue;
         }
         if(got<=0){
@@ -268,10 +350,18 @@ static int alpm_run(char *const argv[],char **output){
         memcpy(buffer+used,chunk,take);
         used+=take;
     }
+    if(cancelled){
+        kill(pid,SIGKILL);
+    }
     close(fds[0]);
 
     int status=0;
     while(waitpid(pid,&status,0)<0&&errno==EINTR){
+    }
+
+    if(cancelled){
+        free(buffer);
+        return -1;
     }
 
     if(output!=NULL){
@@ -310,6 +400,103 @@ static int alpm_name_valid(const char *name){
     return 1;
 }
 
+static int alpm_available_has_name(const char *name){
+    size_t count=pacman_available_count();
+    for(size_t i=0;i<count;i++){
+        package_t *pkg=pacman_available_at(i);
+        if(pkg!=NULL&&pkg->name!=NULL&&strcmp(pkg->name,name)==0){
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* 用 AUR helper 的 `-Ss --aur` 搜索。helper 输出每两行一个包：
+ *   aur/name version (+votes popularity) [age]
+ *       description
+ * 只取第一行的名字和版本；已经有同名官方结果时跳过，避免同一张卡片
+ * 出现两个来源。 */
+static void alpm_search_aur(const char *keyword){
+    if(pacman_search_is_cancelled()){
+        return;
+    }
+    const char *helper=alpm_aur_helper();
+    if(helper==NULL||keyword==NULL||keyword[0]=='\0'){
+        return;
+    }
+
+    char *argv[]={(char *)helper,"-Ss","--aur","--color","never","--",
+                  (char *)keyword,NULL};
+    char *text=NULL;
+    int status=alpm_run(argv,&text);
+    if(text==NULL){
+        if(!pacman_search_is_cancelled()){
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "alpm: AUR search failed (%d)",status);
+        }
+        return;
+    }
+
+    char *cursor=text;
+    while(cursor!=NULL&&*cursor!='\0'){
+        char *line=cursor;
+        char *newline=strchr(cursor,'\n');
+        if(newline!=NULL){
+            *newline='\0';
+            cursor=newline+1;
+        }else{
+            cursor=NULL;
+        }
+
+        if(line[0]=='\0'||line[0]==' '||line[0]=='\t'||line[0]==':'){
+            continue;
+        }
+        char *space=strchr(line,' ');
+        if(space==NULL){
+            continue;
+        }
+        *space='\0';
+        char *name=line;
+        char *slash=strrchr(name,'/');
+        if(slash==NULL){
+            continue;   /* AUR 结果必须带仓库前缀，过滤日志行 */
+        }
+        name=slash+1;
+
+        char *version=space+1;
+        while(*version==' '||*version=='\t'){
+            version++;
+        }
+        char *version_end=version;
+        while(*version_end!='\0'&&*version_end!=' '&&*version_end!='\t'){
+            version_end++;
+        }
+        *version_end='\0';
+
+        if(!alpm_name_valid(name)||version[0]=='\0'||
+           alpm_available_has_name(name)){
+            continue;
+        }
+
+        package_t pkg;
+        memset(&pkg,0,sizeof(pkg));
+        pkg.from=alpm_self();
+        pkg.meta_data="aur";
+        pkg.name=alpm_strdup(name);
+        pkg.version=alpm_strdup(version);
+        pkg.stat=PKG_STAT_NULL;
+        pkg.foreign=1;
+        pkg.size=(unsigned long)-1;
+        if(pkg.name==NULL||pkg.version==NULL){
+            free(pkg.name);
+            free(pkg.version);
+            continue;
+        }
+        pkg_available_add(&pkg);
+    }
+    free(text);
+}
+
 /* 由 pacman 自己输出“仓库/包名 版本”，这里只取包名和版本。 */
 static void alpm_search(const char *keyword){
     if(keyword==NULL||keyword[0]=='\0'){
@@ -318,6 +505,9 @@ static void alpm_search(const char *keyword){
     const char *pacman=alpm_find_tool("pacman");
     if(pacman==NULL){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,"alpm: pacman binary not found");
+        if(!pacman_search_is_cancelled()){
+            alpm_search_aur(keyword);
+        }
         return;
     }
 
@@ -325,7 +515,11 @@ static void alpm_search(const char *keyword){
     char *text=NULL;
     int status=alpm_run(argv,&text);
     if(text==NULL){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,"alpm: pacman -Ss failed (%d)",status);
+        if(!pacman_search_is_cancelled()){
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "alpm: pacman -Ss failed (%d)",status);
+            alpm_search_aur(keyword);
+        }
         return;
     }
 
@@ -382,6 +576,12 @@ static void alpm_search(const char *keyword){
         pkg_available_add(&pkg);
     }
     free(text);
+    if(pacman_search_is_cancelled()){
+        return;
+    }
+    /* 官方仓库结果先交给 UI；AUR 网络搜索可能较慢，不必等它一起结束。 */
+    pacman_search_commit();
+    alpm_search_aur(keyword);
 }
 
 static void alpm_clear_updates(void){
@@ -396,6 +596,72 @@ static void alpm_clear_updates(void){
         pkg->new_version=NULL;
         pkg->update_available=0;
     }
+}
+
+/* AUR helper 的 `-Qu --aur` 输出与 pacman -Qu 类似：
+ *   name old -> new [age]
+ * 只更新已经由 alpm 枚举出来的 foreign 包。 */
+static int alpm_check_aur_updates(void){
+    const char *helper=alpm_aur_helper();
+    if(helper==NULL){
+        return 0;
+    }
+
+    char *argv[]={(char *)helper,"-Qu","--aur","--color","never",NULL};
+    char *text=NULL;
+    int status=alpm_run(argv,&text);
+    if(text==NULL){
+        return 0;
+    }
+
+    char *cursor=text;
+    while(cursor!=NULL&&*cursor!='\0'){
+        char *line=cursor;
+        char *newline=strchr(cursor,'\n');
+        if(newline!=NULL){
+            *newline='\0';
+            cursor=newline+1;
+        }else{
+            cursor=NULL;
+        }
+
+        char *space=strchr(line,' ');
+        if(space==NULL){
+            continue;
+        }
+        *space='\0';
+        char *name=line;
+        char *arrow=strstr(space+1," -> ");
+        if(arrow==NULL){
+            continue;
+        }
+        char *new_version=arrow+4;
+        while(*new_version==' '||*new_version=='\t'){
+            new_version++;
+        }
+        char *end=new_version;
+        while(*end!='\0'&&*end!=' '&&*end!='\t'){
+            end++;
+        }
+        *end='\0';
+        if(!alpm_name_valid(name)||new_version[0]=='\0'){
+            continue;
+        }
+
+        package_t *pkg=pacman_installed_find(alpm_self(),name);
+        if(pkg==NULL||!pkg->foreign){
+            continue;
+        }
+        char *copy=alpm_strdup(new_version);
+        if(copy==NULL){
+            continue;
+        }
+        free(pkg->new_version);
+        pkg->new_version=copy;
+        pkg->update_available=1;
+    }
+    free(text);
+    return status==0?1:0;
 }
 
 /* 用 pacman -Qu 取可升级包。同步数据库的刷新仍由 pacman -Sy 负责，
@@ -462,7 +728,65 @@ static int alpm_check_updates(void){
         pkg->update_available=1;
     }
     free(text);
+    alpm_check_aur_updates();
     return status==0?1:0;
+}
+
+/* AUR helper 操作：必须由普通用户运行，helper 自己负责提权。
+ * install 用 --needed；update/reinstall 用 --rebuild，让本地已经是
+ * 最新版的包也能重新构建。 */
+static int alpm_run_aur_action(package_t *pkg,int action){
+    if(pkg==NULL||!alpm_name_valid(pkg->name)){
+        return 0;
+    }
+    const char *helper=alpm_aur_helper();
+    if(helper==NULL){
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "alpm: no AUR helper found (yay/paru/pikaur)");
+        return 0;
+    }
+    if(geteuid()==0){
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "alpm: AUR helper must run as the desktop user, not root");
+        return 0;
+    }
+
+    char *argv[8];
+    size_t used=0;
+    argv[used++]=(char *)helper;
+    argv[used++]="-S";
+    if(action==0){
+        argv[used++]="--needed";
+    }else{
+        argv[used++]="--rebuild";
+    }
+    argv[used++]="--noconfirm";
+    argv[used++]=(char *)pkg->name;
+    argv[used]=NULL;
+
+    if(getenv("PACMAN_GUI_DRY_RUN")!=NULL){
+        char command[512];
+        size_t offset=0;
+        command[0]='\0';
+        for(size_t i=0;argv[i]!=NULL&&offset+1<sizeof(command);i++){
+            int written=snprintf(command+offset,sizeof(command)-offset,
+                "%s%s",i>0?" ":"",argv[i]);
+            if(written<0||(size_t)written>=sizeof(command)-offset){
+                break;
+            }
+            offset+=(size_t)written;
+        }
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "alpm: dry-run AUR command: %s",command);
+        return 1;
+    }
+
+    int status=alpm_run(argv,NULL);
+    if(status!=0){
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "alpm: AUR operation on %s failed (%d)",pkg->name,status);
+    }
+    return status==0;
 }
 
 /* 非 AUR 官方仓库的包操作。需要 root，优先使用 pkexec 触发 polkit；
@@ -470,6 +794,9 @@ static int alpm_check_updates(void){
 static int alpm_run_package_action(package_t *pkg,int action){
     if(pkg==NULL||!alpm_name_valid(pkg->name)){
         return 0;
+    }
+    if(pkg->foreign&&action!=2){
+        return alpm_run_aur_action(pkg,action);
     }
 
     const char *pacman=alpm_find_tool("pacman");
@@ -738,7 +1065,11 @@ static int alpm_init(void){
     if(!pacman_alpm_available()){
         return 0;
     }
-    return alpm_open();
+    if(!alpm_open()){
+        return 0;
+    }
+    alpm_self()->foreign_manageable=alpm_aur_helper()!=NULL?1u:0u;
+    return 1;
 }
 
 static void alpm_quit(void){

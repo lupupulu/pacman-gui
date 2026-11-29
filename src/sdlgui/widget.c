@@ -211,6 +211,10 @@ widget_button_t *widget_create_raw_button(void *parent,float w,float h,float r,a
 
     widget->callback=callback;
     widget->data=data;
+    widget->font=font;
+    widget->text_width=w;
+    widget->text_height=h*ICON_TEXT_SCALE;
+    widget->text_color=text_color;
 
     align_t full=make_align(3,3,1,1,0,0,1.0f,1.0f);
 
@@ -252,6 +256,35 @@ widget_button_t *widget_create_raw_button(void *parent,float w,float h,float r,a
     (void)button;
 
     return widget;
+}
+
+int widget_button_set_text(widget_button_t *button,const char *text){
+    if(button==NULL||button->font==NULL){
+        return 0;
+    }
+
+    layout_animation_t *animation=widget_find_animation(&button->l);
+    if(animation==NULL||animation->drafts==NULL||animation->draft_size<2){
+        return 0;
+    }
+
+    draft_texture_t *draft=draft_create_icon_with_text(
+        make_align(3,3,0,0,0.0f,0.0f,0.0f,0.0f),
+        button->font,
+        (char *)(text!=NULL?text:""),
+        button->text_width,
+        button->text_height,
+        button->text_color
+    );
+    if(draft==NULL){
+        return 0;
+    }
+    if(!layout_animation_replace_draft(animation,1,(draft_t *)draft)){
+        draft_texture_clear(draft);
+        free(draft);
+        return 0;
+    }
+    return 1;
 }
 
 widget_button_t *widget_create_button(void *parent,float width,align_t align,const char *text,

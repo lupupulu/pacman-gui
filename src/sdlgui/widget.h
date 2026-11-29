@@ -28,6 +28,12 @@ typedef struct {
     layout_t l;
     button_callback_func callback;
     void *data;                      /* 用户回调数据，由调用方持有 */
+
+    /* 重建按钮文字 draft 需要的样式；由 create 函数填好 */
+    TTF_Font *font;
+    float text_width;
+    float text_height;
+    unsigned text_color;
 }widget_button_t;
 
 /* 按钮的尺寸、圆角、字体、常态/悬停/按下颜色、文字颜色和动画时长
@@ -44,6 +50,8 @@ widget_button_t *widget_create_button(void *parent,float width,align_t align,con
 /* 与 widget_create_button() 相同，但字体和文字颜色使用 TEXT_SUBTITLE。 */
 widget_button_t *widget_create_button_subtitle(void *parent,float width,align_t align,const char *text,
     button_callback_func callback,void *data);
+/* 重建按钮文字（支持 \icon 标记），成功返回 1。 */
+int widget_button_set_text(widget_button_t *button,const char *text);
 
 /* 开关状态回调：on 是切换后的状态，0=关，1=开 */
 typedef void (*switch_callback_func)(int on,void *data);

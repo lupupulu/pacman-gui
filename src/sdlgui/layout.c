@@ -2202,6 +2202,18 @@ layout_animation_t *create_layout_animation(void *p,animate_func animation,...){
     return ret;
 }
 
+int layout_animation_replace_draft(layout_animation_t *animation,size_t index,draft_t *draft){
+    if(animation==NULL||draft==NULL||animation->drafts==NULL||
+       index>=animation->draft_size){
+        return 0;
+    }
+
+    draft->parent=(sublayout_t *)&animation->l;
+    draft_destroy(animation->drafts[index]);
+    animation->drafts[index]=draft;
+    return 1;
+}
+
 void animation_draw(void *p){
     layout_animation_t *l=p;
     if(l==NULL){

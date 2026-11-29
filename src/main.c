@@ -94,6 +94,7 @@ int main(int argc,char *argv[]){
     int loader_started=pthread_create(&loader,NULL,load_installed_packages,NULL)==0;
     int loader_done=0;
     int packages_refreshing=0;
+    int installed_progress_seen=0;
     if(!loader_started){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      _("Failed to create the package loader thread"));
@@ -116,6 +117,15 @@ int main(int argc,char *argv[]){
             }
         }
 
+        /* 每完成一个后端就刷新一次 installed 列表，不必等所有后端结束。 */
+        int installed_progress=pacman_installed_progress();
+        if(installed_progress!=installed_progress_seen){
+            installed_progress_seen=installed_progress;
+            if(init_ui_begin_refresh_packages()){
+                packages_refreshing=1;
+            }
+        }
+
         if(!loader_done&&SDL_GetAtomicInt(&packages_ready)){
             int join_error=pthread_join(loader,NULL);
             loader_started=0;
@@ -124,6 +134,7 @@ int main(int argc,char *argv[]){
                 SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                              _("Failed to join the package loader thread: %d"),join_error);
             }
+            installed_progress_seen=pacman_installed_progress();
             if(init_ui_begin_refresh_packages()){
                 packages_refreshing=1;
             }else{
@@ -141,6 +152,7 @@ int main(int argc,char *argv[]){
              * 第一轮 begin 只负责清空 UI，返回的快照会被 reload 覆盖。 */
             init_ui_begin_refresh_packages();
             pacman_reload_installed_all();
+            installed_progress_seen=pacman_installed_progress();
             if(init_ui_begin_refresh_packages()){
                 packages_refreshing=1;
             }else{
@@ -157,7 +169,9 @@ int main(int argc,char *argv[]){
         sdlgui_render_frame();
     }
 
-    /* 退出前等待枚举线程，之后才能安全释放 pkg_installed。 */
+    /* 退出前先取消外部 pacman/yay 命令，再等待枚举线程；否则网络卡住时
+     * 关闭窗口会一直卡在 pthread_join()。 */
+    pacman_search_cancel();
     if(loader_started){
         pthread_join(loader,NULL);
         loader_started=0;

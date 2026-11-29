@@ -57,10 +57,13 @@ typedef struct {
     char *detail;
 
     pkg_stat_t stat;
-    unsigned update_available:1; // 来自非 AUR 官方仓库且检测到新版本
-    unsigned foreign:1; // 不在官方同步仓库（AUR/手动安装），不参与 pacman 操作
+
     double progress;
     unsigned long size; // 占用大小，未知时填(unsigned long)-1
+
+    unsigned update_available:1; // 来自非 AUR 官方仓库且检测到新版本
+    unsigned foreign:1; // 不在官方同步仓库（AUR/手动安装），不参与 pacman 操作
+    unsigned need_warning:1; // 关键包：操作前需要二次确认
 
     void *data; // 每个包管理器自有数据
 
@@ -72,6 +75,10 @@ struct pacman_t {
     /* 1 表示后端实现了安装/更新/删除，UI 可以显示操作按钮。
      * AUR 等不提供这些能力的后端保持 0，只显示信息。 */
     unsigned official:1;
+
+    /* 1 表示后端能管理 foreign 包。alpm 在找到 yay/paru 等 AUR helper
+     * 时置 1，此时 AUR 包也可以显示安装/更新/删除按钮。 */
+    unsigned foreign_manageable:1;
 
     int (*init)(void);
     int (*init_settings)(void *tab);
@@ -117,9 +124,11 @@ void pacman_list_installed_all(void);
 void pacman_reload_installed_all(void);
 /* 让支持 check_updates 的后端检查已安装包更新。 */
 void pacman_check_updates_all(void);
-/* 已安装注册表是否已经完整枚举并完成更新检查。装载期间 UI 不应读取
- * pkg_installed，也不应启动需要知道 foreign 状态的包操作。 */
+/* 已安装注册表是否已经完整枚举并完成更新检查。装载期间 UI 不应启动
+ * 需要知道完整 foreign 状态的包操作。 */
 int pacman_installed_ready(void);
+/* 已完成枚举的后端数量；每次变化都代表注册表新增了一批包。 */
+int pacman_installed_progress(void);
 /* 通过包所属后端查询它是否已安装（包括依赖包）。 */
 int pacman_query_installed(package_t *pkg);
 void pacman_quit_all(void);
@@ -129,27 +138,52 @@ pacman_t *pacman_backend_at(size_t index);
 pacman_t *pacman_backend_find(char *name);
 
 /* installed 卡片使用的统一包视图：全局 pkg_installed 按 name 升序排列。
- * pacman_package_at() 返回的指针在下一次 pkg_add/pkg_del/pkg_del_from 前有效。 */
+ * package_t 独立分配，pacman_package_at() 返回的指针在包被删除前一直有效；
+ * 后台追加新包不会让它失效。 */
 size_t pacman_package_count(void);
 package_t *pacman_package_at(size_t index);
+/* 取已安装注册表的稳定指针副本；package_t 归注册表，数组由调用方 free()。
+ * 后台线程继续追加时，已经拿到的 package_t 指针仍然有效。 */
+package_t **pacman_package_snapshot(size_t *count);
 /* 按 from 后端指针+name 在已安装注册表里查找；找不到返回 NULL。 */
 package_t *pacman_installed_find(const pacman_t *from,const char *name);
 
-/* packages 栏目的可安装包视图：后端搜索结果，保持后端的返回顺序（不排序）。
- * 搜索在后台线程写注册表，主线程 join 之后才能读取。 */
+/* packages 栏目的可安装包视图：后端搜索结果，每个检查点按相关性排序。
+ * 搜索在后台线程写入，读取请用 pacman_available_snapshot() 取稳定快照。 */
 size_t pacman_available_count(void);
 package_t *pacman_available_at(size_t index);
+/* 取当前搜索结果的有序稳定指针副本；数组由调用方 free()。 */
+package_t **pacman_available_snapshot(size_t *count);
+/* 后端可在完成一批结果后调用：按当前关键词排序并推进搜索进度，
+ * 让 UI 先显示这一批结果，不必等整个后端搜索结束。 */
+void pacman_search_commit(void);
+/* 搜索进度检查点数量 / 全部后端是否都已结束。 */
+int pacman_search_progress(void);
+int pacman_search_done(void);
+/* 请求后台搜索尽快结束（窗口关闭时调用）；外部命令会被终止。 */
+void pacman_search_cancel(void);
+int pacman_search_is_cancelled(void);
 /* 清空可安装注册表。 */
 void pacman_available_clear(void);
 /* 接管 pkg 的字符串字段；按 from+name+meta_data 去重，重复或失败时释放。
- * 新条目追加到末尾，结果顺序由后端决定。 */
+ * 新条目先追加到末尾，由 pacman_search_commit() 统一按相关性排序。 */
 void pkg_available_add(package_t *pkg);
-/* 清空注册表并让所有支持搜索的后端按 keyword 填充。
- * 只应在后台线程调用；主线程 join 之后再读 pacman_available_*。 */
+/* 在 UI 线程清空旧搜索并设置关键词/进度（不执行后端搜索）。 */
+void pacman_search_begin(const char *keyword);
+/* 在后台线程执行所有后端的搜索；每批结果完成后通过 progress/commit 通知 UI。 */
+void pacman_search_run(void);
+/* begin + run；同步调用时使用。 */
 void pacman_search_all(const char *keyword);
 
 /* 生成一张软件包卡片（首页 packages/installed 共用）。 */
 layout_rect_t *create_layout_package(package_t *package);
+
+/* 卡片上显示的来源包管理器名：普通后端用 pacman_t.name；alpm 后端里
+ * 非 AUR 包显示 "pacman"，AUR/外部包显示 "aur"。返回借用字符串。 */
+const char *pacman_package_source_name(const package_t *package);
+
+/* 内核、驱动、基础库等关键包；安装/重装/更新/删除前需要二次确认。 */
+int pacman_package_is_critical(const package_t *package);
 
 
 /* pkg_add 接管 pkg->name/version/new_version/description/licenses/submitter

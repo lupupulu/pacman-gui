@@ -1,0 +1,95 @@
+# pacman-gui 简体中文翻译
+# Copyright (C) 2026 Zhang Cw and pacman-gui contributors
+# This file is distributed under the same license as the pacman-gui package.
+#
+# 只有界面文字在这里翻译；日志和错误消息保持英文 msgid，方便对照源码排查。
+# 非内置主题（加载了 config.toml）才会启用 gettext，内建主题保持英文。
+msgid ""
+msgstr ""
+"Project-Id-Version: pacman-gui 0.0.1\n"
+"Report-Msgid-Bugs-To: \n"
+"PO-Revision-Date: 2026-11-29 21:30+0800\n"
+"Last-Translator: pacman-gui contributors\n"
+"Language-Team: Chinese (Simplified)\n"
+"Language: zh_CN\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: src/init.c
+msgid "Search packages to install"
+msgstr "搜索要安装的软件包"
+
+#: src/init.c
+msgid "Type a package name in the search box"
+msgstr "在搜索框中输入包名"
+
+#: src/init.c
+msgid "Searching packages..."
+msgstr "正在搜索软件包..."
+
+#: src/init.c
+msgid "No matching packages"
+msgstr "没有匹配的软件包"
+
+#: src/init.c
+msgid "Search installed packages"
+msgstr "搜索已安装的软件包"
+
+#: src/init.c
+msgid "\\package package"
+msgstr "\\package 软件包"
+
+#: src/init.c
+msgid "\\installed installed"
+msgstr "\\installed 已安装"
+
+#: src/init.c
+msgid "\\settings settings"
+msgstr "\\settings 设置"
+
+#: src/pacman.c
+#, c-format
+msgid "Source: %s"
+msgstr "来源：%s"
+
+#: src/pacman.c
+#, c-format
+msgid "Version: %s -> %s"
+msgstr "版本：%s -> %s"
+
+#: src/pacman.c
+#, c-format
+msgid "Version: %s"
+msgstr "版本：%s"
+
+#: src/pacman.c
+#, c-format
+msgid "Maintainer: %s"
+msgstr "维护者：%s"
+
+#: src/pacman.c
+#, c-format
+msgid "Submitter: %s"
+msgstr "提交者：%s"
+
+#: src/pacman.c
+#, c-format
+msgid "License: "
+msgstr "许可证："
+
+#: src/pacman.c
+msgid "\\install install"
+msgstr "\\install 安装"
+
+#: src/pacman.c
+msgid "\\update update"
+msgstr "\\update 更新"
+
+#: src/pacman.c
+msgid "\\install reinstall"
+msgstr "\\install 重新安装"
+
+#: src/pacman.c
+msgid "\\delete delete"
+msgstr "\\delete 删除"

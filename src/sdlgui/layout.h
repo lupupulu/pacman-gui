@@ -227,6 +227,10 @@ typedef struct layout_animation_t{
  * clear 时会释放 draft 及其缓存纹理/贴图。 */
 layout_animation_t *create_layout_animation(void *parent,animate_func animation,...);
 
+/* 替换 animation 拥有的第 index 个 draft；旧 draft 会被释放，
+ * 新 draft 的所有权转给 animation。失败时调用方仍拥有 draft。 */
+int layout_animation_replace_draft(layout_animation_t *animation,size_t index,draft_t *draft);
+
 void animation_draw(void *l);
 void animation_clear(void *l);
 

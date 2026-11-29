@@ -7,15 +7,28 @@ pacman-gui 是一个使用 C99 和 SDL3 编写的 Arch Linux 包管理器图形�
 - **包管理**
   - 通过 libalpm 读取本地已安装包，installed 页只显示用户显式安装的包。
   - 通过 `pacman -Ss` 搜索官方同步仓库；Homebrew 环境下也会搜索 formula/cask。
-  - 通过 `pacman -Qu` 检查官方包更新，卡片版本显示为 `旧版本 -> 新版本`。
-  - 对官方/非 AUR 包提供安装、更新、重装和删除；AUR/`pacman -Qm` 标记的外部包不显示操作按钮。
+  - 检测到 `yay`/`paru`/`pikaur` 时同时搜索 AUR，AUR 包显示 `aur` 来源，
+    并可通过 helper 安装、重装、更新和删除（`PACMAN_GUI_AUR_HELPER` 可覆盖）。
+  - 通过 `pacman -Qu` 和 helper 的 `-Qu --aur` 检查更新，卡片版本显示为
+    `旧版本 -> 新版本`。
+  - 包卡片显示来源包管理器：alpm 的官方包显示 `pacman`，AUR/`pacman -Qm`
+    标记的外部包显示 `aur`；Homebrew 等后端显示自己的名字。
+  - 对官方/非 AUR 包提供安装、更新、重装和删除；找到 AUR helper 后，
+    AUR/`pacman -Qm` 标记的外部包也可以操作。
+  - 内核、显卡/图形驱动、glibc/systemd 等关键包在安装、重装、更新或删除前
+    需要二次确认：按钮先变成 `警告 + 原操作`，再点一次才会执行。
   - 包操作在后台线程执行，完成后重新枚举注册表并刷新 packages/installed 卡片。
   - 搜索、已安装列表和包操作的线程/注册表生命周期已做隔离。
 - **界面**
   - SDL3 + SDL3_ttf，支持 Linux 与 macOS。
   - package / installed / settings 三个页签，顶部悬浮 selector，页面内容可上下滚动。
-  - packages 和 installed 页各有防抖搜索框；列表分帧创建卡片，避免一次性卡住 UI。
+  - packages 和 installed 页各有防抖搜索框；搜索结果按相关性排序，
+    每个后端/子批次完成就先显示，不必等所有管理器结束；搜索页最多保留
+    相关性最高的 300 条，避免一次创建上千张卡片造成输入卡顿。
+  - 已安装列表同样按后端分批加载，先完成的包管理器先出卡片；列表分帧创建卡片，
+    避免一次性卡住 UI。
   - 主题、图标、动画、圆角矩形、滑块、输入框和 selector 均可配置。
+  - 非内置主题下界面跟随系统语言；仓库自带简体中文翻译（需要 gettext）。
   - macOS 可打包成 `.app`。
 
 详细实现说明见 [DEVELOPMENT.md](DEVELOPMENT.md)。
@@ -30,7 +43,8 @@ Arch Linux：
 sudo pacman -S --needed base-devel sdl3 sdl3_ttf fontconfig pacman pkgconf python
 ```
 
-可选：`gettext`（本地化）、`git`（获取源码）。
+可选：`gettext`（本地化）、`git`（获取源码）、`yay`/`paru`/`pikaur`
+（AUR 搜索和操作）。
 
 macOS：
 
@@ -56,6 +70,7 @@ make run                 # 编译并运行
 make debug               # ASan/UBSan 调试版本
 make OPT=-O3 LTO=1       # 优化 + LTO
 make test-input          # 输入框测试程序
+make locale              # 只编译 po/*.po 翻译
 make app                 # macOS 应用包
 make clean
 ```

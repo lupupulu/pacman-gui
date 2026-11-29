@@ -62,6 +62,7 @@ typedef enum {
     ICON_INSTALL,     /* 安装 */
     ICON_UPDATE,      /* 更新 */
     ICON_DELETE,      /* 删除 */
+    ICON_WARNING,     /* 关键包操作确认 */
 }theme_icon_t;
 
 typedef struct {
