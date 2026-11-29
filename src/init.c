@@ -133,6 +133,7 @@ typedef struct {
     char filter[128];      /* 当前过滤词，空串表示不过滤 */
     size_t scan_index;     /* 已经扫过的包下标，卡片由 scan 逐步补进列表 */
     float header_offset;   /* selector 占用的高度，搜索框从这里开始 */
+    float restore_slide;   /* 整表重建前记下的滚动位置，重建完成后恢复 */
 
     unsigned filter_dirty:1;
     unsigned scan_running:1;
@@ -244,14 +245,32 @@ static void installed_page_update(void *p){
         page->filter_dirty=0;
         if(page->list!=NULL){
             list_clear(page->list);
-            list_set_slide(page->list,0.0f);
         }
         page->scan_index=0;
         page->scan_running=1;
+        page->restore_slide=0.0f;   /* 换过滤词是重新浏览，不恢复旧位置 */
     }
 
     installed_page_scan(page);
     installed_page_sync_empty(page);
+
+    /* 包操作完成后整表重建：卡片是逐帧补进来的，等内容重新长到足够高再
+     * 恢复原来的滚动位置，避免更新一个包就跳回列表顶部。 */
+    if(page->restore_slide>0.0f&&page->list!=NULL){
+        float content=list_get_content_height(page->list);
+        float max_offset=content-page->list->l.height;
+        if(max_offset<0.0f){
+            max_offset=0.0f;
+        }
+        int done=package_refresh_index>=package_refresh_total&&
+                 page->scan_index>=package_refresh_index;
+        if(page->list->can_be_slided&&(max_offset+0.5f>=page->restore_slide||done)){
+            list_set_slide(page->list,page->restore_slide);
+            page->restore_slide=0.0f;
+        }else if(done&&!page->list->can_be_slided){
+            page->restore_slide=0.0f;
+        }
+    }
 
     float width=page->rect.l.width;
     if(width>0.0f){
@@ -382,9 +401,14 @@ int init_ui_begin_refresh_packages(void){
         return 0;
     }
 
-    /* 调用方负责保证此时没有后台线程再写 pkg_installed（例如先 join）。 */
+    /* 调用方负责保证此时没有后台线程再写 pkg_installed（例如先 join）。
+     * 重建会清空列表；先记下当前滚动位置，等卡片重新长回来再由
+     * installed_page_update() 恢复（首次加载时位置为 0，不受影响）。 */
+    float slide=list_get_slide(page->list);
+    if(slide>0.5f){
+        page->restore_slide=slide;
+    }
     list_clear(page->list);
-    list_set_slide(page->list,0.0f);
     package_refresh_index=0;
     package_refresh_total=pacman_package_count();
     page->scan_index=0;

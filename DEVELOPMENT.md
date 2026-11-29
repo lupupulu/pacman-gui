@@ -552,7 +552,8 @@ installed 页是一个容器，里面放 `layout_list_t`、右侧 `widget_slider
 推进“已枚举”游标：`init_ui_begin_refresh_packages()` 记录包总数，
 `init_ui_refresh_packages_batch(32)` 每帧推进游标，卡片则由
 `installed_page_update()` 按 `PAGE_CARDS_PER_FRAME` 每帧补进列表，
-因此建卡和输入搜索词期间界面都保持可响应。
+因此建卡和输入搜索词期间界面都保持可响应。包操作完成后的整表重建会先记下
+列表滚动位置，等卡片重新长到足够高再恢复，更新单个包不会跳回顶部。
 
 搜索框的 `change_callback` 只记录过滤词和脏标记，清空列表并重新扫描放在
 `installed_page_update()` 里做，避免在遍历子布局的过程中删除列表项。
