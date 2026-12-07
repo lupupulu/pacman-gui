@@ -481,6 +481,10 @@ void label_draw(void *p){
 
     layout_update(&label->l);
     label_sync_text_limits(label);
+    /* 首次显示或缩放后，先取得新文字尺寸再居中，避免第一帧偏移和裁切。 */
+    if(!label->text->can_change&&label->text->cache==NULL){
+        draft_text_rebuild_cache(label->text);
+    }
     label_position_text(label);
     draft_draw_text(label->text);
 }

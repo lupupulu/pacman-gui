@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 64 64" role="img" aria-labelledby="title desc">
+  <title id="title">pacman-gui</title>
+  <desc id="desc">蓝色软件包与白色安装箭头。</desc>
+  <defs>
+    <linearGradient id="front" x1="12" y1="25" x2="43" y2="56" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3daee9"/>
+      <stop offset="1" stop-color="#2980b9"/>
+    </linearGradient>
+    <linearGradient id="side" x1="45" y1="25" x2="56" y2="52" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2980b9"/>
+      <stop offset="1" stop-color="#21618c"/>
+    </linearGradient>
+  </defs>
+  <!-- 轻微底部投影；透明边距便于桌面及任务栏缩放。 -->
+  <path d="M8 28 20 15H45L56 26V52L45 59H11A3 3 0 0 1 8 56Z" fill="#232629" opacity=".12"/>
+  <!-- 封装盒的顶面、正面和侧面。 -->
+  <path d="M8 25 20 12H44L56 25 44 32H20Z" fill="#83d0f5"/>
+  <path d="M8 25H44V56H11A3 3 0 0 1 8 53Z" fill="url(#front)"/>
+  <path d="M44 25 56 25V50L44 56Z" fill="url(#side)"/>
+  <path d="M44 12 56 25H44L35 12Z" fill="#3daee9"/>
+  <path d="M8 25H44" stroke="#b5e5fc" stroke-opacity=".55"/>
+  <!-- 安装箭头跨过盒盖，表达软件包进入本机。 -->
+  <path d="M25 18H33V33H40L29 44 18 33H25Z" fill="#1b5b85" opacity=".18" transform="translate(0 1)"/>
+  <path d="M25 17H33V32H40L29 43 18 32H25Z" fill="#fcfcfc"/>
+  <path d="M14 49H23" stroke="#b5e5fc" stroke-width="2" stroke-linecap="round"/>
+</svg>

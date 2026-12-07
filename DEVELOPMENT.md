@@ -186,6 +186,17 @@ build/         构建产物（已被 .gitignore 忽略）
 
 具体用法和 SDL3_ttf 打开方式见 `tools/README.md`。
 
+## 应用图标与默认布局
+
+应用图标的矢量源文件为 `assets/icon.svg`，使用原创的蓝色软件包和安装箭头。
+安装 `librsvg` 后运行 `python3 tools/make_icon.py`，可重新生成
+`icon.png`（256px）、`icon-64.png`（窗口图标）与 `icon-1024.png`（ICNS 母版）。
+
+默认界面使用 Breeze 风格的侧栏、固定搜索工具栏和独立滚动列表；
+默认窗口为 960×640，最小为 640×420。窄窗口中的软件包来源会移到包名下方，
+避免与名称重叠。`set_selector_vertical()` 可把现有 selector 切换为纵向导航，
+保留选中项、回调和 tabs 转发逻辑。
+
 ## 主题图标
 
 图标规则和图标目录都由主题层管理：

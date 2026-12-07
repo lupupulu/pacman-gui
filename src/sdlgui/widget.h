@@ -88,6 +88,7 @@ typedef void (*selector_callback_func)(size_t now,size_t from,void *data);
 typedef struct {
     layout_list_t l;
     size_t now_button;
+    unsigned vertical:1;      /* 纵向导航；默认仍为横向选择器 */
     unsigned controllable:1;   /* 0 时忽略鼠标点击 */
     selector_callback_func callback;
     void *data;
@@ -130,6 +131,8 @@ widget_selector_t *widget_create_selector_title(void *parent,align_t align,float
 /* 设置/重设第 i 项文字（会重建该项文字纹理）和项目宽度。 */
 void set_selector_item(widget_selector_t *selector,size_t i,const char *text);
 void set_selector_item_width(widget_selector_t *selector,float width);
+/* 切换为纵向导航，保留回调、选中项和每项尺寸。 */
+void set_selector_vertical(widget_selector_t *selector,int vertical);
 
 typedef void (*widget_size_func)(float *w,float *h);
 typedef struct {

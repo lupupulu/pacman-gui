@@ -928,7 +928,7 @@ void pacman_search_all(const char *keyword){
 #define PACKAGE_CARD_HEIGHT 104.0f
 #define PACKAGE_MARGIN 16.0f
 #define PACKAGE_BUTTON_GAP 8.0f
-#define PACKAGE_PRIMARY_WIDTH 148.0f
+#define PACKAGE_PRIMARY_WIDTH 120.0f
 #define PACKAGE_DELETE_WIDTH PACKAGE_PRIMARY_WIDTH
 #define PACKAGE_SOURCE_WIDTH 150.0f
 
@@ -1071,24 +1071,25 @@ static void package_update(void *p){
 
     float left=card->rect.l.x+PACKAGE_MARGIN;
     float top=card->rect.l.y;
-    float name_width=info_width;
-    if(card->source!=NULL&&info_width>PACKAGE_SOURCE_WIDTH+80.0f){
-        name_width=info_width-PACKAGE_SOURCE_WIDTH-PACKAGE_MARGIN;
-    }
+    int wide=info_width>PACKAGE_SOURCE_WIDTH+160.0f;
+    float name_width=wide?info_width-PACKAGE_SOURCE_WIDTH-PACKAGE_MARGIN:info_width;
+    float details_y=top+(wide?32.0f:54.0f);
+    /* 窄窗口把来源移到独立的一行，不和长包名挤在一起。 */
     package_set_box(&card->name->l,left,top+8.0f,name_width,22.0f);
     if(card->source!=NULL){
-        float source_width=info_width<PACKAGE_SOURCE_WIDTH?info_width:PACKAGE_SOURCE_WIDTH;
-        package_set_box(&card->source->l,left+info_width-source_width,top+8.0f,
-            source_width,22.0f);
+        float source_width=wide?PACKAGE_SOURCE_WIDTH:info_width;
+        card->source->text_align=wide?make_align(1,3,0,0,0.0f,0.0f,0.0f,0.0f):make_align_free();
+        package_set_box(&card->source->l,wide?left+info_width-source_width:left,
+            top+(wide?8.0f:32.0f),source_width,20.0f);
     }
-    package_set_box(&card->version->l,left,top+32.0f,info_width,20.0f);
+    package_set_box(&card->version->l,left,details_y,info_width,20.0f);
     if(card->people!=NULL){
-        package_set_box(&card->people->l,left,top+54.0f,info_width,20.0f);
+        package_set_box(&card->people->l,left,details_y+22.0f,info_width,20.0f);
         if(card->license!=NULL){
-            package_set_box(&card->license->l,left,top+76.0f,info_width,20.0f);
+            package_set_box(&card->license->l,left,details_y+44.0f,info_width,20.0f);
         }
     }else if(card->license!=NULL){
-        package_set_box(&card->license->l,left,top+60.0f,info_width,20.0f);
+        package_set_box(&card->license->l,left,details_y+22.0f,info_width,20.0f);
     }
 
     float button_height=get_theme_size("button.height");
@@ -1229,7 +1230,7 @@ layout_rect_t *create_layout_package(package_t *package){
     }
 
     card->package=package;
-    card->rect.color=get_color("color.0");
+    card->rect.color=get_color("color.1");
 
     TTF_Font *subtitle=obtain_font(get_font(TEXT_SUBTITLE),get_text_size(TEXT_SUBTITLE));
     TTF_Font *context=obtain_font(get_font(TEXT_CONTEXT),get_text_size(TEXT_CONTEXT));
@@ -1273,7 +1274,7 @@ layout_rect_t *create_layout_package(package_t *package){
         make_align(1,3,0,0,0.0f,0.0f,0.0f,0.0f),
         context,
         source_text,
-        get_text_color(TEXT_CONTEXT)
+        get_text_color(TEXT_SUBTITLE)
     );
 
     char version_text[512];
@@ -1284,7 +1285,7 @@ layout_rect_t *create_layout_package(package_t *package){
     }else{
         snprintf(version_text,sizeof(version_text),_("Version: %s"),version);
     }
-    card->version=package_label((layout_t *)card,context,version_text,get_text_color(TEXT_CONTEXT));
+    card->version=package_label((layout_t *)card,context,version_text,get_text_color(TEXT_SUBTITLE));
 
     int has_maintainer=maintainer[0]!='\0';
     int has_submitter=submitter!=NULL&&submitter[0]!='\0';
@@ -1302,7 +1303,7 @@ layout_rect_t *create_layout_package(package_t *package){
                      "%s%s",used>0?"    ":"",submitter_text);
         }
         card->people=package_label((layout_t *)card,context,people_text,
-            get_text_color(TEXT_CONTEXT));
+            get_text_color(TEXT_SUBTITLE));
         if(card->people==NULL){
             delete_layout((layout_t *)card);
             return NULL;
@@ -1353,13 +1354,13 @@ layout_rect_t *create_layout_package(package_t *package){
     int manageable=package->from!=NULL&&package->from->official&&
         (!package->foreign||package->from->foreign_manageable);
 
-    const char *primary_text=_("\\install install");
+    const char *primary_text=_("\\install Install");
     if(package->stat!=PKG_STAT_NULL){
         primary_text=package->update_available?
-            _("\\update update"):_("\\install reinstall");
+            _("\\update Update"):_("\\install Reinstall");
     }
     snprintf(card->primary_text,sizeof(card->primary_text),"%s",primary_text);
-    snprintf(card->remove_text,sizeof(card->remove_text),"%s",_("\\delete delete"));
+    snprintf(card->remove_text,sizeof(card->remove_text),"%s",_("\\delete Remove"));
     if(manageable){
         card->primary=widget_create_button(
             card,
@@ -1388,6 +1389,8 @@ layout_rect_t *create_layout_package(package_t *package){
         }
     }
 
+    /* 行高在创建时确定，窗口缩放时未进入视口的行也有准确的滚动长度。 */
+    card->rect.l.height=PACKAGE_CARD_HEIGHT+(card->people!=NULL?22.0f:0.0f);
     package_update(card);
     return &card->rect;
 }

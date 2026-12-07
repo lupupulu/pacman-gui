@@ -79,17 +79,61 @@ msgid "License: "
 msgstr "许可证："
 
 #: src/pacman.c
-msgid "\\install install"
+msgid "\\install Install"
 msgstr "\\install 安装"
 
 #: src/pacman.c
-msgid "\\update update"
+msgid "\\update Update"
 msgstr "\\update 更新"
 
 #: src/pacman.c
-msgid "\\install reinstall"
+msgid "\\install Reinstall"
 msgstr "\\install 重新安装"
 
 #: src/pacman.c
-msgid "\\delete delete"
+msgid "\\delete Remove"
 msgstr "\\delete 删除"
+
+#: src/init.c
+msgid "\\package Explore"
+msgstr "\\package 探索"
+
+#: src/init.c
+msgid "\\installed Installed"
+msgstr "\\installed 已安装"
+
+#: src/init.c
+msgid "\\settings Settings"
+msgstr "\\settings 设置"
+
+#: src/init.c
+msgid "Software"
+msgstr "软件管理"
+
+#: src/init.c
+msgid "Explore"
+msgstr "探索"
+
+#: src/init.c
+msgid "Installed"
+msgstr "已安装"
+
+#: src/init.c
+msgid "Settings"
+msgstr "设置"
+
+#: src/init.c
+msgid "Appearance"
+msgstr "外观"
+
+#: src/init.c
+msgid "Uses the system light or dark appearance."
+msgstr "跟随系统的浅色或深色外观。"
+
+#: src/init.c
+msgid "Software sources"
+msgstr "软件源"
+
+#: src/init.c
+msgid "Managed by your package manager configuration."
+msgstr "由软件包管理器的配置管理。"

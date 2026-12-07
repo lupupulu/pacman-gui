@@ -33,7 +33,8 @@
 #include "init.h"
 
 #define PAGE_MARGIN 16.0f
-#define PAGE_SEARCH_GAP 8.0f
+#define SIDEBAR_WIDTH 176.0f
+#define PAGE_HEADER_HEIGHT 104.0f
 /* 每帧最多创建的卡片数，以及建卡时间预算；搜索输入、后台枚举时都
  * 保持界面可响应。达到任一上限就回到事件循环。 */
 #define PAGE_CARDS_PER_FRAME 12
@@ -70,6 +71,50 @@ static char *page_strdup(const char *text){
     return copy;
 }
 
+/* 搜索栏和滚动视口分开，列表的裁剪与命中范围都不会进入工具栏。 */
+static void page_update_view(layout_rect_t *rect,widget_input_t *search,
+    layout_list_t *list,widget_slider_t *slider){
+    if(search!=NULL){
+        search->l.x=rect->l.x+PAGE_MARGIN;
+        search->l.y=rect->l.y+52.0f;
+        search->l.width=rect->l.width-PAGE_MARGIN*2.0f;
+    }
+    if(list!=NULL){
+        list->l.x=rect->l.x;
+        list->l.y=rect->l.y+PAGE_HEADER_HEIGHT;
+        list->l.width=rect->l.width;
+        list->l.height=SDL_max(0.0f,rect->l.height-PAGE_HEADER_HEIGHT);
+    }
+    if(slider!=NULL&&list!=NULL){
+        slider->l.align=make_align_free();
+        slider->l.x=rect->l.x+rect->l.width-get_theme_size("slider.width")-3.0f;
+        slider->l.y=list->l.y+4.0f;
+        slider->l.width=get_theme_size("slider.width");
+        slider->l.height=SDL_max(0.0f,list->l.height-8.0f);
+    }
+}
+
+static void page_draw(layout_rect_t *rect){
+    rect_draw(rect);
+    layout_rect_t header={
+        .l={.x=rect->l.x,.y=rect->l.y,.width=rect->l.width,.height=PAGE_HEADER_HEIGHT},
+        .color=get_color("color.0")
+    };
+    rect_draw(&header);
+    header.l.y+=PAGE_HEADER_HEIGHT-1.0f;
+    header.l.height=1.0f;
+    header.color=get_color("color.3");
+    rect_draw(&header);
+}
+
+static layout_label_t *page_label(layout_t *parent,const char *text,float y,
+    theme_text_t level){
+    return create_layout_label(parent,1.0f,28.0f,
+        make_align(3,2,2,0,0.0f,28.0f+y,-PAGE_MARGIN*2.0f,0.0f),
+        make_align_free(),obtain_font(get_font(level),get_text_size(level)),
+        text,get_text_color(level));
+}
+
 /* ---- packages 页：搜索可安装包 ---- */
 
 typedef struct {
@@ -85,7 +130,6 @@ typedef struct {
     package_t **results;        /* 当前显示结果的稳定指针快照 */
     size_t results_count;
     size_t scan_index;          /* 已经生成卡片的结果下标 */
-    float header_offset;        /* selector 占用的高度，搜索框从这里开始 */
     float restore_slide;        /* 新一批结果到达前记下的滚动位置 */
     unsigned long change_time;  /* 最近一次输入时间，用于防抖 */
     int last_progress;          /* 已经消费的搜索进度 */
@@ -262,7 +306,7 @@ static void packages_page_scan(packages_page_t *page){
 static void packages_page_draw(void *p){
     packages_page_t *page=p;
     if(page!=NULL){
-        rect_draw(&page->rect);
+        page_draw(&page->rect);
     }
 }
 
@@ -273,6 +317,7 @@ static void packages_page_update(void *p){
     }
 
     layout_update(&page->rect.l);
+    page_update_view(&page->rect,page->search,page->list,page->slider);
 
     unsigned long now=SDL_GetTicks();
 
@@ -323,9 +368,6 @@ static void packages_page_update(void *p){
     float hint_y=0.0f;
     if(width>0.0f){
         if(page->search!=NULL){
-            page->search->l.x=page->rect.l.x+PAGE_MARGIN;
-            page->search->l.y=page->rect.l.y+page->header_offset;
-            page->search->l.width=width-PAGE_MARGIN*2.0f;
             hint_y=page->search->l.y+page->search->l.height+32.0f;
         }
 
@@ -432,7 +474,7 @@ static packages_page_t *create_packages_page(void){
         return NULL;
     }
 
-    page->rect.color=get_color("color.0");
+    page->rect.color=get_color("color.1");
 
     page->list=create_package_list((layout_t *)&page->rect.l);
     if(page->list==NULL){
@@ -552,7 +594,6 @@ typedef struct {
     package_t **snapshot;  /* 当前已加载包的稳定指针快照 */
     size_t snapshot_count;
     size_t scan_index;     /* 已经扫过的包下标，卡片由 scan 逐步补进列表 */
-    float header_offset;   /* selector 占用的高度，搜索框从这里开始 */
     float restore_slide;   /* 整表重建前记下的滚动位置，重建完成后恢复 */
 
     unsigned filter_dirty:1;
@@ -648,7 +689,7 @@ static void installed_page_sync_empty(installed_page_t *page){
 static void installed_page_draw(void *p){
     installed_page_t *page=p;
     if(page!=NULL){
-        rect_draw(&page->rect);
+        page_draw(&page->rect);
     }
 }
 
@@ -659,6 +700,7 @@ static void installed_page_update(void *p){
     }
 
     layout_update(&page->rect.l);
+    page_update_view(&page->rect,page->search,page->list,page->slider);
 
     /* 过滤词变化时清空列表重新扫描；重建放在这里而不是回调里，
      * 避免在遍历子布局的过程中删除列表项。 */
@@ -694,11 +736,6 @@ static void installed_page_update(void *p){
 
     float width=page->rect.l.width;
     if(width>0.0f){
-        if(page->search!=NULL){
-            page->search->l.x=page->rect.l.x+PAGE_MARGIN;
-            page->search->l.y=page->rect.l.y+page->header_offset;
-            page->search->l.width=width-PAGE_MARGIN*2.0f;
-        }
         if(page->empty_hint!=NULL&&page->search!=NULL){
             page->empty_hint->l.x=page->rect.l.x+PAGE_MARGIN;
             page->empty_hint->l.y=page->search->l.y+page->search->l.height+32.0f;
@@ -761,7 +798,7 @@ static installed_page_t *create_installed_page(void){
         return NULL;
     }
 
-    page->rect.color=get_color("color.0");
+    page->rect.color=get_color("color.1");
 
     page->list=create_package_list((layout_t *)&page->rect.l);
     if(page->list==NULL){
@@ -820,7 +857,7 @@ static installed_page_t *create_installed_page(void){
 }
 
 static void main_tabs_size(float *w,float *h){
-    *w=get_root_w();
+    *w=get_root_w()-SIDEBAR_WIDTH;
     *h=get_root_h();
 }
 
@@ -874,25 +911,11 @@ void init_ui_quit(void){
     pacman_quit_all();
 }
 
-/* packages 和 installed 页顶部都浮着 selector，下面接一行搜索框：
- * 搜索框从 selector 下缘开始，列表内容再给两者让位；末尾也留出 selector 高度。 */
-static void page_apply_header(layout_rect_t *rect,float *header_offset,
-    widget_input_t *search,layout_list_t *list,float selector_height){
-    if(rect==NULL){
-        return;
-    }
-
-    if(header_offset!=NULL&&search!=NULL){
-        *header_offset=selector_height+PAGE_SEARCH_GAP;
-    }
-    if(list!=NULL){
-        float inset=selector_height;
-        if(search!=NULL){
-            inset+=PAGE_SEARCH_GAP+search->l.height+PAGE_SEARCH_GAP;
-        }
-        list->front_offset=inset;
-        list->back_offset=selector_height;
-    }
+/* 为固定工具栏设置独立视口，底部只保留正常列表留白。 */
+static void page_apply_header(layout_list_t *list){
+    list->l.align=make_align_free();
+    list->front_offset=0.0f;
+    list->back_offset=8.0f;
 }
 
 int init_ui(void){
@@ -905,17 +928,25 @@ int init_ui(void){
     installed_page_t *installed_page=create_installed_page();
     layout_rect_t *settings_page=create_layout_rect(NULL,0.0f,0.0f,zero,get_color("color.0"));
 
-    widget_selector_t *selector=widget_create_selector_title(
+    /* 导航归根布局所有，tabs 析构时会先恢复它的回调。 */
+    widget_selector_t *selector=widget_create_selector(
         get_root_layout(),
-        make_align(3,0,0,0,0.0f,0.0f,0.0f,0.0f),
-        get_root_w()/4.0f,
+        make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f),
+        SIDEBAR_WIDTH-16.0f,
         NULL,
         NULL,
-        _("\\package package"),
-        _("\\installed installed"),
-        _("\\settings settings"),
+        _("\\package Explore"),
+        _("\\installed Installed"),
+        _("\\settings Settings"),
         NULL
     );
+
+    if(selector!=NULL){
+        selector->item_height=40.0f;
+        set_selector_vertical(selector,1);
+        selector->l.l.x=8.0f;
+        selector->l.l.y=64.0f;
+    }
 
     widget_tabs_t *tabs=widget_create_tabs(
         get_root_layout(),
@@ -927,6 +958,12 @@ int init_ui(void){
     if(tabs==NULL||selector==NULL||
         packages_page==NULL||installed_page==NULL||settings_page==NULL){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("Failed to create main tabs"));
+        if(packages_page!=NULL){
+            delete_layout((layout_t *)packages_page);
+        }
+        if(installed_page!=NULL){
+            delete_layout((layout_t *)installed_page);
+        }
         packages_page_view=NULL;
         installed_page_view=NULL;
         return 0;
@@ -934,11 +971,31 @@ int init_ui(void){
     packages_page_view=packages_page;
     installed_page_view=installed_page;
 
-    float selector_height=selector->l.l.height;
-    page_apply_header(&packages_page->rect,&packages_page->header_offset,
-        packages_page->search,packages_page->list,selector_height);
-    page_apply_header(&installed_page->rect,&installed_page->header_offset,
-        installed_page->search,installed_page->list,selector_height);
+    tabs->l.x=SIDEBAR_WIDTH;
+    page_apply_header(packages_page->list);
+    page_apply_header(installed_page->list);
+
+    layout_label_t *brand=create_layout_label(get_root_layout(),SIDEBAR_WIDTH-32.0f,32.0f,
+        zero,make_align_free(),obtain_font(get_font(TEXT_SUBTITLE),get_text_size(TEXT_SUBTITLE)),
+        _("Software"),get_text_color(TEXT_TITLE));
+    if(brand!=NULL){
+        brand->l.x=20.0f;
+        brand->l.y=20.0f;
+    }
+    layout_rect_t *divider=create_layout_rect(get_root_layout(),1.0f,0.0f,
+        make_align(0,3,0,1,0.0f,0.0f,0.0f,1.0f),get_color("color.3"));
+    if(divider!=NULL){
+        divider->l.x=SIDEBAR_WIDTH-1.0f;
+    }
+
+    page_label(&packages_page->rect.l,_("Explore"),16.0f,TEXT_TITLE);
+    page_label(&installed_page->rect.l,_("Installed"),16.0f,TEXT_TITLE);
+    page_label(&settings_page->l,_("Settings"),16.0f,TEXT_TITLE);
+    page_label(&settings_page->l,_("Appearance"),72.0f,TEXT_SUBTITLE);
+    page_label(&settings_page->l,_("Uses the system light or dark appearance."),108.0f,TEXT_CONTEXT);
+    page_label(&settings_page->l,_("Software sources"),172.0f,TEXT_SUBTITLE);
+    page_label(&settings_page->l,_("Managed by your package manager configuration."),208.0f,TEXT_CONTEXT);
+    page_label(&settings_page->l,"pacman-gui",284.0f,TEXT_SUBTITLE);
 
     layout_t *pages[]={
         (layout_t *)&packages_page->rect.l,

@@ -31,7 +31,7 @@
 #define MAX(a,b) ((a)>(b)?(a):(b))
 
 /* 图标+文字控件里，图标高度相对控件高度的比例 */
-#define ICON_TEXT_SCALE 0.8f
+#define ICON_TEXT_SCALE 0.6f
 
 /* timer 是已过去的时间，whole 是总时长；返回 origin -> target 的插值颜色 */
 static unsigned color_gradient(unsigned target,unsigned origin,size_t timer,size_t whole){
@@ -738,11 +738,11 @@ static void selector_label_apply(widget_selector_t *selector,selector_label_t *l
         text="";
     }
     label->text=draft_create_icon_with_text(
-        make_align(3,3,0,0,0.0f,0.0f,0.0f,0.0f),
+        make_align(selector->vertical?1:3,3,0,0,selector->vertical?12.0f-selector->item_width:0.0f,0.0f,0.0f,0.0f),
         selector->font,
         (char *)text,
-        selector->item_width,
-        selector->item_height*ICON_TEXT_SCALE,
+        selector->item_width-(selector->vertical?24.0f:0.0f),
+        selector->item_height*0.55f,
         selector->text_color
     );
     if(label->text!=NULL){
@@ -764,9 +764,10 @@ static void selector_animation(void *a){
         return;
     }
 
+    float *position=selector->vertical?&thumb->y:&thumb->x;
     unsigned long duration=selector->animation_time;
     if(!animation->lasting||duration==0){
-        thumb->x=selector->to_x;
+        *position=selector->to_x;
         animation->lasting=0;
         animation->status=0;
         return;
@@ -774,14 +775,14 @@ static void selector_animation(void *a){
 
     unsigned long elapsed=SDL_GetTicks()-animation->timer;
     if(elapsed>=duration){
-        thumb->x=selector->to_x;
+        *position=selector->to_x;
         animation->lasting=0;
         animation->status=0;
         return;
     }
 
     float t=(float)elapsed/(float)duration;
-    thumb->x=selector->from_x+(selector->to_x-selector->from_x)*t;
+    *position=selector->from_x+(selector->to_x-selector->from_x)*t;
 }
 
 static void selector_update(void *p){
@@ -820,15 +821,23 @@ static void selector_update(void *p){
     track->color=selector->track_color;
     track->border_color=0;
 
-    thumb->y=animation->l.y;
+    if(selector->vertical){
+        thumb->x=animation->l.x;
+    }else{
+        thumb->y=animation->l.y;
+    }
     thumb->width=selector->item_width;
-    thumb->height=height;
+    thumb->height=selector->vertical?selector->item_height:height;
     thumb->r=radius;
     thumb->auto_radius=0;
     thumb->color=selector->selected_color;
     thumb->border_color=0;
     if(!animation->lasting){
-        thumb->x=animation->l.x+selector->now_button*selector->item_width;
+        if(selector->vertical){
+            thumb->y=animation->l.y+selector->now_button*selector->item_height;
+        }else{
+            thumb->x=animation->l.x+selector->now_button*selector->item_width;
+        }
     }
 }
 
@@ -843,8 +852,9 @@ static void selector_select(widget_selector_t *selector,size_t index){
         selector_update(selector);
         draft_rrect_t *thumb=(draft_rrect_t *)animation->drafts[1];
         if(thumb!=NULL){
-            selector->from_x=thumb->x;
-            selector->to_x=animation->l.x+index*selector->item_width;
+            selector->from_x=selector->vertical?thumb->y:thumb->x;
+            selector->to_x=selector->vertical?animation->l.y+index*selector->item_height:
+                animation->l.x+index*selector->item_width;
             selector->now_button=index;
             animation->timer=SDL_GetTicks();
             animation->lasting=1;
@@ -877,8 +887,9 @@ static void selector_mouse(void *p){
         int inside=mouse_x>=selector->l.l.x&&mouse_x<=selector->l.l.x+selector->l.l.width
                 && mouse_y>=selector->l.l.y&&mouse_y<=selector->l.l.y+selector->l.l.height;
         if(inside&&selector->item_width>0.0f){
-            float local=mouse_x-selector->l.l.x;
-            size_t index=(size_t)(local/selector->item_width);
+            float local=selector->vertical?mouse_y-selector->l.l.y:mouse_x-selector->l.l.x;
+            float extent=selector->vertical?selector->item_height:selector->item_width;
+            size_t index=(size_t)(local/extent);
             if(index<selector->item_count){
                 selector_select(selector,index);
             }
@@ -1014,7 +1025,9 @@ void set_selector_item_width(widget_selector_t *selector,float width){
     }
 
     selector->item_width=width;
-    selector->l.l.width=width*(float)selector->item_count;
+    selector->l.l.width=selector->vertical?width:width*(float)selector->item_count;
+    selector->l.l.height=selector->vertical?selector->item_height*(float)selector->item_count:
+        selector->item_height;
 
     size_t index=0;
     for(size_t i=0;i<selector->l.l.son_size;i++){
@@ -1024,8 +1037,10 @@ void set_selector_item_width(widget_selector_t *selector,float width){
         }
         selector_label_t *label=(selector_label_t *)son;
         label->l.width=width;
-        label->l.align=make_align(1,3,0,1,
-            width*((float)index-(float)selector->item_count),0.0f,0.0f,1.0f);
+        label->l.height=selector->item_height;
+        label->l.align=selector->vertical?
+            make_align(1,1,0,0,-width,selector->item_height*((float)index-(float)selector->item_count),0.0f,0.0f):
+            make_align(1,3,0,1,width*((float)index-(float)selector->item_count),0.0f,0.0f,1.0f);
         selector_label_apply(selector,label,index);
         index++;
     }
@@ -1035,11 +1050,20 @@ void set_selector_item_width(widget_selector_t *selector,float width){
         animation->lasting=0;
         animation->status=0;
     }
-    selector->from_x=selector->l.l.x+(float)selector->now_button*width;
+    selector->from_x=selector->vertical?selector->l.l.y+(float)selector->now_button*selector->item_height:
+        selector->l.l.x+(float)selector->now_button*width;
     selector->to_x=selector->from_x;
 
     selector_update(selector);
     update_sons(selector);
+}
+
+void set_selector_vertical(widget_selector_t *selector,int vertical){
+    if(selector==NULL){
+        return;
+    }
+    selector->vertical=vertical?1u:0u;
+    set_selector_item_width(selector,selector->item_width);
 }
 
 widget_selector_t *widget_create_selector(void *parent,align_t align,float item_width,
@@ -1189,7 +1213,7 @@ static void tabs_selector_callback(size_t now,size_t from,void *data){
 }
 
 static void tabs_resize_selector(widget_tabs_t *tabs){
-    if(tabs==NULL||tabs->selector==NULL||tabs->selector->item_count==0){
+    if(tabs==NULL||tabs->selector==NULL||tabs->selector->vertical||tabs->selector->item_count==0){
         return;
     }
 
@@ -1258,8 +1282,10 @@ static void tabs_update(void *p){
     if(tabs->selector!=NULL&&tabs->selector->l.l.parent==(sublayout_t *)tabs){
         tabs->selector->l.l.x=tabs->l.x;
         tabs->selector->l.l.y=tabs->l.y;
-        tabs->selector->l.l.width=tabs->l.width;
-        tabs_resize_selector(tabs);
+        if(!tabs->selector->vertical){
+            tabs->selector->l.l.width=tabs->l.width;
+            tabs_resize_selector(tabs);
+        }
     }
 
     /* 页面和 tabs 一样大：selector 不占用内容区，而是浮在页面之上。

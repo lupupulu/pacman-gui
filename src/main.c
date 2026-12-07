@@ -27,10 +27,10 @@
 #include "init.h"
 
 #define WINDOW_TITLE "pacman-gui"
-#define WINDOW_W 640
-#define WINDOW_H 480
-#define WINDOW_MIN_W 400
-#define WINDOW_MIN_H 360
+#define WINDOW_W 960
+#define WINDOW_H 640
+#define WINDOW_MIN_W 640
+#define WINDOW_MIN_H 420
 
 #define TRUE 1
 #define FALSE 0

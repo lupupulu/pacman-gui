@@ -6,7 +6,7 @@ description = "Breeze-inspired light and dark theme."
 default = "light"
 # 按标题、副标题、正文排列；缺少的级别沿用最后一项。字号单位为 pt。
 fonts = ["sans-serif", "sans-serif", "sans-serif"]
-text_size = [20, 16, 14]
+text_size = [20, 14, 13]
 # 行高和控件尺寸单位为 px。图标路径相对于本文件，默认为 icon。
 item_height = 40.0
 # icon_path = "icon"
@@ -18,22 +18,22 @@ dark = "dark.toml"
 
 # animation_time 单位为 ms。rrect 是圆角半径，0 为直角，负值按短边取全圆角。
 [button]
-height = 30.0
+height = 32.0
 animation_time = 150
-rrect = 5.0
+rrect = 3.0
 
 [switch]
 animation_time = 150
-width = 48.0
+width = 44.0
 icon_height = 20.0 # 0 表示跟随轨道高度
 rrect = -1
 
 [selector]
 item_width = 80.0
-rrect = 5.0
+rrect = 3.0
 
 [slider]
 animation_time = 200
-width = 8.0
-least_height = 20.0
+width = 6.0
+least_height = 32.0
 rrect = -1
