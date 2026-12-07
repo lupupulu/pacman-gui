@@ -29,4 +29,7 @@ extern SDL_Renderer *renderer;
 void sdlgui_sync_render_geometry(void);
 void sdlgui_consume_wheel(void);
 
+/* 读取可选的切片颜色，缺少键时使用控件原先的颜色。 */
+unsigned theme_color_or(const char *key,unsigned fallback);
+
 #endif

@@ -6,11 +6,11 @@
 不需要 PNG 解码器，也不需要外部图标文件。
 
 `--png` 可以额外输出一份 PNG 副本，默认主题使用它：
-    assets/Default/icon/lost.png
+    assets/default/icon/lost.png
 
 用法：
     python3 tools/gen_lost_icon.py -o build/lost_icon.c \
-        --png assets/Default/icon/lost.png
+        --png assets/default/icon/lost.png
 """
 
 from __future__ import annotations
@@ -128,7 +128,7 @@ def write_bytes_if_changed(path: Path, data: bytes) -> bool:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate the built-in lost icon C source.")
     parser.add_argument("-o", "--output", default="build/lost_icon.c", help="output .c path")
-    parser.add_argument("--png", help="optional .png copy, e.g. assets/Default/icon/lost.png")
+    parser.add_argument("--png", help="optional .png copy, e.g. assets/default/icon/lost.png")
     args = parser.parse_args(argv)
 
     pixels = build_pixels()

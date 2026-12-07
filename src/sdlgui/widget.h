@@ -76,8 +76,8 @@ widget_switch_t *widget_create_raw_switch(void *parent,float w,float track_h,flo
     unsigned long animation_time,SDL_Texture *knob_icon,
     switch_callback_func callback,void *data);
 
-/* 开关总长取主题 switch_width，高度取 button_height，旋钮高度取
- * switch_icon_height，颜色/动画/旋钮纹理取主题值，然后调用 raw 版本。 */
+/* 开关总长取 switch.width，高度取 button.height，旋钮高度取
+ * switch.icon_height，颜色、动画与旋钮纹理也取主题值。 */
 widget_switch_t *widget_create_switch(void *parent,align_t align,switch_callback_func callback,void *data);
 
 /* 程序化设置状态；会启动旋钮动画，但不触发 callback。 */
@@ -123,7 +123,7 @@ widget_selector_t *widget_create_raw_selector(void *parent,align_t align,float i
  * 点击切换后 callback(now,from,data)。 */
 widget_selector_t *widget_create_selector(void *parent,align_t align,float item_width,
     selector_callback_func callback,void *data,...);
-/* 大号选择器：文字使用 TEXT_TITLE，高度取标题行高（至少 button_height）。 */
+/* 大号选择器：文字使用 TEXT_TITLE，高度取标题行高（至少 button.height）。 */
 widget_selector_t *widget_create_selector_title(void *parent,align_t align,float item_width,
     selector_callback_func callback,void *data,...);
 

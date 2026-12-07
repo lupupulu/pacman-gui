@@ -129,17 +129,20 @@ build/lost_icon.c            构建时生成的内置 lost 图标源（已被 .g
 build/locale/<lang>/LC_MESSAGES/pacman-gui.mo  由 po/*.po 编译的翻译（已被 .gitignore 忽略）
 po/*.po                      界面翻译源文件
 assets/theme.toml            主题名映射（theme 参数 -> 主题目录名）
-assets/Default/icon/*.svg     默认主题图标源文件
-assets/Default/icon/lost.png  默认主题自带的 lost 图标（由 gen_lost_icon.py 生成）
-assets/Default/icon/knob.png  默认主题自带的开关旋钮图标（运行时加载，不嵌入）
-assets/Default/icon/package.png 安装包图标
-assets/Default/icon/installed.png 已安装图标
-assets/Default/icon/install.png 安装图标
-assets/Default/icon/update.png 更新图标
-assets/Default/icon/delete.png 删除图标
-assets/Default/icon/settings.png 设置图标
-assets/Default/icon/warning.svg   关键包操作前二次确认的警告图标源文件
-assets/Default/icon/warning.png   警告图标运行时 PNG
+assets/default/config.toml   默认主题的共享设置与切片文件映射
+assets/default/light.toml    浅色配色
+assets/default/dark.toml     深色配色
+assets/default/icon/*.svg     默认主题图标源文件
+assets/default/icon/lost.png  默认主题自带的 lost 图标（由 gen_lost_icon.py 生成）
+assets/default/icon/knob.png  默认主题自带的开关旋钮图标（运行时加载，不嵌入）
+assets/default/icon/package.png 安装包图标
+assets/default/icon/installed.png 已安装图标
+assets/default/icon/install.png 安装图标
+assets/default/icon/update.png 更新图标
+assets/default/icon/delete.png 删除图标
+assets/default/icon/settings.png 设置图标
+assets/default/icon/warning.svg   关键包操作前二次确认的警告图标源文件
+assets/default/icon/warning.png   警告图标运行时 PNG
 tools/         字体、图标、icns 与编译数据库生成脚本
 assets/        主题、字体、图标
 build/         构建产物（已被 .gitignore 忽略）
@@ -206,17 +209,17 @@ build/         构建产物（已被 .gitignore 忽略）
 链接进可执行文件，运行时不需要外部图片。
 
 开关旋钮图标是纯运行时主题资源，规则名是 `knob`，默认文件为
-`assets/Default/icon/knob.png`；它不会嵌入可执行文件。主题没有提供旋钮图标时
+`assets/default/icon/knob.png`；它不会嵌入可执行文件。主题没有提供旋钮图标时
 开关只绘制轨道，不会回退到内嵌图片或色块。
 
-同一张图也生成了一份 PNG 副本放在 `assets/Default/icon/lost.png`，所以默认主题
+同一张图也生成了一份 PNG 副本放在 `assets/default/icon/lost.png`，所以默认主题
 会直接读取这个文件。除 `ICON_KNOB` 外，`get_icon()` 会按当前 `TEXT_CONTEXT`
-的文字颜色给图标着色，因此 Bright/Dark 两种配色下都能看清。外部主题缺少某个
+的文字颜色给图标着色，因此浅色和深色配色下都能看清。外部主题缺少某个
 图标时，会优先回退到主题自己的 `icon/lost.png`，没有才使用内置问号。默认主题
 提供的图标规则包括 `lost`、`knob`、`package`、`installed`、`install`、
 `update`、`delete` 和 `settings`。
 
-默认主题图标的源文件是 `assets/Default/icon/*.svg`，运行时读取同名 64×64 PNG。
+默认主题图标的源文件是 `assets/default/icon/*.svg`，运行时读取同名 64×64 PNG。
 修改 SVG 后重新渲染：
 
 ```sh
@@ -227,7 +230,7 @@ sh tools/render_icons.sh
 
 ```sh
 python3 tools/gen_lost_icon.py -o build/lost_icon.c \
-    --png assets/Default/icon/lost.png
+    --png assets/default/icon/lost.png
 ```
 
 ### 图标 + 文字
@@ -274,20 +277,17 @@ int on = sw->on;
 
 点击回调的参数是切换后的状态（0/1），不是 `button_status_t`。
 
-开关总长由主题根层的 `switch_width` 控制，高度沿用 `button_height`；
-旋钮图标边长由 `switch_icon_height` 控制，`0` 表示跟随开关高度，默认与开关上下外沿对齐。
-轨道颜色取主题 `color[]` 的开关部分：
-
-- `COLOR_SWITCH_OFF`：关闭轨道
-- `COLOR_SWITCH_ON`：打开轨道
+开关总长由 `switch.width` 控制，高度沿用 `button.height`，圆角取 `switch.rrect`。
+旋钮图标边长由 `switch.icon_height` 控制，`0` 表示跟随轨道高度。
+轨道从当前切片读取 `switch.off` 和 `switch.on`。
 
 开关悬停时不会额外高亮，只保留开/关两种轨道颜色。
 
-旋钮使用主题图标 `ICON_KNOB`（默认文件 `assets/Default/icon/knob.png`），
+旋钮使用主题图标 `ICON_KNOB`（默认文件 `assets/default/icon/knob.png`），
 按原图颜色绘制，不再按颜色字段着色。图标默认铺满开关高度，因此圆形边缘与
 开关上下外沿对齐；主题没有提供该图标时 `widget_create_switch()` 返回 NULL。
 
-旋钮位置由主题根层的 `switch_animation_time` 控制动画（默认 160 ms）。
+旋钮滑动时长由 `switch.animation_time` 控制（默认 150 ms）。
 
 不依赖主题的 raw 版本：
 
@@ -340,24 +340,26 @@ widget_item_t *sel = create_item_selector(
 
 - 左侧文字使用 `draft_create_icon_with_text()`，因此支持 `\icon` 标记
 - 右侧控件自动靠右、垂直居中
-- 按钮宽度直接取主题根层 `switch_width`
-- selector 每一项宽度取主题根层 `selector_item_width`
+- 按钮宽度取 `switch.width`
+- selector 每一项宽度取 `selector.item_width`
 - 行高度取 `item_height`
 - `create_raw_item()` 接受现成的文字 draft 和右侧控件，适合自定义行
 
 配置示例：
 
 ```toml
-switch_width = 32.0
-selector_item_width = 72.0
+[switch]
+width = 32.0
+
+[selector]
+item_width = 72.0
 ```
 
 `create_raw_item()` 成功后接管文字 draft；右侧控件会被挂到行布局下。
 
 ## 选择器控件
 
-选择器是类似苹果顶栏/底栏的分段切换按钮：一条轨道上排列若干项，选中项用
-滑块背景标出，点击后滑块平滑移动。轨道和选中滑块复用开关颜色：
+选择器是一条排列若干项的轨道。滑块标出当前选中项，点击后滑块平滑移动。
 
 ```c
 static void on_select(size_t now,size_t from,void *data){
@@ -378,12 +380,12 @@ widget_selector_t *selector = widget_create_selector(
 ```
 
 - 文字全部使用 `draft_create_icon_with_text()` 渲染，因此支持 `\icon` 标记。
-- 轨道颜色为 `COLOR_SWITCH_OFF`，选中滑块为 `COLOR_SWITCH_ON`。
+- 轨道和选中滑块取切片的 `selector.track` 和 `selector.selected`，圆角取主配置的 `selector.rrect`。
 - 点击后 `callback(now,from,data)`，`now` 是当前项下标，`from` 是原下标。
-- 滑动动画时长取主题根层 `switch_animation_time`。
-- 高度取 `button_height`，并保证至少容纳一行字体；`controllable=0` 时忽略点击。
+- 滑动动画时长取 `switch.animation_time`。
+- 高度取 `button.height`，并保证至少容纳一行字体；`controllable=0` 时忽略点击。
 - `widget_create_selector_title()` 参数相同，但文字使用 `TEXT_TITLE`，高度取标题
-  行高（至少 `button_height`），适合顶栏/底栏的大号选择器。
+  行高（至少 `button.height`），适合顶栏/底栏的大号选择器。
 主题版本仍使用可变参数；不依赖主题的 raw 版本才使用数组 + 数量：
 
 ```c
@@ -433,7 +435,7 @@ static void on_slide(float offset,void *data){
 layout_list_t *list = create_layout_list(...);
 widget_slider_t *slider = create_layout_slider(
     get_root_layout(),
-    make_align(1,3,0,1,-get_theme()->slider_width,0.0f,0.0f,1.0f), // 父布局右侧
+    make_align(1,3,0,1,-get_theme_size("slider.width"),0.0f,0.0f,1.0f), // 父布局右侧
     make_align(0,0,0,0,0,0,0,0),
     list_content_height,                  // 内容总长度
     0,                                    // 0=竖向，1=横向
@@ -454,14 +456,13 @@ float content_height=list_get_content_height(list);
 - 需要让内容从悬浮控件底下经过时，把列表铺满父布局，再用
   `front_offset` 给第一个 item 让位；父布局裁剪到整块区域，悬浮控件最后绘制。
 
-- 滑块厚度取主题根层 `slider_width`；竖向时占父布局高度，横向时占父布局宽度。
+- 滑块厚度取 `slider.width`，最小长度取 `slider.least_height`，圆角取 `slider.rrect`。
+  竖向时占父布局高度，横向时占父布局宽度。
 - `all_height` 大于当前视口长度时才显示并响应鼠标；内容不足时自动隐藏且不触发回调。
 - `lasting_time` 为鼠标停止操作后保持显示的毫秒数，`0` 表示始终显示；
   超过该时间后使用 `color_gradient()` 从滑块颜色渐变到全透明，时长由
-  `slider_animation_time` 控制。
-- 颜色取主题 `color[]`：
-  - `COLOR_SLIDER`：普通
-  - `COLOR_SLIDER_HIGHLIGHT`：拖动时
+  `slider.animation_time` 控制。
+- 普通和拖动时的颜色分别取当前切片的 `slider.normal` 和 `slider.highlight`。
 
 ## 可滚动 Tab 布局
 
@@ -548,7 +549,7 @@ layout_label_t *label = create_layout_label(
   `pacman_package_is_critical()` 写入 `package_t.need_warning`：第一次点击
   只把按钮文字改成 `\\warning + 原操作`（例如 `\\warning \\install reinstall`），
   第二次点击才真正启动操作；操作被后端拒绝时按钮恢复原文。图标规则名是
-  `warning`，默认主题提供 `assets/Default/icon/warning.png`。
+  `warning`，默认主题提供 `assets/default/icon/warning.png`。
 - 关键包规则在 `pacman.c` 的 `package_critical_rules[]`，按名字前缀 +
   `-` 边界匹配，包含 `linux*`、`nvidia*`、`xf86-video*`、`mesa*`、
   `amdgpu*`、`dkms*`、`systemd*`、`glibc*`、`gcc-libs*`、`grub*`、
@@ -975,8 +976,7 @@ float text_width = input->text_width;
 > `sdlgui_init()` 会先按环境 locale 初始化，环境是 `C`/POSIX 时回退到
 > `C.UTF-8`、`en_US.UTF-8` 等常见 UTF-8 locale，避免方向键按字节移动。
 
-输入框使用的字体必须包含要显示的文字字形。例如主题默认的 `monospace`
-在 macOS 上通常是 Menlo，不包含中文字形；需要中文时请传入
+输入框使用的字体必须包含要显示的文字字形。需要中文时可传入
 `PingFang SC` 等包含 CJK 字形的字体。
 
 ## 输入框控件
@@ -1002,9 +1002,9 @@ widget_input_t *search = widget_create_search_input(
 
 外观：
 
-- 圆角背景 + 1 像素边框，圆角取自主题的 `rect_round_corner`
+- 圆角取 `button.rrect`，普通边框取 `button.border`，焦点边框取 `input.focus_border`
 - 悬停、聚焦时背景色和边框色平滑渐变到对应颜色，时长取
-  `button_animation_time`
+  `button.animation_time`
 - 没有内容时显示占位文字；占位文字有自己的子布局，裁剪范围等于文字区
 - 聚焦后显示文字光标，编辑后先常亮一个周期再按半周期闪烁
 - 左侧图标和右侧清除按钮可选；图标与 × 都在创建时按物理像素程序化生成，
@@ -1063,21 +1063,21 @@ widget_input_focus(search);                   // 直接聚焦
 `sdlgui_init(..., theme_name)` 先读取主题搜索路径中的 `theme.toml`：
 
 - `theme_name` 非空时，用 `theme_name` 查同名键；
-- `theme_name` 为 `NULL`/空串时，用 `Default` 查键；
+- `theme_name` 为 `NULL` 或空串时，查询 `default`；
 - 命中时，用键对应的值作为实际主题名；
-- 没有 `theme.toml`、没有对应键或值无效时，直接使用 `theme_name`（NULL/空串时为 `Default`）。
+- 没有 `theme.toml`、没有对应键或值无效时，直接使用指定的名字，省略名字时用 `default`。
 
 之后按实际主题名查找 `<主题名>/config.toml`；找不到时再查
-`Default/config.toml`，仍找不到则使用内置主题。主题加载逻辑独立在
+`default/config.toml`，仍找不到则使用内置主题。主题加载逻辑独立在
 `sdlgui_theme_init()` 中，由 `sdlgui_init()` 调用。
 
 例如仓库里的 `assets/theme.toml`：
 
 ```toml
-Default = "Default"
+default = "default"
 ```
 
-也可以把某个别名映射到其他主题目录，例如 `Foo = "Default"`。
+也可以添加别名，例如 `Foo = "default"`。
 
 未设置 `SDLGUI_THEME_PATH` 时，搜索路径依次是：
 
@@ -1095,6 +1095,55 @@ SDLGUI_THEME_PATH=assets ./build/pacman-gui
 应用图标同理：`sdlgui_init()` 先按当前目录/绝对路径找，再找
 `<可执行文件目录>/assets` 和 `<可执行文件目录>/../assets`。
 macOS 的窗口图标 API 本身不生效，图标由应用包里的 `.icns` 提供。
+
+### 主题配置格式 0.0.2
+
+默认主题和内置回退采用 Breeze 风格。主背景、视图、按钮底色和强调色取自 KDE。
+按钮、输入框和选择器使用 5 px 圆角，滚动滑块宽 8 px、最短 20 px。
+[Breeze Light](https://github.com/KDE/breeze/blob/master/colors/BreezeLight.colors)、
+[Breeze Dark](https://github.com/KDE/breeze/blob/master/colors/BreezeDark.colors)、
+[Breeze 控件度量](https://github.com/KDE/breeze/blob/master/kstyle/breezemetrics.h)。
+
+主题目录里的 `config.toml` 保存共享设置。`version = "0.0.2"` 和 `name` 必填。
+`description` 可写主题说明。`[slices]` 至少列出一个切片，键是名称，值是 TOML 文件路径。
+切片和图标的相对路径以 `config.toml` 所在目录为基准。`icon_path` 缺省为 `icon`。
+
+`default` 指定初始切片，省略时取按名称排序的第一个切片。系统能报告浅色或深色配色时，
+SDLGUI 会尝试选择 `light` 或 `dark`。对应切片存在时，系统配色变化也会切换当前切片。
+程序可通过 `theme_select_slice("dark")` 主动切换。
+
+| 主配置键 | 用途 |
+| --- | --- |
+| `fonts`、`text_size` | 按标题、副标题、正文排列的字体族和字号。字号单位为 pt。缺少某一级时沿用最后一项。省略字体族时沿用当前设置，省略字号时用 20、16、14 pt。 |
+| `item_height`、`button.height` | 列表项和按钮高度，单位为 px。按钮高度上限为列表项高度。 |
+| `switch.width`、`switch.icon_height` | 轨道宽度和旋钮图标尺寸，单位为 px。图标尺寸为 0 时跟随轨道高度。 |
+| `selector.item_width` | 设置行选择器的每项宽度，单位为 px。 |
+| `slider.width`、`slider.least_height` | 滑块厚度和最小长度，单位为 px。 |
+| `button.animation_time`、`switch.animation_time`、`slider.animation_time` | 按钮渐变、开关与选择器滑动、滑块淡出的时长，单位为 ms。 |
+| `button.rrect`、`switch.rrect`、`selector.rrect`、`slider.rrect` | 控件圆角半径，单位为 px。0 为直角，负值取短边的一半。输入框沿用按钮圆角。 |
+
+每个切片文件都需要 `color` 和 `text` 两个非空数组，颜色写成 `0xRRGGBBAA` 整数。
+`color` 依次保存主背景、次要背景、强调色、分割线。省略分割线时使用次要背景色。
+`text` 依次保存标题、副标题、正文的颜色，缺少某一级时沿用最后一项。
+切片可按下表设置控件颜色。
+
+| 切片键 | 用途与缺省行为 |
+| --- | --- |
+| `button.normal`、`button.highlight`、`button.confirm` | 按钮常态、悬停和触发时的底色。 |
+| `button.border` | 按钮和输入框的常态边框。省略时按钮使用纯色填充，输入框用分割线颜色。 |
+| `input.focus_border` | 输入框焦点边框。省略时沿用按钮悬停色。 |
+| `switch.off`、`switch.on` | 开关的关闭和打开轨道色。 |
+| `selector.track`、`selector.selected` | 选择器的轨道和选中滑块颜色。省略时沿用对应的开关颜色。 |
+| `slider.normal`、`slider.highlight` | 滚动滑块的常态和拖动颜色。 |
+
+按钮底色、开关颜色和滚动滑块颜色省略时使用对应的内置配色。
+
+调用方使用 `get_color("button.normal")` 读取当前切片，使用
+`get_theme_size("slider.width")` 和 `get_theme_time("slider.animation_time")` 读取共享设置。
+文字仍通过 `get_font()`、`get_text_size()` 和 `get_text_color()` 按级别读取。
+主配置与各切片分别持有 confc 配置树和查找缓存。切换切片会使用目标切片的缓存，
+加载失败时保留当前主题，成功重载时清理旧缓存和配置树。
+旧版 `0.0.1` 主题仍可加载，沿用内联切片和原有的 `Bright`、`Dark` 系统配色名称。
 
 ## 本地化
 

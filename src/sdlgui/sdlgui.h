@@ -49,8 +49,8 @@ typedef union SDL_Event SDL_Event;
 
 
 /* theme: 主题名。先在主题搜索路径的 theme.toml 中查同名键，命中时用其值作为
- * 实际主题名；theme 为 NULL/空串时用 "Default" 作为键。
- * 然后查找 <主题名>/config.toml，找不到再回退 Default/config.toml，
+ * 实际主题名；theme 为 NULL/空串时用 "default" 作为键。
+ * 然后查找 <主题名>/config.toml，找不到再回退 default/config.toml，
  * 仍然找不到则使用内置主题。 */
 void sdlgui_init(const char *title,int width,int height,const char *iconpath,const char *theme);
 /* 独立的主题加载入口：theme.toml 映射 -> 加载主题配置 -> 系统亮/暗选择。

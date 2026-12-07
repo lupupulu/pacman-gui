@@ -23,6 +23,7 @@
 #include <SDL3_ttf/SDL_ttf.h>
 #include "widget.h"
 #include "sdlgui.h"
+#include "sdlgui_internal.h"
 #include "CDS/darray.h"
 #include <stdlib.h>
 
@@ -119,15 +120,12 @@ static void button_animation(void *a){
     if(animation->lasting&&duration>0){
         unsigned long elapsed=SDL_GetTicks()-animation->timer;
         if(elapsed<duration){
-            unsigned color=color_gradient(target,data->origin_color,elapsed,duration);
-            draft->color=color;
-            draft->border_color=color;
+            draft->color=color_gradient(target,data->origin_color,elapsed,duration);
             return;
         }
     }
 
     draft->color=target;
-    draft->border_color=target;
     button_animation_finish(data,animation,draft);
 }
 
@@ -185,9 +183,9 @@ static void button_callback(int status,void *data){
     }
 }
 
-widget_button_t *widget_create_raw_button(void *parent,float w,float h,float r,align_t align,
+static widget_button_t *create_button(void *parent,float w,float h,float r,align_t align,
     TTF_Font *font,const char *text,
-    unsigned color,unsigned hover_color,unsigned press_color,unsigned text_color,
+    unsigned color,unsigned hover_color,unsigned press_color,unsigned border_color,unsigned text_color,
     unsigned long animation_time,
     button_callback_func callback,void *data){
     if(w<=0.0f||h<=0.0f||font==NULL){
@@ -220,7 +218,7 @@ widget_button_t *widget_create_raw_button(void *parent,float w,float h,float r,a
 
     const char *context=text!=NULL?text:"";
     layout_animation_t *animation=create_layout_animation(widget,button_animation,
-        draft_create_rrect(full,w,h,r,color,color),
+        draft_create_rrect(full,w,h,r,color,border_color),
         draft_create_icon_with_text(
             make_align(3,3,0,0,0.0f,0.0f,0.0f,0.0f),
             font,
@@ -258,6 +256,15 @@ widget_button_t *widget_create_raw_button(void *parent,float w,float h,float r,a
     return widget;
 }
 
+widget_button_t *widget_create_raw_button(void *parent,float w,float h,float r,align_t align,
+    TTF_Font *font,const char *text,
+    unsigned color,unsigned hover_color,unsigned press_color,unsigned text_color,
+    unsigned long animation_time,
+    button_callback_func callback,void *data){
+    return create_button(parent,w,h,r,align,font,text,
+        color,hover_color,press_color,0,text_color,animation_time,callback,data);
+}
+
 int widget_button_set_text(widget_button_t *button,const char *text){
     if(button==NULL||button->font==NULL){
         return 0;
@@ -289,10 +296,7 @@ int widget_button_set_text(widget_button_t *button,const char *text){
 
 widget_button_t *widget_create_button(void *parent,float width,align_t align,const char *text,
     button_callback_func callback,void *data){
-    float height=get_theme()->button_height;
-    if(get_theme()->item_height>0.0f&&height>get_theme()->item_height){
-        height=get_theme()->item_height;
-    }
+    float height=get_theme_size("button.height");
     if(width<=0.0f||height<=0.0f){
         return NULL;
     }
@@ -302,19 +306,20 @@ widget_button_t *widget_create_button(void *parent,float width,align_t align,con
         return NULL;
     }
 
-    return widget_create_raw_button(
+    return create_button(
         parent,
         width,
         height,
-        get_theme()->rect_round_corner,
+        get_theme_size("button.rrect"),
         align,
         font,
         text,
-        get_color(COLOR_BUTTON),
-        get_color(COLOR_BUTTON_HIGHLIGHT),
-        get_color(COLOR_BUTTON_CONFIRM),
+        get_color("button.normal"),
+        get_color("button.highlight"),
+        get_color("button.confirm"),
+        get_color("button.border"),
         get_text_color(TEXT_CONTEXT),
-        get_theme()->button_animation_time,
+        get_theme_time("button.animation_time"),
         callback,
         data
     );
@@ -322,10 +327,7 @@ widget_button_t *widget_create_button(void *parent,float width,align_t align,con
 
 widget_button_t *widget_create_button_subtitle(void *parent,float width,align_t align,const char *text,
     button_callback_func callback,void *data){
-    float height=get_theme()->button_height;
-    if(get_theme()->item_height>0.0f&&height>get_theme()->item_height){
-        height=get_theme()->item_height;
-    }
+    float height=get_theme_size("button.height");
     if(width<=0.0f||height<=0.0f){
         return NULL;
     }
@@ -335,19 +337,20 @@ widget_button_t *widget_create_button_subtitle(void *parent,float width,align_t 
         return NULL;
     }
 
-    return widget_create_raw_button(
+    return create_button(
         parent,
         width,
         height,
-        get_theme()->rect_round_corner,
+        get_theme_size("button.rrect"),
         align,
         font,
         text,
-        get_color(COLOR_BUTTON),
-        get_color(COLOR_BUTTON_HIGHLIGHT),
-        get_color(COLOR_BUTTON_CONFIRM),
+        get_color("button.normal"),
+        get_color("button.highlight"),
+        get_color("button.confirm"),
+        get_color("button.border"),
         get_text_color(TEXT_SUBTITLE),
-        get_theme()->button_animation_time,
+        get_theme_time("button.animation_time"),
         callback,
         data
     );
@@ -599,12 +602,12 @@ widget_switch_t *widget_create_raw_switch(void *parent,float w,float track_h,flo
 }
 
 widget_switch_t *widget_create_switch(void *parent,align_t align,switch_callback_func callback,void *data){
-    float track_h=get_theme()->button_height;
-    float knob_h=get_theme()->switch_icon_height;
+    float track_h=get_theme_size("button.height");
+    float knob_h=get_theme_size("switch.icon_height");
     if(knob_h<=0.0f){
         knob_h=track_h;
     }
-    float width=get_theme()->switch_width;
+    float width=get_theme_size("switch.width");
     SDL_Texture *knob=get_icon(ICON_KNOB);
     if(width<=0.0f||track_h<=0.0f||knob_h<=0.0f||knob==NULL){
         return NULL;
@@ -615,11 +618,11 @@ widget_switch_t *widget_create_switch(void *parent,align_t align,switch_callback
         width,
         track_h,
         knob_h,
-        track_h/2.0f,
+        get_theme_size("switch.rrect"),
         align,
-        get_color(COLOR_SWITCH_OFF),
-        get_color(COLOR_SWITCH_ON),
-        get_theme()->switch_animation_time,
+        get_color("switch.off"),
+        get_color("switch.on"),
+        get_theme_time("switch.animation_time"),
         knob,
         callback,
         data
@@ -1071,10 +1074,7 @@ widget_selector_t *widget_create_selector(void *parent,align_t align,float item_
         return NULL;
     }
 
-    float height=get_theme()->button_height;
-    if(get_theme()->item_height>0.0f&&height>get_theme()->item_height){
-        height=get_theme()->item_height;
-    }
+    float height=get_theme_size("button.height");
     int line_height=TTF_GetFontHeight(font);
     if(line_height>0&&height<(float)line_height){
         height=(float)line_height;
@@ -1085,14 +1085,14 @@ widget_selector_t *widget_create_selector(void *parent,align_t align,float item_
         align,
         item_width,
         height,
-        height/2.0f,
+        get_theme_size("selector.rrect"),
         font,
         items.arr,
         items.size,
-        get_color(COLOR_SWITCH_OFF),
-        get_color(COLOR_SWITCH_ON),
+        theme_color_or("selector.track",get_color("switch.off")),
+        theme_color_or("selector.selected",get_color("switch.on")),
         get_text_color(TEXT_CONTEXT),
-        get_theme()->switch_animation_time,
+        get_theme_time("switch.animation_time"),
         callback,
         data
     );
@@ -1132,27 +1132,22 @@ widget_selector_t *widget_create_selector_title(void *parent,align_t align,float
         return NULL;
     }
 
-    float height=(float)TTF_GetFontHeight(font);
-    if(height<=0.0f){
-        height=get_theme()->button_height;
-    }
-    if(get_theme()->button_height>height){
-        height=get_theme()->button_height;
-    }
+    float button_height=get_theme_size("button.height");
+    float height=MAX((float)TTF_GetFontHeight(font),button_height);
 
     widget_selector_t *selector=widget_create_raw_selector(
         parent,
         align,
         item_width,
         height,
-        height/2.0f,
+        get_theme_size("selector.rrect"),
         font,
         items.arr,
         items.size,
-        get_color(COLOR_SWITCH_OFF),
-        get_color(COLOR_SWITCH_ON),
+        theme_color_or("selector.track",get_color("switch.off")),
+        theme_color_or("selector.selected",get_color("switch.on")),
         get_text_color(TEXT_TITLE),
-        get_theme()->switch_animation_time,
+        get_theme_time("switch.animation_time"),
         callback,
         data
     );
@@ -1554,7 +1549,7 @@ static void slider_clamp_offset(widget_slider_t *slider){
 
 /* 使用 color_gradient 从当前滑块色渐变到全透明；返回 0 表示完全透明。 */
 static unsigned slider_color(widget_slider_t *slider){
-    unsigned base=get_color(slider->dragging?COLOR_SLIDER_HIGHLIGHT:COLOR_SLIDER);
+    unsigned base=get_color(slider->dragging?"slider.highlight":"slider.normal");
     if(slider->lasting_time==0){
         return base;
     }
@@ -1621,10 +1616,10 @@ static void slider_update(void *p){
         slider->slider->height=thumb;
     }
 
-    float r=get_theme()->rect_round_corner;
+    float r=get_theme_size("slider.rrect");
     float limit=(slider->slider->width<slider->slider->height
                 ?slider->slider->width:slider->slider->height)/2.0f;
-    if(r>limit){
+    if(r<0.0f||r>limit){
         r=limit;
     }
     slider->slider->r=r;
@@ -1668,7 +1663,7 @@ widget_slider_t *create_layout_slider(void *parent,align_t align,align_t slider_
     (void)slider_align;
 
     layout_t *p=parent!=NULL?parent:get_root_layout();
-    float thickness=get_theme()->slider_width;
+    float thickness=get_theme_size("slider.width");
     if(thickness<=0.0f){
         thickness=8.0f;
     }
@@ -1692,8 +1687,8 @@ widget_slider_t *create_layout_slider(void *parent,align_t align,align_t slider_
     }
 
     slider->all_height=all_height;
-    slider->least_height=get_theme()->slider_least_height;
-    slider->slider_animation_time=get_theme()->slider_animation_time;
+    slider->least_height=get_theme_size("slider.least_height");
+    slider->slider_animation_time=get_theme_time("slider.animation_time");
     slider->lasting_time=0;
     slider->offset=0.0f;
     slider->direction=direction?1u:0u;
@@ -1709,8 +1704,8 @@ widget_slider_t *create_layout_slider(void *parent,align_t align,align_t slider_
         draft_align,
         direction?thumb:thickness,
         direction?thickness:thumb,
-        get_theme()->rect_round_corner,
-        get_color(COLOR_SLIDER),
+        get_theme_size("slider.rrect"),
+        get_color("slider.normal"),
         0
     );
     if(slider->slider==NULL){
@@ -1786,9 +1781,9 @@ void slider_mouse(void *p){
 #define ITEM_CONTROL_GAP 12.0f
 
 static float item_theme_height(void){
-    float height=get_theme()->item_height;
+    float height=get_theme_size("item_height");
     if(height<=0.0f){
-        height=get_theme()->button_height;
+        height=get_theme_size("button.height");
     }
     if(height<=0.0f){
         height=32.0f;
@@ -1980,7 +1975,7 @@ widget_item_t *create_item_switch(void *parent,align_t align,const char *text,
 
 widget_item_t *create_item_with_button(void *parent,align_t align,const char *text,
     const char *button,button_callback_func callback,void *data){
-    float width=get_theme()->switch_width;
+    float width=get_theme_size("switch.width");
     if(width<=0.0f){
         return NULL;
     }
@@ -2011,7 +2006,7 @@ widget_item_t *create_item_with_button(void *parent,align_t align,const char *te
 
 widget_item_t *create_item_selector(void *parent,align_t align,const char *text,
     selector_callback_func callback,void *data,...){
-    float item_width=get_theme()->selector_item_width;
+    float item_width=get_theme_size("selector.item_width");
     if(item_width<=0.0f){
         return NULL;
     }
@@ -2049,10 +2044,7 @@ widget_item_t *create_item_selector(void *parent,align_t align,const char *text,
         return NULL;
     }
 
-    float height=get_theme()->button_height;
-    if(get_theme()->item_height>0.0f&&height>get_theme()->item_height){
-        height=get_theme()->item_height;
-    }
+    float height=get_theme_size("button.height");
     int line_height=TTF_GetFontHeight(font);
     if(line_height>0&&height<(float)line_height){
         height=(float)line_height;
@@ -2064,14 +2056,14 @@ widget_item_t *create_item_selector(void *parent,align_t align,const char *text,
         zero,
         item_width,
         height,
-        height/2.0f,
+        get_theme_size("selector.rrect"),
         font,
         items.arr,
         items.size,
-        get_color(COLOR_SWITCH_OFF),
-        get_color(COLOR_SWITCH_ON),
+        theme_color_or("selector.track",get_color("switch.off")),
+        theme_color_or("selector.selected",get_color("switch.on")),
         get_text_color(TEXT_CONTEXT),
-        get_theme()->switch_animation_time,
+        get_theme_time("switch.animation_time"),
         callback,
         data
     );

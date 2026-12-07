@@ -1,0 +1,26 @@
+# 参考 KDE Breeze Light。窗口、视图、按钮和强调色取自上游配色。
+# 颜色使用 0xRRGGBBAA。color 依次是主背景、次要背景、强调色、分割线。
+# text 依次是标题、副标题、正文的颜色。
+color = [0xEFF0F1FF, 0xFFFFFFFF, 0x3DAEE9FF, 0xBCC1C6FF]
+text = [0x232629FF, 0x4E5964FF, 0x232629FF]
+
+[button]
+normal = 0xFCFCFCFF
+highlight = 0xD6ECF8FF
+confirm = 0xA3D4FAFF
+border = 0x7B8792FF
+
+[input]
+focus_border = 0x2980B9FF
+
+[switch]
+off = 0x707D8AFF
+on = 0x2980B9FF
+
+[selector]
+track = 0xDEE0E2FF
+selected = 0x3DAEE9FF
+
+[slider]
+normal = 0x898B8DFF
+highlight = 0x2980B9FF

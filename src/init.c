@@ -432,7 +432,7 @@ static packages_page_t *create_packages_page(void){
         return NULL;
     }
 
-    page->rect.color=get_color(COLOR_MAIN);
+    page->rect.color=get_color("color.0");
 
     page->list=create_package_list((layout_t *)&page->rect.l);
     if(page->list==NULL){
@@ -442,7 +442,7 @@ static packages_page_t *create_packages_page(void){
 
     page->slider=create_layout_slider(
         (layout_t *)&page->rect.l,
-        make_align(1,3,0,1,-get_theme()->slider_width,0.0f,0.0f,1.0f),
+        make_align(1,3,0,1,-get_theme_size("slider.width"),0.0f,0.0f,1.0f),
         zero,
         0.0f,
         0,
@@ -761,7 +761,7 @@ static installed_page_t *create_installed_page(void){
         return NULL;
     }
 
-    page->rect.color=get_color(COLOR_MAIN);
+    page->rect.color=get_color("color.0");
 
     page->list=create_package_list((layout_t *)&page->rect.l);
     if(page->list==NULL){
@@ -771,7 +771,7 @@ static installed_page_t *create_installed_page(void){
 
     page->slider=create_layout_slider(
         (layout_t *)&page->rect.l,
-        make_align(1,3,0,1,-get_theme()->slider_width,0.0f,0.0f,1.0f),
+        make_align(1,3,0,1,-get_theme_size("slider.width"),0.0f,0.0f,1.0f),
         zero,
         list_get_content_height(page->list),
         0,
@@ -903,7 +903,7 @@ int init_ui(void){
     /* packages 页搜索可安装包；installed 页读取已安装包。 */
     packages_page_t *packages_page=create_packages_page();
     installed_page_t *installed_page=create_installed_page();
-    layout_rect_t *settings_page=create_layout_rect(NULL,0.0f,0.0f,zero,get_color(COLOR_MAIN));
+    layout_rect_t *settings_page=create_layout_rect(NULL,0.0f,0.0f,zero,get_color("color.0"));
 
     widget_selector_t *selector=widget_create_selector_title(
         get_root_layout(),

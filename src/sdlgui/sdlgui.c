@@ -340,33 +340,27 @@ static char *theme_map_lookup(const char *theme_path,const char *key){
         return NULL;
     }
 
-    char *name=NULL;
-    toml_t t=toml_load(file);
-    if(t.size>0){
-        toml_type_t *tp=toml_find(&t,key);
-        if(tp!=NULL&&*tp==TOML_STRING){
-            const char *value=((toml_string_t *)tp)->str;
-            if(value!=NULL&&value[0]!='\0'){
-                name=gui_strdup(value);
-            }
-        }
-    }
-    toml_unload(&t);
+    confc_t config=toml_load(file);
+    const char *value=confc_take_string(confc_find(config.root,key));
+    char *name=value!=NULL&&value[0]!='\0'?gui_strdup(value):NULL;
+    confc_unload(&config);
     free(file);
     return name;
 }
 
-/* 根据 theme.toml 把传入值换算成主题名；NULL/空串从 Default 键开始。 */
+static const char default_theme_name[]="default";
+
+/* 根据 theme.toml 把传入值换算成主题名；NULL/空串从 default 键开始。 */
 static char *resolve_theme_name(const char *theme_path,const char *theme){
-    const char *key=(theme!=NULL&&theme[0]!='\0')?theme:"Default";
+    const char *key=(theme!=NULL&&theme[0]!='\0')?theme:default_theme_name;
     char *mapped=theme_map_lookup(theme_path,key);
     return mapped!=NULL?mapped:gui_strdup(key);
 }
 
 static void load_theme_config(const char *theme_path,const char *name){
     char *found=find_theme_config(theme_path,name);
-    if(found==NULL&&strcmp(name,"Default")!=0){
-        found=find_theme_config(theme_path,"Default");
+    if(found==NULL&&strcmp(name,default_theme_name)!=0){
+        found=find_theme_config(theme_path,default_theme_name);
     }
     if(found==NULL){
         return;   /* 保持内置主题 */
@@ -605,7 +599,7 @@ void sdlgui_render_frame(void){
      * 旧画面留下的虚影。 */
     update_root();
 
-    unsigned background=get_color(COLOR_MAIN);
+    unsigned background=get_color("color.0");
     SDL_SetRenderDrawColor(renderer,
         (background>>24)&0xFF,(background>>16)&0xFF,
         (background>>8)&0xFF,background&0xFF);

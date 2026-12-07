@@ -1037,7 +1037,7 @@ static void package_draw(void *p){
         return;
     }
 
-    unsigned color=get_divider_color();
+    unsigned color=get_color("color.3");
     SDL_SetRenderDrawColor(renderer,
         (Uint8)((color>>24)&0xFF),
         (Uint8)((color>>16)&0xFF),
@@ -1091,7 +1091,7 @@ static void package_update(void *p){
         package_set_box(&card->license->l,left,top+60.0f,info_width,20.0f);
     }
 
-    float button_height=get_theme()->button_height;
+    float button_height=get_theme_size("button.height");
     float primary_x=card->rect.l.x+width-PACKAGE_MARGIN-PACKAGE_PRIMARY_WIDTH;
     if(card->primary!=NULL){
         float button_y=card->rect.l.y+(height-button_height)/2.0f;
@@ -1229,7 +1229,7 @@ layout_rect_t *create_layout_package(package_t *package){
     }
 
     card->package=package;
-    card->rect.color=get_color(COLOR_MAIN);
+    card->rect.color=get_color("color.0");
 
     TTF_Font *subtitle=obtain_font(get_font(TEXT_SUBTITLE),get_text_size(TEXT_SUBTITLE));
     TTF_Font *context=obtain_font(get_font(TEXT_CONTEXT),get_text_size(TEXT_CONTEXT));

@@ -66,9 +66,9 @@ static unsigned input_color_gradient(unsigned target,unsigned origin,size_t time
 }
 
 static float input_theme_height(void){
-    float height=get_theme()->item_height;
+    float height=get_theme_size("item_height");
     if(height<=0.0f){
-        height=get_theme()->button_height;
+        height=get_theme_size("button.height");
     }
     if(height<=0.0f){
         height=32.0f;
@@ -1892,31 +1892,30 @@ widget_input_t *widget_create_input(void *parent,float width,align_t align,
         return NULL;
     }
 
-    /* 主题没有专门的输入框色，用面板色做底、聚焦时退到主色，边框用分割线色。
-     * 悬停色取面板色到按钮色之间的 1/4，保持主题配色统一。 */
+    /* 常态使用面板底色和控件边框，悬停时稍微混入按钮底色。 */
     unsigned text_color=get_text_color(TEXT_CONTEXT);
-    unsigned placeholder_color=(text_color&0xFFFFFF00u)|0x80u;
-    unsigned hover_color=input_color_gradient(get_color(COLOR_BUTTON),
-        get_color(COLOR_SECONDARY),1,4);
+    unsigned placeholder_color=(text_color&0xFFFFFF00u)|0xAAu;
+    unsigned hover_color=input_color_gradient(get_color("button.normal"),
+        get_color("color.1"),1,4);
 
     widget_input_t *widget=widget_create_raw_input(
         parent,
         width,
         height,
-        get_theme()->rect_round_corner,
+        get_theme_size("button.rrect"),
         align,
         font,
         "",
-        get_color(COLOR_SECONDARY),
+        get_color("color.1"),
         hover_color,
-        get_color(COLOR_MAIN),
-        get_divider_color(),
-        get_color(COLOR_BUTTON_HIGHLIGHT),
+        get_color("color.0"),
+        theme_color_or("button.border",get_color("color.3")),
+        theme_color_or("input.focus_border",get_color("button.highlight")),
         text_color,
         placeholder_color,
         text_color,
         placeholder_color,
-        get_theme()->button_animation_time,
+        get_theme_time("button.animation_time"),
         INPUT_DEFAULT_BLINK,
         change_callback,
         change_data,

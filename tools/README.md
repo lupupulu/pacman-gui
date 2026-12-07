@@ -122,7 +122,7 @@ python3 tools/gen_lost_icon.py -o build/lost_icon.c
 ```
 
 加 `--png` 可以同时输出一份 PNG 副本；默认主题现在以
-`assets/Default/icon/lost.svg` 为源、通过 `render_icons.sh` 生成 PNG，
+`assets/default/icon/lost.svg` 为源、通过 `render_icons.sh` 生成 PNG，
 一般不需要再用这个参数覆盖它。
 
 生成的数据由 `src/sdlgui_theme.c` 通过 `SDL_CreateSurfaceFrom()` 直接使用，
@@ -131,7 +131,7 @@ python3 tools/gen_lost_icon.py -o build/lost_icon.c
 ## `gen_switch_icon.py`
 
 旧脚本：生成一个独立的 64×64 白色抗锯齿圆 PNG。默认主题的旋钮现在以
-`assets/Default/icon/knob.svg` 为源，由 `render_icons.sh` 渲染。
+`assets/default/icon/knob.svg` 为源，由 `render_icons.sh` 渲染。
 
 ```sh
 python3 tools/gen_switch_icon.py --png /tmp/knob.png
@@ -139,7 +139,7 @@ python3 tools/gen_switch_icon.py --png /tmp/knob.png
 
 ## `render_icons.sh`
 
-默认主题图标以 `assets/Default/icon/*.svg` 为源文件，运行时使用同名 64×64 PNG。
+默认主题图标以 `assets/default/icon/*.svg` 为源文件，运行时使用同名 64×64 PNG。
 修改 SVG 后重新渲染：
 
 ```sh

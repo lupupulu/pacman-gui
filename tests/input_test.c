@@ -71,7 +71,7 @@ static void render(const layout_rect_t *field, const layout_input_t *input,
 {
     SDL_Renderer *renderer = get_renderer();
 
-    set_color(get_color(COLOR_MAIN));
+    set_color(get_color("color.0"));
     SDL_RenderClear(renderer);
 
     update_root();
@@ -84,7 +84,7 @@ static void render(const layout_rect_t *field, const layout_input_t *input,
             field->l.width + 4.0f,
             field->l.height + 4.0f
         };
-        set_color(get_color(COLOR_BUTTON_HIGHLIGHT));
+        set_color(get_color("button.highlight"));
         SDL_RenderRect(renderer, &border);
     }
 
@@ -92,8 +92,7 @@ static void render(const layout_rect_t *field, const layout_input_t *input,
     SDL_RenderPresent(renderer);
 }
 
-/* 主题的 monospace 在 macOS 上通常是 Menlo，没有中文字形。
- * 测试程序显式找一个支持中文的字体；找不到再回退主题字体。 */
+/* 测试程序优先找支持中文的字体，再回退到主题字体。 */
 static TTF_Font *load_test_font(void)
 {
     static const char *names[] = {
@@ -144,7 +143,7 @@ int main(void)
 
     layout_rect_t *field = create_layout_rect(
         get_root_layout(), FIELD_W, FIELD_H, zero,
-        get_color(COLOR_SECONDARY));
+        get_color("color.1"));
     layout_input_t *input = create_layout_input(
         get_root_layout(),
         FIELD_W, FIELD_H, zero,
@@ -166,7 +165,7 @@ int main(void)
 
     field->l.x = FIELD_X;
     field->l.y = FIELD_Y;
-    field->color = get_color(COLOR_SECONDARY);
+    field->color = get_color("color.1");
 
     input->l.x = FIELD_X;
     input->l.y = FIELD_Y;
@@ -185,8 +184,8 @@ int main(void)
         }
 
         field->color = layout_input_is_focused(input)
-            ? get_color(COLOR_BUTTON)
-            : get_color(COLOR_SECONDARY);
+            ? get_color("button.normal")
+            : get_color("color.1");
 
         render(field, input, font);
     }

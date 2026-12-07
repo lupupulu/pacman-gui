@@ -113,6 +113,7 @@ void add_history(const char *line);
 #ifndef DARRAY_H
 
 static inline int da_add(size_t tp_size,void *array,const void *buf);
+static inline int da_add_loc_range(size_t tp_size,void *array,const void *buf,size_t n,size_t i);
 static inline int da_resize(size_t tp_size,void *array,size_t size);
 static inline int da_fake_pop(size_t tp_size,void *array);
 static inline int da_pop(size_t tp_size,void *array);
@@ -623,9 +624,9 @@ void input_insert(input_buffer_t *buffer,const char *c,size_t len){
             return ;
         }
     }
-    memmove(buffer->data.arr+buffer->pos+len,buffer->data.arr+buffer->pos,buffer->data.size-buffer->pos);
-    memcpy(buffer->data.arr+buffer->pos,c,len);
-    buffer->data.size+=len;
+    if(da_add_loc_range(sizeof(char),&buffer->data,c,len,buffer->pos)!=0){
+        return ;
+    }
     buffer->data.arr[buffer->data.size]='\0';
     input_output(buffer,buffer->data.arr+buffer->pos,buffer->data.size-buffer->pos);
     size_t dpos=buffer->pos+len;
@@ -1031,6 +1032,36 @@ static inline int da_add(size_t tp_size,void *array,const void *buf){
     }
     memcpy((char *)header.arr+header.size*tp_size,buf,tp_size);
     header.size++;
+    da_store_header(array,&header);
+    return 0;
+}
+
+static inline int da_add_loc_range(size_t tp_size,void *array,const void *buf,size_t n,size_t i){
+    da_generic_t header;
+    da_load_header(array,&header);
+    if(i>header.size){
+        input_log_err("da_add_loc_range: index %zu > size %zu\n",i,header.size);
+        return 127;
+    }
+    if(n==0){
+        return 0;
+    }
+    if(n>~(size_t)0-header.size){
+        input_log_err("da_add_loc_range: size overflow\n");
+        return 127;
+    }
+    if(header.size+n>header.real){
+        void *p=realloc(header.arr,(header.size+n)*tp_size);
+        if(!p){
+            input_log_err("da_add_loc_range: realloc %zu bytes failed: %s\n",(header.size+n)*tp_size,strerror(errno));
+            return 127;
+        }
+        header.arr=p;
+        header.real=header.size+n;
+    }
+    memmove((char *)header.arr+tp_size*(i+n),(char *)header.arr+tp_size*i,tp_size*(header.size-i));
+    memcpy((char *)header.arr+tp_size*i,buf,tp_size*n);
+    header.size+=n;
     da_store_header(array,&header);
     return 0;
 }

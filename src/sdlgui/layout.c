@@ -981,7 +981,7 @@ void draft_draw_rrect(void *p){
         r=max_r;
     }
 
-    /* border_color 与填充同色时只画一遍：按钮用这种写法表示“无边框” */
+    /* 边框与填充同色时只绘制一次填充。 */
     if(draft_has_border(d->border_color)&&d->border_color!=d->color){
         draft_fill_rrect(d->x,d->y,d->width,d->height,r,draft_color(d->border_color));
         if(d->width>2.0f&&d->height>2.0f){
