@@ -95,18 +95,6 @@ msgid "\\delete Remove"
 msgstr "\\delete 删除"
 
 #: src/init.c
-msgid "\\package Explore"
-msgstr "\\package 探索"
-
-#: src/init.c
-msgid "\\installed Installed"
-msgstr "\\installed 已安装"
-
-#: src/init.c
-msgid "\\settings Settings"
-msgstr "\\settings 设置"
-
-#: src/init.c
 msgid "Software"
 msgstr "软件管理"
 

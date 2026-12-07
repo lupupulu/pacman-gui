@@ -104,7 +104,10 @@ static const theme_color_rule_t theme_color_rules[]={
     {.key="button.border",.legacy_index=THEME_COLOR_OPTIONAL,.light=0xB7BDC3FF,.dark=0x60666CFF},
     {.key="input.focus_border",.legacy_index=THEME_COLOR_OPTIONAL,.light=0x2980B9FF,.dark=0x3DAEE9FF},
     {.key="selector.track",.legacy_index=THEME_COLOR_OPTIONAL,.light=0xEFF0F1FF,.dark=0x2A2E32FF},
-    {.key="selector.selected",.legacy_index=THEME_COLOR_OPTIONAL,.light=0xC4E3F5FF,.dark=0x204C63FF}
+    {.key="selector.selected",.legacy_index=THEME_COLOR_OPTIONAL,.light=0xC4E3F5FF,.dark=0x204C63FF},
+    {.key="sidebar.hover",.legacy_index=THEME_COLOR_OPTIONAL,.light=0xE3E7EAFF,.dark=0x353C42FF},
+    {.key="sidebar.selected",.legacy_index=THEME_COLOR_OPTIONAL,.light=0xD1E8F6FF,.dark=0x204C63FF},
+    {.key="sidebar.grip",.legacy_index=THEME_COLOR_OPTIONAL,.light=0x7B8792FF,.dark=0x929BA4FF}
 };
 
 typedef enum {
@@ -132,6 +135,7 @@ static const theme_number_rule_t theme_number_rules[]={
     {.key="switch.rrect",.legacy_key=NULL,.fallback=-1.0,.kind=THEME_RADIUS},
     {.key="selector.item_width",.legacy_key="selector_item_width",.fallback=80.0,.kind=THEME_SIZE},
     {.key="selector.rrect",.legacy_key=NULL,.fallback=3.0,.kind=THEME_RADIUS},
+    {.key="sidebar.width",.legacy_key=NULL,.fallback=192.0,.kind=THEME_SIZE},
     {.key="slider.width",.legacy_key="slider_width",.fallback=6.0,.kind=THEME_SIZE},
     {.key="slider.least_height",.legacy_key="slider_least_height",.fallback=32.0,.kind=THEME_NONNEGATIVE_SIZE},
     {.key="slider.animation_time",.legacy_key="slider_animation_time",.fallback=200.0,.kind=THEME_TIME},

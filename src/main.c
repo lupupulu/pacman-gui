@@ -112,7 +112,7 @@ int main(int argc,char *argv[]){
     while(running){
         SDL_Event ev;
         while(SDL_PollEvent(&ev)){
-            if(!sdlgui_handle_event(&ev)){
+            if(!init_ui_handle_event(&ev)&&!sdlgui_handle_event(&ev)){
                 running=FALSE;
             }
         }

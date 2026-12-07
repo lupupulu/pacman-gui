@@ -25,6 +25,8 @@
 #include <stddef.h>
 #include "theme.h"
 #include "layout.h"
+#include "widget.h"
+#include "input.h"
 
 #ifndef SDL_render_h_
 typedef struct SDL_Renderer SDL_Renderer;

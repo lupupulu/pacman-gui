@@ -32,6 +32,9 @@ rrect = -1
 item_width = 80.0
 rrect = 3.0
 
+[sidebar]
+width = 192.0 # 侧栏首次展开时的宽度
+
 [slider]
 animation_time = 200
 width = 6.0

@@ -1448,14 +1448,12 @@ void widget_tabs_select(widget_tabs_t *tabs,size_t index){
         return;
     }
 
-    tabs_show_page(tabs,index);
+    if(index<tabs->page_count&&tabs->pages[index]!=NULL){
+        tabs_show_page(tabs,index);
+    }
 }
 
 widget_tabs_t *widget_create_tabs(void *parent,align_t align,widget_size_func get_size,widget_selector_t *selector){
-    if(selector==NULL){
-        return NULL;
-    }
-
     float width=0.0f;
     float height=0.0f;
     if(parent!=NULL){
@@ -1502,11 +1500,16 @@ widget_tabs_t *widget_create_tabs(void *parent,align_t align,widget_size_func ge
     tabs->selector_attached=0;
     tabs->now_page=selector!=NULL?selector->now_button:0;
 
+    if(selector==NULL){
+        return tabs;
+    }
+
     /* 页面铺满 tabs，selector 是浮在页面上的控件：绘制时延后到页面之后。 */
     selector->l.l.draw_last=1;
 
     if(selector->l.l.parent==NULL){
         if(!layout_attach((layout_t*)selector,(layout_t*)tabs)){
+            layout_detach(&tabs->l);
             delete_layout((layout_t*)tabs);
             return NULL;
         }

@@ -21,6 +21,11 @@ on = 0x1D99F3FF
 track = 0x2A2E32FF
 selected = 0x204C63FF
 
+[sidebar]
+hover = 0x353C42FF
+selected = 0x204C63FF
+grip = 0x929BA4FF
+
 [slider]
 normal = 0x8E9091FF
 highlight = 0x3DAEE9FF

@@ -108,7 +108,7 @@ pkg-config --cflags sdl3 sdl3-ttf
 ```
 Makefile       构建规则（macOS 用 Homebrew 前缀 + CoreText，Linux 用 pkg-config + fontconfig）
 src/main.c     程序入口与主循环
-src/init.c/.h  主界面布局、selector、tabs 和页面创建
+src/init.c/.h  主界面侧栏、tabs 和页面创建
 src/pacman.c   包管理器后端注册表、统一包视图与软件包卡片
 src/pacman.h    package_t、pacman_t 和后端接口
 src/pacman_alpm.c/.h      libalpm 已安装包后端
@@ -194,8 +194,9 @@ build/         构建产物（已被 .gitignore 忽略）
 
 默认界面使用 Breeze 风格的侧栏、固定搜索工具栏和独立滚动列表；
 默认窗口为 960×640，最小为 640×420。窄窗口中的软件包来源会移到包名下方，
-避免与名称重叠。`set_selector_vertical()` 可把现有 selector 切换为纵向导航，
-保留选中项、回调和 tabs 转发逻辑。
+避免与名称重叠。侧栏通过 `widget_tabs_select()` 即时切换页面。拖动侧栏右边缘
+可调整宽度，剩余内容区至少保留 400 px。顶部按钮可切换到图标模式；再次展开时恢复
+之前的宽度。自定义主题可用 `sidebar.width` 设置首次展开宽度。
 
 ## 主题图标
 
@@ -622,16 +623,8 @@ Homebrew 或其他后端全部结束；后续后端完成时再取新快照重�
 - 关键词为空时只清空结果，不启动线程；没有结果时显示 “No matching packages”，
   还没搜索时显示输入提示
 
-页面与 tabs 一样大，selector 浮在页面之上。`widget_create_tabs()` 会把传入的
-selector 标记为 `draw_last`，保证它晚于页面绘制。两个包页面都把列表的
-`front_offset` 设为 selector 高度加搜索框高度，`back_offset` 留出 selector
-高度：第一个 item 从搜索框下缘开始，滚动时可以从 selector 和搜索框底下经过；
-末尾也留出同样的空间。
-
-```c
-page_apply_header(&installed_page->rect,&installed_page->header_offset,
-    installed_page->search,installed_page->list,selector->l.l.height);
-```
+两个包页面使用独立的工具栏与滚动视口。`page_update_view()` 按搜索框的实际高度
+计算列表顶部，并让滚动条跟随视口。拖动或收起侧栏时，当前页面内容与工具栏同步调整。
 
 ## 包管理器后端
 
@@ -859,6 +852,7 @@ widget_set_tabs(tabs, pages, 3);
 ```
 
 - selector 的 parent 为 `NULL` 时，tabs 才把它挂到自己下面并管理宽度
+- selector 参数可为 `NULL`，这时由调用方通过 `widget_tabs_select()` 切换页面
 - selector 已经挂在其他父布局下时，tabs 保持它的位置和宽度不变；页面与 tabs
   等大，tabs 会把 selector 标记为 `draw_last`，让它绘制在页面之上
 - tabs 会保存 selector 原来的 callback/data，覆盖为内部转发函数：
@@ -1129,6 +1123,7 @@ SDLGUI 会尝试选择 `light` 或 `dark`。对应切片存在时，系统配色
 | `item_height`、`button.height` | 列表项和按钮高度，单位为 px。按钮高度上限为列表项高度。 |
 | `switch.width`、`switch.icon_height` | 轨道宽度和旋钮图标尺寸，单位为 px。图标尺寸为 0 时跟随轨道高度。 |
 | `selector.item_width` | 设置行选择器的每项宽度，单位为 px。 |
+| `sidebar.width` | 主窗口侧栏首次展开的宽度，单位为 px。默认 192 px，可拖动调整。 |
 | `slider.width`、`slider.least_height` | 滑块厚度和最小长度，单位为 px。 |
 | `button.animation_time`、`switch.animation_time`、`slider.animation_time` | 按钮渐变、开关与选择器滑动、滑块淡出的时长，单位为 ms。 |
 | `button.rrect`、`switch.rrect`、`selector.rrect`、`slider.rrect` | 控件圆角半径，单位为 px。0 为直角，负值取短边的一半。输入框沿用按钮圆角。 |
@@ -1145,6 +1140,8 @@ SDLGUI 会尝试选择 `light` 或 `dark`。对应切片存在时，系统配色
 | `input.focus_border` | 输入框焦点边框。省略时沿用按钮悬停色。 |
 | `switch.off`、`switch.on` | 开关的关闭和打开轨道色。 |
 | `selector.track`、`selector.selected` | 选择器的轨道和选中滑块颜色。省略时沿用对应的开关颜色。 |
+| `sidebar.hover`、`sidebar.selected` | 主侧栏导航的悬停和选中背景。省略时沿用按钮悬停色和选择器选中配色。 |
+| `sidebar.grip` | 分隔线的拖动把手颜色。省略时沿用副标题颜色。 |
 | `slider.normal`、`slider.highlight` | 滚动滑块的常态和拖动颜色。 |
 
 按钮底色、开关颜色和滚动滑块颜色省略时使用对应的内置配色。

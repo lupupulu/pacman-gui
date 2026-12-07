@@ -23,10 +23,13 @@
 #define INIT_H
 
 #include <stddef.h>
+#include <SDL3/SDL_events.h>
 
-/* 创建主界面布局、selector 和 tabs；成功返回 1。
+/* 创建侧栏和页面布局；成功返回 1。
  * 调用前只需执行 pacman_init_all()；包列表由后台线程另行加载。 */
 int init_ui(void);
+/* 侧栏处理了事件时返回 1；其他事件由 SDLGUI 处理。 */
+int init_ui_handle_event(const SDL_Event *event);
 /* 开始增量重建 installed 页：清空旧卡片并记录当前包总数。
  * 调用前必须确保后台枚举线程已经结束（例如 pthread_join）。 */
 int init_ui_begin_refresh_packages(void);

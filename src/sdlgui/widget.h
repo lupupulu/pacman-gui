@@ -153,7 +153,8 @@ typedef struct {
 }widget_tabs_t;
 
 /* get_size 在 update 时返回 tabs 的总宽高；NULL 或返回 0 时沿用布局尺寸。
- * selector 必须由调用方创建；只有 selector->l.parent == NULL 时才把它挂到 tabs 下，
+ * selector 可为 NULL，由调用方通过 widget_tabs_select() 切换页面。
+ * 传入 selector 时，只有 selector->l.l.parent == NULL 才把它挂到 tabs 下，
  * 否则保持它原来的父布局和位置。页面与 tabs 等大，selector 只是浮在页面
  * 上方（会被标记为 draw_last）；需要避免遮挡时由页面/列表自己预留偏移量。
  * tabs 会保存 selector 原来的 callback/data，并覆盖为内部转发函数：
