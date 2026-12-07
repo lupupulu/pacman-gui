@@ -24,8 +24,10 @@ FONT_SYM := pacman_pixel_ttf
 FONT_OBJ := build/obj/pacman_pixel_font.o
 
 # 内置图标：只把 lost 图标嵌入可执行文件；开关旋钮作为主题 PNG 资源加载。
-LOST_ICON_C   := build/lost_icon.c
-LOST_ICON_OBJ := build/obj/lost_icon.o
+LOST_ICON_GENERATOR := tools/gen_lost_icon.py
+LOST_ICON_C         := build/lost_icon.c
+LOST_ICON_OBJ       := build/obj/lost_icon.o
+LOST_ICON_STAMP     := build/.lost-icon-checked
 
 CC       ?= cc
 PKGCONF  ?= pkg-config
@@ -204,9 +206,17 @@ $(FONT_OBJ): $(FONT_C)
 	@mkdir -p $(dir $@) $(COMPDB_DIR)
 	$(CC) $(CFLAGS) $(COMPDB_FONT_FLAG) -c $(FONT_C) -o $@
 
-$(LOST_ICON_C): tools/gen_lost_icon.py
+# 脚本在内容相同时保留 C 文件的时间戳。用独立文件记录最近一次成功检查，
+# 并在需要检查时由 C 文件自己的规则生成，保证内容有变化时本次构建就会重编。
+ifeq ($(shell test -f $(LOST_ICON_STAMP) && test ! $(LOST_ICON_GENERATOR) -nt $(LOST_ICON_STAMP) && echo 1),)
+.PHONY: force-lost-icon-check
+$(LOST_ICON_C): force-lost-icon-check
+endif
+
+$(LOST_ICON_C): | $(LOST_ICON_GENERATOR)
 	@mkdir -p $(dir $(LOST_ICON_C))
-	$(PYTHON) tools/gen_lost_icon.py -o $(LOST_ICON_C)
+	$(PYTHON) $(LOST_ICON_GENERATOR) -o $@
+	@touch $(LOST_ICON_STAMP)
 
 $(LOST_ICON_OBJ): $(LOST_ICON_C)
 	@mkdir -p $(dir $@) $(COMPDB_DIR)
