@@ -46,7 +46,7 @@ static int input_contains_mouse(const layout_t *l){
     return x>=l->x&&x<=l->x+l->width&&y>=l->y&&y<=l->y+l->height;
 }
 
-static unsigned input_color_gradient(unsigned target,unsigned origin,size_t timer,size_t whole){
+static unsigned input_color_gradient(unsigned target,unsigned origin,Uint64 timer,Uint64 whole){
     if(whole==0||timer>=whole){
         return target;
     }
@@ -962,11 +962,10 @@ static void input_draw(void *p){
         return;
     }
 
-    input_update(input);
     draft_draw_text(input->text_draft);
 }
 
-layout_input_t *create_layout_input(void *parent,float w,float h,align_t align,
+layout_input_t *create_layout_input(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,
     const char *text,TTF_Font *font,unsigned color,size_t max_bytes,
     input_callback_func callback,void *data){
     if(w<=0.0f||h<=0.0f||font==NULL){
@@ -982,7 +981,7 @@ layout_input_t *create_layout_input(void *parent,float w,float h,align_t align,
         input_update,
         input_layout_clear,
         input_mouse,
-        align
+        align_pos,align_size
     );
     if(input==NULL){
         return NULL;
@@ -1018,8 +1017,7 @@ layout_input_t *create_layout_input(void *parent,float w,float h,align_t align,
     }
     input->buffer->pos=length;
 
-    align_t zero=make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f);
-    input->text_draft=draft_create_text(zero,font,(char *)input_text(input),0.0f,0.0f,color);
+    input->text_draft=draft_create_text(ALIGN_POS_FREE,ALIGN_SIZE_FIXED,font,(char *)input_text(input),0.0f,0.0f,color);
     if(input->text_draft==NULL){
         delete_layout((layout_t *)input);
         return NULL;
@@ -1352,6 +1350,35 @@ static void input_overlay_draw(void *p){
     SDL_RenderFillRect(get_renderer(),&caret);
 }
 
+/* 光标与背景分别计时，输入时只重置光标的亮灭周期。 */
+static void input_caret_animation(void *p,Uint64 elapsed){
+    layout_t *overlay=p;
+    widget_input_t *widget=(widget_input_t *)overlay->parent;
+    Uint64 half=widget->caret_blink_time/2;
+    widget->caret_visible=half==0||elapsed<widget->caret_blink_time||(elapsed/half)%2==0;
+}
+
+static void input_restart_caret(widget_input_t *widget){
+    widget->caret_visible=widget_input_is_focused(widget);
+    layout_set_animation(widget->overlay,
+        widget->caret_visible&&widget->caret_blink_time>=2?input_caret_animation:NULL);
+}
+
+static void input_color_animation(void *p,Uint64 elapsed){
+    widget_input_t *widget=p;
+    widget->shown_color=input_color_gradient(widget->anim_to_color,widget->anim_from_color,
+        elapsed,widget->animation_time);
+    widget->shown_border=input_color_gradient(widget->anim_to_border,widget->anim_from_border,
+        elapsed,widget->animation_time);
+    if(widget->box!=NULL){
+        widget->box->color=widget->shown_color;
+        widget->box->border_color=widget->shown_border;
+    }
+    if(elapsed>=widget->animation_time){
+        layout_set_animation(&widget->l,NULL);
+    }
+}
+
 static void input_widget_update(void *p){
     widget_input_t *widget=p;
     if(widget==NULL||widget->input==NULL){
@@ -1380,13 +1407,11 @@ static void input_widget_update(void *p){
         widget->change_callback(text,widget->change_data);
     }
 
-    if(text_changed||cursor_changed){
-        if(focused){
-            layout_input_scroll_into_view(input);
-        }
-        widget->caret_time=SDL_GetTicks();
-    }else if(focused&&!widget->last_focused){
-        widget->caret_time=SDL_GetTicks();
+    if(focused&&(text_changed||cursor_changed)){
+        layout_input_scroll_into_view(input);
+    }
+    if(text_changed||cursor_changed||focused!=widget->last_focused){
+        input_restart_caret(widget);
     }
     widget->last_focused=focused?1u:0u;
 
@@ -1447,36 +1472,16 @@ static void input_widget_update(void *p){
     /* 背景/边框朝目标色渐变，避免聚焦时颜色突跳 */
     unsigned back_color=focused?widget->focus_color:(hover?widget->hover_color:widget->color);
     unsigned border_color=focused?widget->focus_border_color:widget->border_color;
-    unsigned long now=SDL_GetTicks();
     if(back_color!=widget->anim_to_color||border_color!=widget->anim_to_border){
         widget->anim_from_color=widget->shown_color;
         widget->anim_from_border=widget->shown_border;
         widget->anim_to_color=back_color;
         widget->anim_to_border=border_color;
-        widget->anim_start=now;
-    }
-    unsigned long elapsed=now-widget->anim_start;
-    widget->shown_color=input_color_gradient(widget->anim_to_color,widget->anim_from_color,
-        elapsed,widget->animation_time);
-    widget->shown_border=input_color_gradient(widget->anim_to_border,widget->anim_from_border,
-        elapsed,widget->animation_time);
-    if(widget->box!=NULL){
-        widget->box->color=widget->shown_color;
-        widget->box->border_color=widget->shown_border;
-    }
-
-    /* 光标闪烁：编辑后先常亮一个周期，之后按半周期亮灭 */
-    int caret_visible=0;
-    if(focused){
-        unsigned long half=widget->caret_blink_time/2;
-        unsigned long idle=now-widget->caret_time;
-        if(widget->caret_blink_time==0||half==0||idle<widget->caret_blink_time){
-            caret_visible=1;
-        }else{
-            caret_visible=((idle/half)%2)==0?1:0;
+        layout_set_animation(&widget->l,input_color_animation);
+        if(widget->animation_time==0){
+            input_color_animation(widget,0);
         }
     }
-    widget->caret_visible=caret_visible?1u:0u;
 }
 
 static void input_widget_mouse(void *p){
@@ -1542,7 +1547,7 @@ static void input_widget_mouse(void *p){
         }else{
             layout_input_extend_selection_at(widget->input,mouse_x);
         }
-        widget->caret_time=SDL_GetTicks();
+        input_restart_caret(widget);
     }
 
     widget->last_left=pressed?1u:0u;
@@ -1608,8 +1613,7 @@ void widget_input_set_placeholder(widget_input_t *widget,const char *placeholder
         return;
     }
 
-    align_t zero=make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f);
-    draft_text_t *text=draft_create_text(zero,widget->input->font,copy,0.0f,0.0f,
+    draft_text_t *text=draft_create_text(ALIGN_POS_FREE,ALIGN_SIZE_FIXED,widget->input->font,copy,0.0f,0.0f,
         widget->placeholder_color);
     if(text==NULL){
         free(copy);
@@ -1637,8 +1641,7 @@ void widget_input_set_icon(widget_input_t *widget,SDL_Texture *icon){
     }
 
     float size=widget->icon_size>0.0f?widget->icon_size:16.0f;
-    align_t zero=make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f);
-    widget->icon=draft_create_texture(zero,icon,size,size);
+    widget->icon=draft_create_texture(ALIGN_POS_FREE,ALIGN_SIZE_FIXED,icon,size,size);
 }
 
 void widget_input_set_clear(widget_input_t *widget,int enable){
@@ -1658,8 +1661,7 @@ void widget_input_set_clear(widget_input_t *widget,int enable){
         return;
     }
 
-    align_t zero=make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f);
-    draft_texture_t *draft=draft_create_texture(zero,texture,size,size);
+    draft_texture_t *draft=draft_create_texture(ALIGN_POS_FREE,ALIGN_SIZE_FIXED,texture,size,size);
     if(draft==NULL){
         SDL_DestroyTexture(texture);
         widget->show_clear=0;
@@ -1677,7 +1679,7 @@ void widget_input_set_text(widget_input_t *widget,const char *text){
     layout_input_set_text(widget->input,text);
     /* 程序化改写文本后光标放到末尾，用户可以直接接着输入 */
     layout_input_set_cursor(widget->input,layout_input_length(widget->input));
-    widget->caret_time=SDL_GetTicks();
+    input_restart_caret(widget);
 }
 
 const char *widget_input_get_text(const widget_input_t *widget){
@@ -1698,7 +1700,7 @@ void widget_input_set_max_bytes(widget_input_t *widget,size_t max_bytes){
 void widget_input_focus(widget_input_t *widget){
     if(widget!=NULL&&widget->input!=NULL){
         layout_input_focus(widget->input);
-        widget->caret_time=SDL_GetTicks();
+        input_restart_caret(widget);
     }
 }
 
@@ -1731,8 +1733,7 @@ void widget_input_set_caret_blink(widget_input_t *widget,unsigned long blink_tim
         return;
     }
     widget->caret_blink_time=blink_time;
-    widget->caret_time=SDL_GetTicks();
-    widget->caret_visible=1;
+    input_restart_caret(widget);
 }
 
 /* 控件创建的图标纹理归控件所有（清除按钮、放大镜），clear 时随 draft 一起销毁 */
@@ -1750,8 +1751,7 @@ static int input_widget_take_icon(widget_input_t *widget,SDL_Texture *texture,fl
         widget->icon=NULL;
     }
 
-    align_t zero=make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f);
-    draft_texture_t *draft=draft_create_texture(zero,texture,size,size);
+    draft_texture_t *draft=draft_create_texture(ALIGN_POS_FREE,ALIGN_SIZE_FIXED,texture,size,size);
     if(draft==NULL){
         SDL_DestroyTexture(texture);
         widget->icon_owned=0;
@@ -1773,7 +1773,7 @@ static void input_widget_submit(const char *text,void *data){
     }
 }
 
-widget_input_t *widget_create_raw_input(void *parent,float w,float h,float r,align_t align,
+widget_input_t *widget_create_raw_input(void *parent,float w,float h,float r,align_pos_t align_pos,align_size_t align_size,
     TTF_Font *font,const char *text,
     unsigned color,unsigned hover_color,unsigned focus_color,
     unsigned border_color,unsigned focus_border_color,
@@ -1794,7 +1794,7 @@ widget_input_t *widget_create_raw_input(void *parent,float w,float h,float r,ali
         input_widget_update,
         input_widget_clear,
         input_widget_mouse,
-        align
+        align_pos,align_size
     );
     if(widget==NULL){
         return NULL;
@@ -1838,8 +1838,6 @@ widget_input_t *widget_create_raw_input(void *parent,float w,float h,float r,ali
     widget->anim_from_border=border_color;
     widget->anim_to_color=color;
     widget->anim_to_border=border_color;
-    widget->anim_start=SDL_GetTicks();
-    widget->caret_time=widget->anim_start;
     widget->controllable=1;
     widget->change_callback=change_callback;
     widget->change_data=change_data;
@@ -1854,16 +1852,15 @@ widget_input_t *widget_create_raw_input(void *parent,float w,float h,float r,ali
     widget->last_length=strlen(widget->last_text);
     widget->last_cursor=widget->last_length;
 
-    align_t zero=make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f);
 
-    widget->box=draft_create_rrect(zero,w,h,widget->corner_radius,color,border_color);
-    widget->clear_bg=draft_create_rrect(zero,1.0f,1.0f,1.0f,0,0);
+    widget->box=draft_create_rrect(ALIGN_POS_FREE,ALIGN_SIZE_FIXED,w,h,widget->corner_radius,color,border_color);
+    widget->clear_bg=draft_create_rrect(ALIGN_POS_FREE,ALIGN_SIZE_FIXED,1.0f,1.0f,1.0f,0,0);
     widget->placeholder_box=create_layout(sizeof(layout_t),(layout_t *)widget,
-        1.0f,1.0f,input_placeholder_draw,layout_update,NULL,NULL,zero);
-    widget->input=create_layout_input(widget,1.0f,1.0f,zero,text,font,text_color,0,
+        1.0f,1.0f,input_placeholder_draw,layout_update,NULL,NULL,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
+    widget->input=create_layout_input(widget,1.0f,1.0f,ALIGN_POS_FREE,ALIGN_SIZE_FIXED,text,font,text_color,0,
         input_widget_submit,widget);
     widget->overlay=create_layout(sizeof(layout_t),(layout_t *)widget,
-        1.0f,1.0f,input_overlay_draw,layout_update,NULL,NULL,zero);
+        1.0f,1.0f,input_overlay_draw,layout_update,NULL,NULL,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
     if(widget->box==NULL||widget->clear_bg==NULL||
        widget->placeholder_box==NULL||widget->input==NULL||widget->overlay==NULL){
         delete_layout((layout_t *)widget);
@@ -1874,7 +1871,7 @@ widget_input_t *widget_create_raw_input(void *parent,float w,float h,float r,ali
     return widget;
 }
 
-widget_input_t *widget_create_input(void *parent,float width,align_t align,
+widget_input_t *widget_create_input(void *parent,float width,align_pos_t align_pos,align_size_t align_size,
     const char *placeholder,
     input_change_func change_callback,void *change_data,
     input_callback_func submit_callback,void *submit_data){
@@ -1903,7 +1900,7 @@ widget_input_t *widget_create_input(void *parent,float width,align_t align,
         width,
         height,
         get_theme_size("button.rrect"),
-        align,
+        align_pos,align_size,
         font,
         "",
         get_color("color.1"),
@@ -1930,11 +1927,11 @@ widget_input_t *widget_create_input(void *parent,float width,align_t align,
     return widget;
 }
 
-widget_input_t *widget_create_search_input(void *parent,float width,align_t align,
+widget_input_t *widget_create_search_input(void *parent,float width,align_pos_t align_pos,align_size_t align_size,
     const char *placeholder,
     input_change_func change_callback,void *change_data,
     input_callback_func submit_callback,void *submit_data){
-    widget_input_t *widget=widget_create_input(parent,width,align,placeholder,
+    widget_input_t *widget=widget_create_input(parent,width,align_pos,align_size,placeholder,
         change_callback,change_data,submit_callback,submit_data);
     if(widget==NULL){
         return NULL;

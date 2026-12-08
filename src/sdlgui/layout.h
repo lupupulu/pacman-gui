@@ -28,32 +28,69 @@
 
 typedef struct layout_t layout_t;
 
+/* 每个轴独立定位。起点是左/上，终点是右/下，偏移量向右/下为正。 */
+typedef enum {
+    ALIGN_FREE,ALIGN_START,ALIGN_END,ALIGN_CENTER,ALIGN_BEFORE,ALIGN_AFTER
+}align_axis_t;
+
 typedef struct {
-    unsigned horizon:2;  // 0:不在水平上对齐 1:向左对齐 2:向右对齐 3:水平对齐中央
-    unsigned vertical:2; // 0:不在竖直上对齐 1:向下对齐 2:向上对齐 3:竖直对齐中央
-    unsigned width:2;    // 0:自定宽度 1:以指定倍数的父布局宽度 2:指定偏移量的父布局宽度
-    unsigned height:2;   // 0:自定高度 1:以指定倍数的父布局高度 2:指定偏移量的父布局高度
-    float horizon_offset;  // 水平对齐偏移量，正数向右，负数向左
-    float vertical_offset; // 竖直对齐偏移量，正数向下，负数向上
+    align_axis_t horizon;
+    align_axis_t vertical;
+    float horizon_offset;
+    float vertical_offset;
+}align_pos_t;
+
+/* FIXED 保留当前尺寸，SCALE 乘以父尺寸，OFFSET 在父尺寸上加偏移。 */
+typedef enum {
+    ALIGN_FIXED,ALIGN_SCALE,ALIGN_OFFSET
+}align_extent_t;
+
+typedef struct {
+    align_extent_t width;
+    align_extent_t height;
     float width_offset;
     float height_offset;
-}align_t;
+}align_size_t;
 
-#define make_align(hor_,ver_,w_,h_,hor_off,ver_off,w_off,h_off) \
-    ((align_t){ \
-        .horizon=hor_,.vertical=ver_,.width=w_,.height=h_, \
-        .horizon_offset=hor_off,.vertical_offset=ver_off,.width_offset=w_off,.height_offset=h_off  \
-    })
-#define make_align_free() make_align(0,0,0,0,0,0,0,0)
+#define ALIGN_POS(x_,y_,dx_,dy_) \
+    ((align_pos_t){.horizon=(x_),.vertical=(y_),.horizon_offset=(dx_),.vertical_offset=(dy_)})
+#define ALIGN_SIZE(w_,h_,dw_,dh_) \
+    ((align_size_t){.width=(w_),.height=(h_),.width_offset=(dw_),.height_offset=(dh_)})
+
+#define ALIGN_POS_FREE ALIGN_POS(ALIGN_FREE,ALIGN_FREE,0,0)
+#define ALIGN_POS_CENTER ALIGN_POS(ALIGN_CENTER,ALIGN_CENTER,0,0)
+#define ALIGN_POS_LEFT ALIGN_POS(ALIGN_START,ALIGN_CENTER,0,0)
+#define ALIGN_POS_RIGHT ALIGN_POS(ALIGN_END,ALIGN_CENTER,0,0)
+#define ALIGN_POS_TOP ALIGN_POS(ALIGN_CENTER,ALIGN_START,0,0)
+#define ALIGN_POS_BOTTOM ALIGN_POS(ALIGN_CENTER,ALIGN_END,0,0)
+#define ALIGN_POS_TOP_LEFT ALIGN_POS(ALIGN_START,ALIGN_START,0,0)
+#define ALIGN_POS_TOP_RIGHT ALIGN_POS(ALIGN_END,ALIGN_START,0,0)
+#define ALIGN_POS_BOTTOM_LEFT ALIGN_POS(ALIGN_START,ALIGN_END,0,0)
+#define ALIGN_POS_BOTTOM_RIGHT ALIGN_POS(ALIGN_END,ALIGN_END,0,0)
+#define ALIGN_POS_OUT_LEFT ALIGN_POS(ALIGN_BEFORE,ALIGN_CENTER,0,0)
+#define ALIGN_POS_OUT_RIGHT ALIGN_POS(ALIGN_AFTER,ALIGN_CENTER,0,0)
+#define ALIGN_POS_OUT_TOP ALIGN_POS(ALIGN_CENTER,ALIGN_BEFORE,0,0)
+#define ALIGN_POS_OUT_BOTTOM ALIGN_POS(ALIGN_CENTER,ALIGN_AFTER,0,0)
+#define ALIGN_POS_CENTER_X ALIGN_POS(ALIGN_CENTER,ALIGN_FREE,0,0)
+#define ALIGN_POS_CENTER_Y ALIGN_POS(ALIGN_FREE,ALIGN_CENTER,0,0)
+
+#define ALIGN_SIZE_FIXED ALIGN_SIZE(ALIGN_FIXED,ALIGN_FIXED,0,0)
+#define ALIGN_SIZE_FILL ALIGN_SIZE(ALIGN_SCALE,ALIGN_SCALE,1,1)
+#define ALIGN_SIZE_FILL_WIDTH ALIGN_SIZE(ALIGN_SCALE,ALIGN_FIXED,1,0)
+#define ALIGN_SIZE_FILL_HEIGHT ALIGN_SIZE(ALIGN_FIXED,ALIGN_SCALE,0,1)
+#define ALIGN_SIZE_SCALE(w_,h_) ALIGN_SIZE(ALIGN_SCALE,ALIGN_SCALE,w_,h_)
+#define ALIGN_SIZE_OFFSET(w_,h_) ALIGN_SIZE(ALIGN_OFFSET,ALIGN_OFFSET,w_,h_)
 
 typedef void(*update_func)(void *l);
+typedef void(*animate_func)(void *layout,Uint64 elapsed);
 typedef void(*draw_func)(void *l);
 typedef void(*clear_func)(void *l);
 typedef void(*mouse_func)(void *l);
 
 typedef struct sublayout_t {
     struct sublayout_t *parent;   /* 自引用必须带 tag，否则 typedef 名字在这里还不可见 */
-    align_t align;
+    align_pos_t align_pos;
+    align_size_t align_size;
     float x;
     float y;
     float width;
@@ -61,7 +98,8 @@ typedef struct sublayout_t {
 }sublayout_t;
 #define SUBLAYOUT_DEF    \
     sublayout_t *parent; \
-    align_t align;       \
+    align_pos_t align_pos; \
+    align_size_t align_size; \
     float x;             \
     float y;             \
     float width;         \
@@ -81,6 +119,8 @@ struct layout_t{
     layout_t **sons;  // 依赖此布局的子布局
     size_t son_size;
 
+    animate_func animation;
+    Uint64 animation_start;
     draw_func draw;
     update_func update;
     clear_func clear;
@@ -90,14 +130,16 @@ struct layout_t{
 /* parent==NULL 时创建不挂接的孤儿布局；使用前需要 layout_attach()。
  * update/mouse 只处理该布局自身；子布局的遍历由 update_sons()/layout_mouse()
  * 统一递归完成。容器布局没有自己的鼠标行为时 mouse 传 NULL。 */
-void *create_layout(size_t siz,layout_t *parent,float w,float h,draw_func draw,update_func update,clear_func clear,mouse_func mouse,align_t align);
+void *create_layout(size_t siz,layout_t *parent,float w,float h,draw_func draw,update_func update,clear_func clear,mouse_func mouse,align_pos_t align_pos,align_size_t align_size);
 void delete_layout(layout_t *l);
 
 int layout_attach(layout_t *child,layout_t *parent);
 void layout_detach(layout_t *child);
 
 void update_sons(void *l);   /* 调用子布局的 update，并递归更新子布局的子树 */
-void layout_update(void *l); /* 只计算一个布局相对父布局的对齐 */
+void layout_update(void *l); /* 更新对齐并推进本布局的动画 */
+/* 登记或重新开始动画。回调接收布局和已经过的毫秒数，传 NULL 停止。 */
+void layout_set_animation(layout_t *layout,animate_func animation);
 void layout_mouse(void *l);  /* 调用子布局的 mouse，并递归遍历子布局的子树 */
 
 
@@ -106,7 +148,7 @@ typedef struct {
     unsigned color;
 }layout_rect_t; // 测试用矩形布局
 void rect_draw(void *l);
-layout_rect_t *create_layout_rect(void *parent,float w,float h,align_t align,unsigned color);
+layout_rect_t *create_layout_rect(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,unsigned color);
 
 
 
@@ -125,7 +167,7 @@ typedef struct {
     unsigned border_color;
 }draft_default_t;
 
-draft_default_t *draft_create_default(draw_func draw,align_t align,float w,float h,unsigned color,unsigned border_color);
+draft_default_t *draft_create_default(draw_func draw,align_pos_t align_pos,align_size_t align_size,float w,float h,unsigned color,unsigned border_color);
 void draft_draw_rect(void *l);
 void draft_draw_circle_w(void *l);
 void draft_draw_circle_h(void *l);
@@ -139,7 +181,7 @@ typedef struct {
     unsigned border_color;
 }draft_triangle_t;
 
-draft_triangle_t *draft_create_triangle(align_t align,float *vertex,unsigned color,unsigned border_color);
+draft_triangle_t *draft_create_triangle(align_pos_t align_pos,align_size_t align_size,float *vertex,unsigned color,unsigned border_color);
 void draft_draw_triangle(void *l);
 
 typedef struct {
@@ -152,7 +194,7 @@ typedef struct {
     unsigned border_color;
 }draft_rrect_t;
 
-draft_rrect_t *draft_create_rrect(align_t align,float w,float h,float r,unsigned color,unsigned border_color);
+draft_rrect_t *draft_create_rrect(align_pos_t align_pos,align_size_t align_size,float w,float h,float r,unsigned color,unsigned border_color);
 void draft_draw_rrect(void *l);
 
 typedef struct {
@@ -180,7 +222,7 @@ typedef struct {
 
 /* wl/hl 是最大宽高限制，0 表示不限制；width/height 在 create 或 draw 时
  * 更新为最终渲染尺寸。can_change=0 时 create 会预先测量并建立缓存。 */
-draft_text_t *draft_create_text(align_t align,TTF_Font *font,char *context,float wl,float hl,unsigned color);
+draft_text_t *draft_create_text(align_pos_t align_pos,align_size_t align_size,TTF_Font *font,char *context,float wl,float hl,unsigned color);
 void draft_draw_text(void *l);
 void draft_text_clear(void *l);   // 释放 can_change=0 的缓存纹理
 
@@ -196,59 +238,30 @@ typedef struct {
 /* 纹理 draft 的 w/h 是目标逻辑尺寸：
  * 任一 <=0 时按原图宽高比缩放；两者都 <=0 时使用原图尺寸。 */
 /* 用用户已有的纹理创建 draft；draft 不接管所有权，clear 时不会销毁 tex。 */
-draft_texture_t *draft_create_texture(align_t align,SDL_Texture *tex,float w,float h);
+draft_texture_t *draft_create_texture(align_pos_t align_pos,align_size_t align_size,SDL_Texture *tex,float w,float h);
 /* 图片版本自己创建纹理，clear 时自动销毁。 */
-draft_texture_t *draft_create_picture_from_memory(align_t align,const char *file,size_t size,float w,float h);
-draft_texture_t *draft_create_picture(align_t align,const char *path,float w,float h);
+draft_texture_t *draft_create_picture_from_memory(align_pos_t align_pos,align_size_t align_size,const char *file,size_t size,float w,float h);
+draft_texture_t *draft_create_picture(align_pos_t align_pos,align_size_t align_size,const char *path,float w,float h);
 /* 图标 + 文字合成：context 里的 \name 替换为对应图标，\\ 输出一个反斜杠，
  * 末尾单独的 \ 被忽略。文字不换行，wl>0 时按逻辑宽度裁剪；
  * hl>0 时图标高度取 hl（逻辑坐标）、宽度等比缩放，hl<=0 时用字体行高。 */
-draft_texture_t *draft_create_icon_with_text(align_t align,TTF_Font *font,char *context,float wl,float hl,unsigned color);
+draft_texture_t *draft_create_icon_with_text(align_pos_t align_pos,align_size_t align_size,TTF_Font *font,char *context,float wl,float hl,unsigned color);
 void draft_draw_texture(void *l);
 void draft_texture_clear(void *l);   // 只释放由图片创建的贴图，用户传入的纹理不动
-
-typedef void(*animate_func)(void *animation);
-
-typedef struct layout_animation_t{
-    layout_t l;
-
-    unsigned draft_resizable:1;
-    draft_t **drafts;
-    size_t draft_size;
-
-    animate_func animation;
-    unsigned long timer;  // 计时器
-    int lasting; // 动画还在持续
-    int status;  // 状态，0为不刷新动画
-    void *data;
-}layout_animation_t;
-
-/* 可变参数是若干 draft 指针，以 NULL 结尾；draft 所有权交给 animation，
- * clear 时会释放 draft 及其缓存纹理/贴图。 */
-layout_animation_t *create_layout_animation(void *parent,animate_func animation,...);
-
-/* 替换 animation 拥有的第 index 个 draft；旧 draft 会被释放，
- * 新 draft 的所有权转给 animation。失败时调用方仍拥有 draft。 */
-int layout_animation_replace_draft(layout_animation_t *animation,size_t index,draft_t *draft);
-
-void animation_draw(void *l);
-void animation_clear(void *l);
-
 
 typedef struct {
     layout_t l;
     draft_text_t *text;   // 内部文字 draft，由 label 释放
     char *context;        // label 自己复制的一份文字
-    align_t text_align;   // 文字在 label 内的对齐
+    align_pos_t text_align;   // 文字在 label 内的对齐
 }layout_label_t;
 
 /* 在 label 内显示一段会按 w 换行、按 h 裁剪的文字。
- * text_align 只使用 horizon/vertical 与两个 offset：
- *   horizon: 0=左 1=右 3=居中；vertical: 0=上 1=下 3=居中。
+ * text_align 使用位置对齐，未指定的轴从标签左侧或顶部开始。
  * context 会被复制；字体和颜色沿用 draft_create_text() 的语义。 */
 void label_draw(void *l);
-layout_label_t *create_layout_label(void *parent,float w,float h,align_t align,
-    align_t text_align,TTF_Font *font,const char *context,unsigned color);
+layout_label_t *create_layout_label(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,
+    align_pos_t text_align,TTF_Font *font,const char *context,unsigned color);
 
 
 
@@ -264,7 +277,7 @@ typedef struct {
 
 typedef bbox_t bbox_default_t; // 默认判定框（矩形/圆）
 
-bbox_default_t *bbox_create_default(bbox_check_func check,align_t align,float w,float h);
+bbox_default_t *bbox_create_default(bbox_check_func check,align_pos_t align_pos,align_size_t align_size,float w,float h);
 int bbox_check_rect(void *sl,float x,float y);   /* 矩形 */
 /* 圆形，判定框用 bbox_default_t：宽高不等时圆要选一个直径
    align_w：高向宽看齐，直径 = width
@@ -281,7 +294,7 @@ typedef struct {
     float points[3][2];   /* 以包围盒左上角为原点的局部坐标 */
 }bbox_triangle_t;
 
-bbox_triangle_t *bbox_create_triangle(align_t align,float *vertex);
+bbox_triangle_t *bbox_create_triangle(align_pos_t align_pos,align_size_t align_size,float *vertex);
 int bbox_check_triangle(void *sublayout,float x,float y);  /* 三角形 */
 
 
@@ -292,7 +305,7 @@ typedef struct {
     unsigned auto_radius:1;
 }bbox_rrect_t;
 
-bbox_rrect_t *bbox_create_rrect(align_t align,float w,float h,float r);
+bbox_rrect_t *bbox_create_rrect(align_pos_t align_pos,align_size_t align_size,float w,float h,float r);
 int bbox_check_rrect(void *sublayout,float x,float y);     /* 圆角矩形 */
 
 
@@ -322,7 +335,7 @@ typedef struct {
 }layout_button_t;
 
 /* 可变参数是若干 bbox 指针，以 NULL 结尾；所有权交给按钮，button_clear() 会释放。 */
-layout_button_t *create_layout_button(void *parent,float w,float h,align_t align,button_callback_func callback,void *data,...);
+layout_button_t *create_layout_button(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,button_callback_func callback,void *data,...);
 
 void button_clear(void *l);
 void button_mouse(void *l);
@@ -356,7 +369,7 @@ typedef struct {
 
 /* create 时传入的子布局会从原 parent 摘下并交给 list 管理；
  * list_clear() 负责释放它们。direction=0 竖向排列，非 0 横向排列。 */
-layout_list_t *create_layout_list(void *parent,float w,float h,align_t align,int direction,...);
+layout_list_t *create_layout_list(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,int direction,...);
 
 /* 向 list 追加一个已经创建的布局；成功后布局归 list 所有。 */
 int list_add(layout_list_t *l,layout_t *item);
@@ -398,7 +411,7 @@ typedef struct {
 
 /* content_height>0 时固定整页高度；<=0 时按子布局自动计算（至少为视口高度）。
  * 变参是若干 layout_t*，以 NULL 结尾；子布局归 tab 所有。 */
-layout_tab_t *create_layout_tab(void *parent,float w,float h,align_t align,double content_height,...);
+layout_tab_t *create_layout_tab(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,double content_height,...);
 
 /* 追加一个页面子布局；它的 align 相对整页（to_draw）计算。成功后归 tab 所有。 */
 int tab_add(layout_tab_t *tab,layout_t *item);

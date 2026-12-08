@@ -1078,7 +1078,7 @@ static void package_update(void *p){
     package_set_box(&card->name->l,left,top+8.0f,name_width,22.0f);
     if(card->source!=NULL){
         float source_width=wide?PACKAGE_SOURCE_WIDTH:info_width;
-        card->source->text_align=wide?make_align(1,3,0,0,0.0f,0.0f,0.0f,0.0f):make_align_free();
+        card->source->text_align=wide?ALIGN_POS_RIGHT:ALIGN_POS_TOP_LEFT;
         package_set_box(&card->source->l,wide?left+info_width-source_width:left,
             top+(wide?8.0f:32.0f),source_width,20.0f);
     }
@@ -1122,14 +1122,15 @@ static layout_label_t *package_label(layout_t *card,TTF_Font *font,
         card,
         120.0f,
         18.0f,
-        make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f),
-        make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f),
+        ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
+        ALIGN_POS_TOP_LEFT,
         font,
         text,
         color
     );
     if(label!=NULL){
-        label->l.align=make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f);
+        label->l.align_pos=ALIGN_POS_FREE;
+        label->l.align_size=ALIGN_SIZE_FIXED;
     }
     return label;
 }
@@ -1223,7 +1224,7 @@ layout_rect_t *create_layout_package(package_t *package){
         package_update,
         NULL,
         NULL,
-        make_align(0,0,1,0,0.0f,0.0f,1.0f,0.0f)
+        ALIGN_POS_FREE,ALIGN_SIZE_FILL_WIDTH
     );
     if(card==NULL){
         return NULL;
@@ -1270,8 +1271,8 @@ layout_rect_t *create_layout_package(package_t *package){
         (layout_t *)card,
         PACKAGE_SOURCE_WIDTH,
         22.0f,
-        make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f),
-        make_align(1,3,0,0,0.0f,0.0f,0.0f,0.0f),
+        ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
+        ALIGN_POS_RIGHT,
         context,
         source_text,
         get_text_color(TEXT_SUBTITLE)
@@ -1365,26 +1366,28 @@ layout_rect_t *create_layout_package(package_t *package){
         card->primary=widget_create_button(
             card,
             PACKAGE_PRIMARY_WIDTH,
-            make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f),
+            ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
             card->primary_text,
             package_primary_click,
             card
         );
         if(card->primary!=NULL){
-            card->primary->l.align=make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f);
+            card->primary->l.align_pos=ALIGN_POS_FREE;
+            card->primary->l.align_size=ALIGN_SIZE_FIXED;
         }
 
         if(package->stat!=PKG_STAT_NULL){
             card->remove=widget_create_button(
                 card,
                 PACKAGE_DELETE_WIDTH,
-                make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f),
+                ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
                 card->remove_text,
                 package_remove_click,
                 card
             );
             if(card->remove!=NULL){
-                card->remove->l.align=make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f);
+                card->remove->l.align_pos=ALIGN_POS_FREE;
+                card->remove->l.align_size=ALIGN_SIZE_FIXED;
             }
         }
     }

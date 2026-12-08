@@ -124,7 +124,6 @@ int main(void)
 
     update_root();
 
-    align_t zero = make_align(0, 0, 0, 0, 0.0f, 0.0f, 0.0f, 0.0f);
     TTF_Font *font = load_test_font();
     if (font == NULL) {
         sdlgui_quit();
@@ -133,7 +132,7 @@ int main(void)
 
     layout_label_t *hint = create_layout_label(
         get_root_layout(),
-        500.0f, 86.0f, zero, zero,
+        500.0f, 86.0f, ALIGN_POS_FREE,ALIGN_SIZE_FIXED, ALIGN_POS_TOP_LEFT,
         font,
         "Click the input field and type.\n"
         "Horizontal wheel scrolls the text when it overflows.\n"
@@ -142,11 +141,11 @@ int main(void)
     );
 
     layout_rect_t *field = create_layout_rect(
-        get_root_layout(), FIELD_W, FIELD_H, zero,
+        get_root_layout(), FIELD_W, FIELD_H, ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
         get_color("color.1"));
     layout_input_t *input = create_layout_input(
         get_root_layout(),
-        FIELD_W, FIELD_H, zero,
+        FIELD_W, FIELD_H, ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
         "中文输入测试：The quick brown fox jumps over the lazy dog",
         font,
         get_text_color(TEXT_CONTEXT),

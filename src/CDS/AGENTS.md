@@ -170,7 +170,7 @@ layout_list_t *list=create_layout_list(
     parent,
     0.0f,
     0.0f,
-    make_align(0,0,1,1,0.0f,0.0f,1.0f,1.0f),
+    ALIGN_POS_FREE,ALIGN_SIZE_FILL,
     0,
     (layout_t *)cards[0],
     NULL

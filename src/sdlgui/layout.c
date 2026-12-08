@@ -64,6 +64,7 @@ void update_root(void){
 
     layout_mouse(&root);
     sdlgui_consume_wheel();   /* 滚轮增量只在本帧的鼠标遍历中生效 */
+    layout_update(&root);
     update_sons(&root);
 }
 const layout_t *get_root(void){
@@ -128,7 +129,12 @@ static void draw_clip_end(const SDL_Rect *old,int had_clip){
     SDL_SetRenderClipRect(renderer,had_clip?old:NULL);
 }
 
-/* 递归绘制布局树。每个布局先把裁剪区收窄到自身范围，再绘制自己 */
+static int layout_aligned_outside(const layout_t *l){
+    return l->align_pos.horizon==ALIGN_BEFORE||l->align_pos.horizon==ALIGN_AFTER||
+        l->align_pos.vertical==ALIGN_BEFORE||l->align_pos.vertical==ALIGN_AFTER;
+}
+
+/* 外侧子布局沿用祖先的裁剪区；普通子布局额外受当前布局边界裁剪。 */
 static void draw_layout(layout_t *l){
     if(l==NULL||!l->enable){
         return;
@@ -136,28 +142,35 @@ static void draw_layout(layout_t *l){
 
     SDL_Rect old;
     int had_clip=0;
-    if(!draw_clip_begin(l->x,l->y,l->width,l->height,&old,&had_clip)){
-        return;
-    }
-
-    if(l->draw){
+    int visible=draw_clip_begin(l->x,l->y,l->width,l->height,&old,&had_clip);
+    if(visible&&l->draw){
         l->draw(l);
     }
 
-    /* draw_last 的同级延后绘制：悬浮 selector 需要盖在页面内容上，
-     * 但不改变 sons 顺序，避免影响删除顺序和命中判定的生命周期。 */
-    for(size_t i=0;i<l->son_size;i++){
-        if(l->sons[i]!=NULL&&!l->sons[i]->draw_last){
-            draw_layout(l->sons[i]);
-        }
-    }
-    for(size_t i=0;i<l->son_size;i++){
-        if(l->sons[i]!=NULL&&l->sons[i]->draw_last){
-            draw_layout(l->sons[i]);
+    /* 延后绘制的子布局仍排在同级最后，保持原有覆盖顺序。 */
+    for(unsigned pass=0;pass<2;pass++){
+        for(size_t i=0;i<l->son_size;i++){
+            layout_t *child=l->sons[i];
+            if(child==NULL||child->draw_last!=pass){
+                continue;
+            }
+            if(layout_aligned_outside(child)){
+                if(visible){
+                    draw_clip_end(&old,had_clip);
+                }
+                draw_layout(child);
+                if(visible){
+                    visible=draw_clip_begin(l->x,l->y,l->width,l->height,&old,&had_clip);
+                }
+            }else if(visible){
+                draw_layout(child);
+            }
         }
     }
 
-    draw_clip_end(&old,had_clip);
+    if(visible){
+        draw_clip_end(&old,had_clip);
+    }
 }
 
 void draw_root(void){
@@ -177,7 +190,7 @@ void rect_draw(void *p){
     SDL_RenderFillRect(renderer,&box);
 }
 
-void *create_layout(size_t siz,layout_t *parent,float w,float h,draw_func draw,update_func update,clear_func clear,mouse_func mouse,align_t align){
+void *create_layout(size_t siz,layout_t *parent,float w,float h,draw_func draw,update_func update,clear_func clear,mouse_func mouse,align_pos_t align_pos,align_size_t align_size){
     if(siz<sizeof(layout_t)){
         return NULL;
     }
@@ -207,7 +220,8 @@ void *create_layout(size_t siz,layout_t *parent,float w,float h,draw_func draw,u
     new->active=1;
     new->son_resizable=1;  // sons 数组是 realloc 出来的，可以继续增删、需要 free
     new->need_free=1;      // 本结构体是 malloc 出来的，delete_layout 时要 free
-    new->align=align;
+    new->align_pos=align_pos;
+    new->align_size=align_size;
     new->parent=(sublayout_t*)parent;   /* layout_t 与 sublayout_t 前缀相同，可互转 */
     new->width=w;
     new->height=h;
@@ -285,6 +299,8 @@ void update_sons(void *p){
         }
         if(son[i]->update){
             son[i]->update(son[i]);
+        }else if(son[i]->animation!=NULL){
+            layout_update(son[i]);
         }
         if(l->x<get_root_w()*2&&l->y<get_root_h()*2&&l->x+l->width>-get_root_w()*2&&l->y+l->height>-get_root_h()*2){
             update_sons(son[i]);
@@ -306,22 +322,31 @@ static int layout_contains_mouse(const layout_t *l){
  * - 刚离开：额外调用一次，让 hover/按下状态能清掉
  * - 离开时左键仍按住：继续跟踪，直到松开；避免拖拽状态卡住
  * 其余情况不发送更新。 */
-static void layout_mouse_dispatch(layout_t *son){
+static void layout_mouse_dispatch(layout_t *son,int within_clip){
     if(son==NULL||!son->enable||!son->active){
         return;
     }
 
     int was_inside=son->mouse_inside;
-    int inside=layout_contains_mouse(son);
+    int inside=within_clip&&layout_contains_mouse(son);
     son->mouse_inside=inside;
 
     int tracking=son->mouse_tracking;
     int button_down=get_mouse_left()!=0;
-    if(!inside&&!was_inside&&!tracking){
+    int visit=inside||was_inside||tracking;
+    for(size_t i=0;i<son->son_size;i++){
+        layout_t *child=son->sons[i];
+        if(child==NULL){
+            continue;
+        }
+        int outside=layout_aligned_outside(child);
+        if(visit||outside){
+            layout_mouse_dispatch(child,outside?within_clip:inside);
+        }
+    }
+    if(!visit){
         return;
     }
-
-    layout_mouse(son);
     if(son->mouse){
         son->mouse(son);
     }
@@ -346,80 +371,66 @@ void layout_mouse(void *p){
     }
 
     for(size_t i=0;i<l->son_size;i++){
-        layout_mouse_dispatch(l->sons[i]);
+        layout_mouse_dispatch(l->sons[i],1);
     }
 }
 
 
 
-void layout_update(void *p){
-    sublayout_t *l=p;
-    if(l==NULL){
+void layout_set_animation(layout_t *layout,animate_func animation){
+    if(layout==NULL){
+        return;
+    }
+    layout->animation=animation;
+    layout->animation_start=animation!=NULL?SDL_GetTicks():0;
+}
+
+static float aligned_position(align_axis_t mode,float origin,float extent,float child,float offset,float current){
+    switch(mode){
+    case ALIGN_START: return origin+offset;
+    case ALIGN_END: return origin+extent-child+offset;
+    case ALIGN_CENTER: return origin+(extent-child)/2.0f+offset;
+    case ALIGN_BEFORE: return origin-child+offset;
+    case ALIGN_AFTER: return origin+extent+offset;
+    default: return current;
+    }
+}
+
+static float aligned_size(align_extent_t mode,float parent,float value,float current){
+    switch(mode){
+    case ALIGN_SCALE: return parent*value;
+    case ALIGN_OFFSET: return parent+value;
+    default: return current;
+    }
+}
+
+static void layout_align(sublayout_t *l){
+    if(l==NULL||l->parent==NULL){
         return;
     }
     sublayout_t *parent=l->parent;
-    if(parent==NULL){
+    align_size_t size=l->align_size;
+    align_pos_t pos=l->align_pos;
+    l->width=aligned_size(size.width,parent->width,size.width_offset,l->width);
+    l->height=aligned_size(size.height,parent->height,size.height_offset,l->height);
+    l->x=aligned_position(pos.horizon,parent->x,parent->width,l->width,pos.horizon_offset,l->x);
+    l->y=aligned_position(pos.vertical,parent->y,parent->height,l->height,pos.vertical_offset,l->y);
+}
+
+void layout_update(void *p){
+    layout_t *layout=p;
+    if(layout==NULL){
         return;
     }
-
-    switch(l->align.width){
-    case 1:
-        l->width = parent->width * l->align.width_offset;
-        break;
-    case 2:
-        l->width = parent->width + l->align.width_offset;
-        break;
-    }
-
-    switch(l->align.horizon){
-    case 1:
-        l->x = parent->x + parent->width;
-        break;
-    case 2:
-        l->x = parent->x - l->width;
-        break;
-    case 3:
-        l->x = parent-> x + parent->width/2 - l->width/2;
-        break;
-    }
-
-    if(l->align.horizon){
-        l->x+=l->align.horizon_offset;
-    }
-
-
-
-    switch(l->align.height){
-    case 1:
-        l->height = parent->height * l->align.height_offset;
-        break;
-    case 2:
-        l->height = parent->height + l->align.height_offset;
-        break;
-    }
-
-    switch(l->align.vertical){
-    case 1:
-        l->y = parent->y + parent->height;
-        break;
-    case 2:
-        l->y = parent->y - l->height;
-        break;
-    case 3:
-        l->y = parent->y + parent->height/2 - l->height/2;
-        break;
-    }
-
-    if(l->align.vertical){
-        l->y+=l->align.vertical_offset;
+    layout_align((sublayout_t *)layout);
+    if(layout->enable&&layout->animation!=NULL){
+        layout->animation(layout,SDL_GetTicks()-layout->animation_start);
     }
 }
 
-
-
-layout_rect_t *create_layout_rect(void *parent,float w,float h,align_t align,unsigned color){
+layout_rect_t *create_layout_rect(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,unsigned color){
     layout_t *p=parent?parent:&root;
-    layout_rect_t *r=create_layout(sizeof(layout_rect_t),p,w,h,rect_draw,layout_update,NULL,NULL,align);
+    layout_rect_t *r=create_layout(sizeof(layout_rect_t),p,w,h,rect_draw,layout_update,NULL,NULL,align_pos,align_size);
     r->color=color;
     return r;
 }
@@ -431,22 +442,9 @@ static void label_position_text(layout_label_t *label){
     }
 
     draft_text_t *text=label->text;
-    float x=label->l.x;
-    float y=label->l.y;
-
-    if(label->text_align.horizon==1){
-        x=label->l.x+label->l.width-text->width;
-    }else if(label->text_align.horizon==3){
-        x=label->l.x+(label->l.width-text->width)/2.0f;
-    }
-    if(label->text_align.vertical==1){
-        y=label->l.y+label->l.height-text->height;
-    }else if(label->text_align.vertical==3){
-        y=label->l.y+(label->l.height-text->height)/2.0f;
-    }
-
-    text->x=x+label->text_align.horizon_offset;
-    text->y=y+label->text_align.vertical_offset;
+    align_pos_t pos=label->text_align;
+    text->x=aligned_position(pos.horizon,label->l.x,label->l.width,text->width,pos.horizon_offset,label->l.x);
+    text->y=aligned_position(pos.vertical,label->l.y,label->l.height,text->height,pos.vertical_offset,label->l.y);
 }
 
 /* label 的尺寸变化时，文字要按新的宽度重新换行、按新的高度裁剪。
@@ -479,7 +477,7 @@ void label_draw(void *p){
         return;
     }
 
-    layout_update(&label->l);
+    layout_align((sublayout_t *)label);
     label_sync_text_limits(label);
     /* 首次显示或缩放后，先取得新文字尺寸再居中，避免第一帧偏移和裁切。 */
     if(!label->text->can_change&&label->text->cache==NULL){
@@ -503,8 +501,8 @@ static void label_clear(void *p){
     label->context=NULL;
 }
 
-layout_label_t *create_layout_label(void *parent,float w,float h,align_t align,
-    align_t text_align,TTF_Font *font,const char *context,unsigned color){
+layout_label_t *create_layout_label(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,
+    align_pos_t text_align,TTF_Font *font,const char *context,unsigned color){
     if(font==NULL||w<=0.0f||h<=0.0f){
         return NULL;
     }
@@ -527,7 +525,7 @@ layout_label_t *create_layout_label(void *parent,float w,float h,align_t align,
         label_update,
         label_clear,
         NULL,
-        align
+        align_pos,align_size
     );
     if(label==NULL){
         free(copy);
@@ -537,8 +535,7 @@ layout_label_t *create_layout_label(void *parent,float w,float h,align_t align,
     label->context=copy;
     label->text_align=text_align;
 
-    align_t zero=make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f);
-    label->text=draft_create_text(zero,font,label->context,w,h,color);
+    label->text=draft_create_text(ALIGN_POS_FREE,ALIGN_SIZE_FIXED,font,label->context,w,h,color);
     if(label->text==NULL){
         delete_layout((layout_t *)label);
         return NULL;
@@ -564,7 +561,7 @@ static void draft_update_layout(sublayout_t *sl){
     if(sl->parent==NULL){
         sl->parent=(sublayout_t *)&root;
     }
-    layout_update(sl);
+    layout_align(sl);
 }
 
 static SDL_Color draft_color(unsigned color){
@@ -793,14 +790,15 @@ static void draft_fill_rrect(float x,float y,float w,float h,float r,SDL_Color c
     }
 }
 
-draft_default_t *draft_create_default(draw_func draw,align_t align,float w,float h,unsigned color,unsigned border_color){
+draft_default_t *draft_create_default(draw_func draw,align_pos_t align_pos,align_size_t align_size,float w,float h,unsigned color,unsigned border_color){
     draft_default_t *d=calloc(1,sizeof(*d));
     if(d==NULL){
         return NULL;
     }
     d->draw=draw?draw:draft_draw_rect;
     d->parent=NULL;
-    d->align=align;
+    d->align_pos=align_pos;
+    d->align_size=align_size;
     d->width=w;
     d->height=h;
     d->color=color;
@@ -876,7 +874,7 @@ void draft_draw_circle_h(void *p){
     }
 }
 
-draft_triangle_t *draft_create_triangle(align_t align,float *vertex,unsigned color,unsigned border_color){
+draft_triangle_t *draft_create_triangle(align_pos_t align_pos,align_size_t align_size,float *vertex,unsigned color,unsigned border_color){
     if(vertex==NULL){
         return NULL;
     }
@@ -886,7 +884,8 @@ draft_triangle_t *draft_create_triangle(align_t align,float *vertex,unsigned col
     }
     d->draw=draft_draw_triangle;
     d->parent=NULL;
-    d->align=align;
+    d->align_pos=align_pos;
+    d->align_size=align_size;
 
     float min_x=vertex[0], min_y=vertex[1];
     float max_x=min_x, max_y=min_y;
@@ -941,7 +940,7 @@ void draft_draw_triangle(void *p){
     }
 }
 
-draft_rrect_t *draft_create_rrect(align_t align,float w,float h,float r,unsigned color,unsigned border_color){
+draft_rrect_t *draft_create_rrect(align_pos_t align_pos,align_size_t align_size,float w,float h,float r,unsigned color,unsigned border_color){
     draft_rrect_t *d=calloc(1,sizeof(*d));
     if(d==NULL){
         return NULL;
@@ -956,7 +955,8 @@ draft_rrect_t *draft_create_rrect(align_t align,float w,float h,float r,unsigned
     }
     d->draw=draft_draw_rrect;
     d->parent=NULL;
-    d->align=align;
+    d->align_pos=align_pos;
+    d->align_size=align_size;
     d->width=w;
     d->height=h;
     d->r=r;
@@ -997,7 +997,7 @@ void draft_draw_rrect(void *p){
     }
 }
 
-draft_text_t *draft_create_text(align_t align,TTF_Font *font,char *context,float wl,float hl,unsigned color){
+draft_text_t *draft_create_text(align_pos_t align_pos,align_size_t align_size,TTF_Font *font,char *context,float wl,float hl,unsigned color){
     draft_text_t *d=calloc(1,sizeof(*d));
     if(d==NULL){
         return NULL;
@@ -1005,7 +1005,8 @@ draft_text_t *draft_create_text(align_t align,TTF_Font *font,char *context,float
     d->draw=draft_draw_text;
     d->clear=draft_text_clear;
     d->parent=NULL;
-    d->align=align;
+    d->align_pos=align_pos;
+    d->align_size=align_size;
     d->width=0.0f;
     d->height=0.0f;
     d->can_enter=1;
@@ -1430,7 +1431,7 @@ static int draft_texture_size(SDL_Texture *tex,float w,float h,float *out_w,floa
 
 /* 公共入口只接收用户已有的纹理，不接管所有权；失败时 tex 仍归调用方。
  * w/h 任一 <=0 时按原图比例缩放；都为 <=0 时使用原尺寸。 */
-draft_texture_t *draft_create_texture(align_t align,SDL_Texture *tex,float w,float h){
+draft_texture_t *draft_create_texture(align_pos_t align_pos,align_size_t align_size,SDL_Texture *tex,float w,float h){
     if(tex==NULL){
         return NULL;
     }
@@ -1442,7 +1443,8 @@ draft_texture_t *draft_create_texture(align_t align,SDL_Texture *tex,float w,flo
     d->draw=draft_draw_texture;
     d->clear=draft_texture_clear;
     d->parent=NULL;
-    d->align=align;
+    d->align_pos=align_pos;
+    d->align_size=align_size;
     d->tex=tex;
     d->owns_texture=0;
 
@@ -1455,7 +1457,7 @@ draft_texture_t *draft_create_texture(align_t align,SDL_Texture *tex,float w,flo
 }
 
 /* 图片加载路径自己创建纹理，也由自己释放，所以不经过 draft_create_texture。 */
-static draft_texture_t *draft_create_texture_from_surface(align_t align,SDL_Surface *surface,float w,float h){
+static draft_texture_t *draft_create_texture_from_surface(align_pos_t align_pos,align_size_t align_size,SDL_Surface *surface,float w,float h){
     if(surface==NULL){
         return NULL;
     }
@@ -1478,7 +1480,8 @@ static draft_texture_t *draft_create_texture_from_surface(align_t align,SDL_Surf
     d->draw=draft_draw_texture;
     d->clear=draft_texture_clear;
     d->parent=NULL;
-    d->align=align;
+    d->align_pos=align_pos;
+    d->align_size=align_size;
     d->tex=tex;
     d->owns_texture=1;   /* 图片路径创建的纹理由 draft 释放 */
 
@@ -1490,7 +1493,7 @@ static draft_texture_t *draft_create_texture_from_surface(align_t align,SDL_Surf
     return d;
 }
 
-draft_texture_t *draft_create_picture_from_memory(align_t align,const char *file,size_t size,float w,float h){
+draft_texture_t *draft_create_picture_from_memory(align_pos_t align_pos,align_size_t align_size,const char *file,size_t size,float w,float h){
     if(file==NULL||size==0){
         return NULL;
     }
@@ -1499,15 +1502,15 @@ draft_texture_t *draft_create_picture_from_memory(align_t align,const char *file
         return NULL;
     }
     SDL_Surface *surface=SDL_LoadSurface_IO(io,true);
-    return draft_create_texture_from_surface(align,surface,w,h);
+    return draft_create_texture_from_surface(align_pos,align_size,surface,w,h);
 }
 
-draft_texture_t *draft_create_picture(align_t align,const char *path,float w,float h){
+draft_texture_t *draft_create_picture(align_pos_t align_pos,align_size_t align_size,const char *path,float w,float h){
     if(path==NULL){
         return NULL;
     }
     SDL_Surface *surface=SDL_LoadSurface(path);
-    return draft_create_texture_from_surface(align,surface,w,h);
+    return draft_create_texture_from_surface(align_pos,align_size,surface,w,h);
 }
 
 /* ---- 图标 + 文字 ---- */
@@ -1613,7 +1616,7 @@ static void icon_text_free_parts(icon_text_parts_t *parts){
  * - 末尾单独的 \：忽略
  * - 其他 \x：保留反斜杠，继续当普通文字处理
  * 文字段内部如果有换行符，渲染时替换为空格，保证单行。 */
-draft_texture_t *draft_create_icon_with_text(align_t align,TTF_Font *font,char *context,float wl,float hl,unsigned color){
+draft_texture_t *draft_create_icon_with_text(align_pos_t align_pos,align_size_t align_size,TTF_Font *font,char *context,float wl,float hl,unsigned color){
     if(font==NULL||context==NULL||context[0]=='\0'||renderer==NULL){
         return NULL;
     }
@@ -1818,7 +1821,8 @@ draft_texture_t *draft_create_icon_with_text(align_t align,TTF_Font *font,char *
     d->draw=draft_draw_texture;
     d->clear=draft_texture_clear;
     d->parent=NULL;
-    d->align=align;
+    d->align_pos=align_pos;
+    d->align_size=align_size;
     d->tex=canvas;
     d->owns_texture=1;
     d->width=(float)target_width/scale;
@@ -1867,7 +1871,7 @@ void draft_draw_texture(void *p){
 int bbox_check_rect(void *p,float x,float y){ /* 矩形 */
     bbox_default_t *sl=p;
     /* check 在 SUBLAYOUT_DEF 前面，parent 才是 sublayout_t 的起点 */
-    layout_update((sublayout_t *)&sl->parent);
+    layout_align((sublayout_t *)&sl->parent);
 
     return x>=sl->x && x<=sl->x+sl->width
         && y>=sl->y && y<=sl->y+sl->height;
@@ -1875,7 +1879,7 @@ int bbox_check_rect(void *p,float x,float y){ /* 矩形 */
 
 int bbox_check_triangle(void *p,float x,float y){
     bbox_triangle_t *sl=p;
-    layout_update((sublayout_t *)&sl->parent);
+    layout_align((sublayout_t *)&sl->parent);
 
     float x1=sl->x+sl->points[0][0], y1=sl->y+sl->points[0][1];
     float x2=sl->x+sl->points[1][0], y2=sl->y+sl->points[1][1];
@@ -1892,7 +1896,7 @@ int bbox_check_triangle(void *p,float x,float y){
 
 int bbox_check_rrect(void *p,float x,float y){ /* 圆角矩形 */
     bbox_rrect_t *sl=p;
-    layout_update((sublayout_t *)&sl->parent);
+    layout_align((sublayout_t *)&sl->parent);
 
     float w=sl->width, h=sl->height;
     float px=x-sl->x;
@@ -1926,7 +1930,7 @@ int bbox_check_rrect(void *p,float x,float y){ /* 圆角矩形 */
 int bbox_check_circle_w(void *p,float x,float y){
     /* 高向宽看齐：直径取 width，圆心在判定框中心（宽>高时圆会上下超出框） */
     bbox_default_t *sl=p;
-    layout_update((sublayout_t *)&sl->parent);
+    layout_align((sublayout_t *)&sl->parent);
 
     float r=sl->width/2.0f;
     float cx=sl->x+sl->width/2.0f;
@@ -1938,7 +1942,7 @@ int bbox_check_circle_w(void *p,float x,float y){
 int bbox_check_circle_h(void *p,float x,float y){
     /* 宽向高看齐：直径取 height，圆心在判定框中心（高>宽时圆会左右超出框） */
     bbox_default_t *sl=p;
-    layout_update((sublayout_t *)&sl->parent);
+    layout_align((sublayout_t *)&sl->parent);
 
     float r=sl->height/2.0f;
     float cx=sl->x+sl->width/2.0f;
@@ -1947,19 +1951,20 @@ int bbox_check_circle_h(void *p,float x,float y){
     return dx*dx+dy*dy<=r*r;
 }
 
-bbox_default_t *bbox_create_default(bbox_check_func check,align_t align,float w,float h){
+bbox_default_t *bbox_create_default(bbox_check_func check,align_pos_t align_pos,align_size_t align_size,float w,float h){
     bbox_default_t *bbox=calloc(1,sizeof(*bbox));
     if(bbox==NULL){
         return NULL;
     }
     bbox->check=check?check:bbox_check_rect;
-    bbox->align=align;
+    bbox->align_pos=align_pos;
+    bbox->align_size=align_size;
     bbox->width=w;
     bbox->height=h;
     return bbox;
 }
 
-bbox_triangle_t *bbox_create_triangle(align_t align,float *vertex){
+bbox_triangle_t *bbox_create_triangle(align_pos_t align_pos,align_size_t align_size,float *vertex){
     if(vertex==NULL){
         return NULL;
     }
@@ -1968,7 +1973,8 @@ bbox_triangle_t *bbox_create_triangle(align_t align,float *vertex){
         return NULL;
     }
     bbox->check=bbox_check_triangle;
-    bbox->align=align;
+    bbox->align_pos=align_pos;
+    bbox->align_size=align_size;
 
     float min_x=vertex[0], min_y=vertex[1];
     float max_x=min_x, max_y=min_y;
@@ -1990,7 +1996,7 @@ bbox_triangle_t *bbox_create_triangle(align_t align,float *vertex){
     return bbox;
 }
 
-bbox_rrect_t *bbox_create_rrect(align_t align,float w,float h,float r){
+bbox_rrect_t *bbox_create_rrect(align_pos_t align_pos,align_size_t align_size,float w,float h,float r){
     bbox_rrect_t *bbox=calloc(1,sizeof(*bbox));
     if(bbox==NULL){
         return NULL;
@@ -2004,7 +2010,8 @@ bbox_rrect_t *bbox_create_rrect(align_t align,float w,float h,float r){
         }
     }
     bbox->check=bbox_check_rrect;
-    bbox->align=align;
+    bbox->align_pos=align_pos;
+    bbox->align_size=align_size;
     bbox->width=w;
     bbox->height=h;
     bbox->r=r;
@@ -2012,9 +2019,9 @@ bbox_rrect_t *bbox_create_rrect(align_t align,float w,float h,float r){
     return bbox;
 }
 
-layout_button_t *create_layout_button(void *parent,float w,float h,align_t align,button_callback_func callback,void *data,...){
+layout_button_t *create_layout_button(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,button_callback_func callback,void *data,...){
     layout_t *p=parent?parent:&root;
-    layout_button_t *l=create_layout(sizeof(layout_button_t),p,w,h,NULL,layout_update,button_clear,button_mouse,align);
+    layout_button_t *l=create_layout(sizeof(layout_button_t),p,w,h,NULL,layout_update,button_clear,button_mouse,align_pos,align_size);
     if(l==NULL){
         return NULL;
     }
@@ -2078,7 +2085,7 @@ static void layout_update_ancestors(sublayout_t *sl){
     if(sl->parent!=NULL){
         layout_update_ancestors(sl->parent);
     }
-    layout_update(sl);
+    layout_align(sl);
 }
 
 void button_mouse(void *p){
@@ -2130,141 +2137,6 @@ void button_mouse(void *p){
 }
 
 
-
-
-/* 释放 animation 拥有的 draft：先调用各自的 clear，再释放 draft 本身 */
-static void draft_destroy(draft_t *d){
-    if(d==NULL){
-        return;
-    }
-    if(d->clear!=NULL){
-        d->clear(d);
-    }
-    free(d);
-}
-
-layout_animation_t *create_layout_animation(void *p,animate_func animation,...){
-    va_list arg;
-    va_start(arg,animation);
-
-    align_t align={
-        .horizon=3,
-        .vertical=3,
-        .width=1,
-        .height=1,
-        .horizon_offset=0.0f,
-        .vertical_offset=0.0f,
-        .width_offset=1.0f,
-        .height_offset=1.0f
-    };
-
-    layout_t *parent=p;
-    if(parent==NULL){
-        parent=&root;
-    }
-
-    float width=parent->width;
-    float height=parent->height;
-
-    layout_animation_t *ret=create_layout(
-        sizeof(layout_animation_t),
-        parent,
-        width,
-        height,
-        animation_draw,
-        layout_update,
-        animation_clear,
-        NULL,
-        align
-    );
-    if(ret==NULL){
-        va_end(arg);
-        return NULL;
-    }
-
-    ret->animation=animation;
-    ret->lasting=0;
-    ret->status=0;
-    ret->draft_size=0;
-    ret->draft_resizable=1;
-
-    darray_t(draft_t*) drafts;
-    da_init(&drafts);
-
-    draft_t *d=NULL;
-    while((d=va_arg(arg,draft_t*))!=NULL){
-        d->parent=(sublayout_t *)&ret->l;
-        if(da_add(sizeof(d),&drafts,&d)!=0){
-            break;
-        }
-    }
-
-    ret->draft_size=drafts.size;
-    ret->drafts=drafts.arr;
-
-    va_end(arg);
-    return ret;
-}
-
-int layout_animation_replace_draft(layout_animation_t *animation,size_t index,draft_t *draft){
-    if(animation==NULL||draft==NULL||animation->drafts==NULL||
-       index>=animation->draft_size){
-        return 0;
-    }
-
-    draft->parent=(sublayout_t *)&animation->l;
-    draft_destroy(animation->drafts[index]);
-    animation->drafts[index]=draft;
-    return 1;
-}
-
-void animation_draw(void *p){
-    layout_animation_t *l=p;
-    if(l==NULL){
-        return;
-    }
-
-    if((l->status||l->lasting)&&l->animation){
-        if(!l->lasting){
-            l->timer=SDL_GetTicks();
-        }
-        l->animation(l);
-    }
-    if(l->drafts==NULL){
-        return;
-    }
-    for(size_t i=0;i<l->draft_size;i++){
-        draft_t *draft=l->drafts[i];
-        if(draft==NULL){
-            continue;
-        }
-        draw_func draw=draft->draw;
-        if(draw!=NULL){
-            draw(draft);
-        }
-    }
-}
-
-void animation_clear(void *p){
-    layout_animation_t *l=p;
-    if(l==NULL){
-        return;
-    }
-
-    for(size_t i=0;i<l->draft_size;i++){
-        if(l->drafts){
-            draft_destroy(l->drafts[i]);
-        }
-    }
-    if(l->draft_resizable){
-        free(l->drafts);
-    }
-    l->drafts=NULL;
-    l->draft_size=0;
-    l->animation=NULL;
-    l->status=0;
-    l->timer=0;
-}
 
 
 #define LIST_WHEEL_STEP 32.0f
@@ -2371,32 +2243,14 @@ static int list_item_before_view(const layout_list_t *l,const layout_t *item){
 
 /* 第一个子布局对齐到 list：沿延伸方向再减去 start。 */
 static void list_set_start_align(layout_list_t *l,layout_t *item){
-    if(l->direction==0){
-        item->align.horizon=2;
-        item->align.horizon_offset=item->width;
-        item->align.vertical=2;
-        item->align.vertical_offset=item->height-l->start+l->front_offset;
-    }else{
-        item->align.horizon=2;
-        item->align.horizon_offset=item->width-l->start+l->front_offset;
-        item->align.vertical=2;
-        item->align.vertical_offset=item->height;
-    }
+    float offset=l->front_offset-l->start;
+    item->align_pos=ALIGN_POS(ALIGN_START,ALIGN_START,l->direction?offset:0,l->direction?0:offset);
 }
 
 /* 后续子布局对齐到前一个：横向排就放在右边，纵向排就放在下边。 */
 static void list_set_next_align(layout_list_t *l,layout_t *item){
-    if(l->direction==0){
-        item->align.horizon=2;
-        item->align.horizon_offset=item->width;   /* x = 前一个的 x */
-        item->align.vertical=1;
-        item->align.vertical_offset=0.0f;         /* y = 前一个的下边 */
-    }else{
-        item->align.horizon=1;
-        item->align.horizon_offset=0.0f;          /* x = 前一个的右边 */
-        item->align.vertical=2;
-        item->align.vertical_offset=item->height; /* y = 前一个的 y */
-    }
+    item->align_pos=l->direction?ALIGN_POS(ALIGN_AFTER,ALIGN_START,0,0):
+        ALIGN_POS(ALIGN_START,ALIGN_AFTER,0,0);
 }
 
 int list_add(layout_list_t *l,layout_t *item){
@@ -2454,11 +2308,9 @@ static void list_handle_wheel(layout_list_t *l){
 /* 把从 i 开始的可见子布局排好。start 子布局的 parent 临时指向 list，
  * 后续子布局按 parent 链依次对齐；一旦某个子布局完全离开视口就停止。 */
 static void list_begin(layout_list_t *l){
+    layout_update(&l->l);
     if(l->sons.size==0){
         return;
-    }
-    if(l->l.parent!=NULL){
-        layout_update(&l->l);
     }
 
     list_refresh_slidable(l);
@@ -2501,10 +2353,10 @@ static void list_end(layout_list_t *l){
     l->sons.arr[l->i]->parent=(sublayout_t *)l->sons.arr[l->i-1];
 }
 
-layout_list_t *create_layout_list(void *parent,float w,float h,align_t align,int direction,...){
+layout_list_t *create_layout_list(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,int direction,...){
     layout_t *parent_layout=parent?parent:&root;
     layout_list_t *l=create_layout(
-        sizeof(layout_list_t),parent_layout,w,h,list_draw,list_update,list_clear,list_mouse,align);
+        sizeof(layout_list_t),parent_layout,w,h,list_draw,list_update,list_clear,list_mouse,align_pos,align_size);
     if(l==NULL){
         return NULL;
     }
@@ -2598,7 +2450,6 @@ void list_draw(void *p){
         return;
     }
 
-    list_begin(l);
     for(size_t i=l->i;i<l->sons.size;i++){
         layout_t *item=l->sons.arr[i];
         if(list_item_after_view(l,item)){
@@ -2608,7 +2459,6 @@ void list_draw(void *p){
             draw_layout(item);
         }
     }
-    list_end(l);
 }
 
 void list_mouse(void *p){
@@ -2634,7 +2484,7 @@ void list_mouse(void *p){
         if(list_item_before_view(l,item)){
             continue;
         }
-        layout_mouse_dispatch(item);
+        layout_mouse_dispatch(item,inside);
     }
     list_end(l);
 
@@ -2679,10 +2529,10 @@ static void tab_position_children(layout_tab_t *tab){
         }
         /* 先补偿 align 0 的自定义坐标，再让子布局自己 update，
          * 这样它内部的子控件也会按新位置重新计算。 */
-        if(item->align.horizon==0){
+        if(item->align_pos.horizon==ALIGN_FREE){
             item->x+=dx;
         }
-        if(item->align.vertical==0){
+        if(item->align_pos.vertical==ALIGN_FREE){
             item->y+=dy;
         }
         if(item->update!=NULL){
@@ -2775,7 +2625,6 @@ void tab_draw(void *p){
     if(tab==NULL){
         return;
     }
-    tab_update(tab);
     draw_layout(&tab->to_draw);
 }
 
@@ -2843,7 +2692,7 @@ void tab_mouse(void *p){
         if(item->y+item->height<=tab->l.y||item->y>=tab->l.y+tab->l.height){
             continue;
         }
-        layout_mouse_dispatch(item);
+        layout_mouse_dispatch(item,inside);
     }
 
     /* 子布局先处理滚轮；没人消费时再由 tab 自己滚动。 */
@@ -2898,7 +2747,7 @@ void tab_set_content_height(layout_tab_t *tab,float height){
     }
 }
 
-layout_tab_t *create_layout_tab(void *parent,float w,float h,align_t align,double content_height,...){
+layout_tab_t *create_layout_tab(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,double content_height,...){
     if(w<=0.0f||h<=0.0f){
         return NULL;
     }
@@ -2913,7 +2762,7 @@ layout_tab_t *create_layout_tab(void *parent,float w,float h,align_t align,doubl
         tab_update,
         tab_clear,
         tab_mouse,
-        align
+        align_pos,align_size
     );
     if(tab==NULL){
         return NULL;
@@ -2926,7 +2775,8 @@ layout_tab_t *create_layout_tab(void *parent,float w,float h,align_t align,doubl
     content->active=1;
     content->son_resizable=1;
     content->need_free=0;
-    content->align=make_align_free();
+    content->align_pos=ALIGN_POS_FREE;
+    content->align_size=ALIGN_SIZE_FIXED;
     content->parent=(sublayout_t *)&tab->l;
     content->x=tab->l.x;
     content->y=tab->l.y;

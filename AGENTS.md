@@ -20,7 +20,7 @@
 
 - `else` 紧跟在右花括号后：`}else{`、`}else if(...){`。
 - 控制关键字和括号之间不加空格：`if(...)`、`for(...)`、`while(...)`、`switch(...)`。
-- 函数调用、参数列表、数组下标中逗号后不加空格：`make_align(0,0,1,1,...)`、`create_layout(a,b,c)`。
+- 函数调用、参数列表、数组下标中逗号后不加空格：`ALIGN_POS(ALIGN_START,ALIGN_START,0,0)`、`create_layout(a,b,c)`。
 - 二元运算符、赋值、比较、三元运算符两侧不加空格：
 
   ```c
@@ -51,7 +51,7 @@
       parent,
       0.0f,
       0.0f,
-      make_align(0,0,1,1,0.0f,0.0f,1.0f,1.0f),
+      ALIGN_POS_FREE,ALIGN_SIZE_FILL,
       0,
       (layout_t *)cards[0],
       NULL

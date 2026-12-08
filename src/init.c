@@ -49,7 +49,7 @@ static layout_list_t *create_package_list(layout_t *parent){
         parent,
         0.0f,
         0.0f,
-        make_align(3,3,1,1,0.0f,0.0f,1.0f,1.0f),
+        ALIGN_POS_CENTER,ALIGN_SIZE_FILL,
         0,
         NULL
     );
@@ -92,7 +92,8 @@ static void page_update_view(layout_rect_t *rect,widget_input_t *search,
         list->l.height=SDL_max(0.0f,rect->l.height-header_height);
     }
     if(slider!=NULL&&list!=NULL){
-        slider->l.align=make_align_free();
+        slider->l.align_pos=ALIGN_POS_FREE;
+        slider->l.align_size=ALIGN_SIZE_FIXED;
         slider->l.x=rect->l.x+rect->l.width-get_theme_size("slider.width")-3.0f;
         slider->l.y=list->l.y+4.0f;
         slider->l.width=get_theme_size("slider.width");
@@ -124,8 +125,8 @@ static void settings_page_draw(void *p){
 static layout_label_t *page_label(layout_t *parent,const char *text,float y,
     theme_text_t level){
     return create_layout_label(parent,1.0f,28.0f,
-        make_align(3,2,2,0,0.0f,28.0f+y,-PAGE_MARGIN*2.0f,0.0f),
-        make_align(0,3,0,0,0.0f,0.0f,0.0f,0.0f),obtain_font(get_font(level),get_text_size(level)),
+        ALIGN_POS(ALIGN_CENTER,ALIGN_START,0.0f,y),ALIGN_SIZE(ALIGN_OFFSET,ALIGN_FIXED,-PAGE_MARGIN*2.0f,0),
+        ALIGN_POS_LEFT,obtain_font(get_font(level),get_text_size(level)),
         text,get_text_color(level));
 }
 
@@ -450,8 +451,8 @@ static layout_label_t *packages_page_hint(layout_t *parent,const char *text){
         parent,
         1.0f,
         32.0f,
-        make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f),
-        make_align(3,3,0,0,0.0f,0.0f,0.0f,0.0f),
+        ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
+        ALIGN_POS_CENTER,
         obtain_font(get_font(TEXT_CONTEXT),get_text_size(TEXT_CONTEXT)),
         text,
         get_text_color(TEXT_CONTEXT)
@@ -472,7 +473,6 @@ static void packages_page_clear(void *p){
 }
 
 static packages_page_t *create_packages_page(void){
-    align_t zero=make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f);
     packages_page_t *page=create_layout(
         sizeof(*page),
         NULL,
@@ -482,7 +482,7 @@ static packages_page_t *create_packages_page(void){
         packages_page_update,
         packages_page_clear,
         NULL,
-        zero
+        ALIGN_POS_FREE,ALIGN_SIZE_FIXED
     );
     if(page==NULL){
         return NULL;
@@ -498,8 +498,8 @@ static packages_page_t *create_packages_page(void){
 
     page->slider=create_layout_slider(
         (layout_t *)&page->rect.l,
-        make_align(1,3,0,1,-get_theme_size("slider.width"),0.0f,0.0f,1.0f),
-        zero,
+        ALIGN_POS_RIGHT,ALIGN_SIZE_FILL_HEIGHT,
+        ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
         0.0f,
         0,
         packages_page_slide,
@@ -513,7 +513,7 @@ static packages_page_t *create_packages_page(void){
     page->search=widget_create_search_input(
         (layout_t *)&page->rect.l,
         1.0f,
-        zero,
+        ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
         _("Search packages to install"),
         packages_page_search_change,
         page,
@@ -796,7 +796,6 @@ static void installed_page_clear(void *p){
 }
 
 static installed_page_t *create_installed_page(void){
-    align_t zero=make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f);
     installed_page_t *page=create_layout(
         sizeof(*page),
         NULL,
@@ -806,7 +805,7 @@ static installed_page_t *create_installed_page(void){
         installed_page_update,
         installed_page_clear,
         NULL,
-        zero
+        ALIGN_POS_FREE,ALIGN_SIZE_FIXED
     );
     if(page==NULL){
         return NULL;
@@ -822,8 +821,8 @@ static installed_page_t *create_installed_page(void){
 
     page->slider=create_layout_slider(
         (layout_t *)&page->rect.l,
-        make_align(1,3,0,1,-get_theme_size("slider.width"),0.0f,0.0f,1.0f),
-        zero,
+        ALIGN_POS_RIGHT,ALIGN_SIZE_FILL_HEIGHT,
+        ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
         list_get_content_height(page->list),
         0,
         installed_page_slide,
@@ -838,7 +837,7 @@ static installed_page_t *create_installed_page(void){
     page->search=widget_create_search_input(
         (layout_t *)&page->rect.l,
         1.0f,
-        zero,
+        ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
         _("Search installed packages"),
         installed_page_search_change,
         page,
@@ -855,8 +854,8 @@ static installed_page_t *create_installed_page(void){
         (layout_t *)&page->rect.l,
         1.0f,
         32.0f,
-        zero,
-        make_align(3,3,0,0,0.0f,0.0f,0.0f,0.0f),
+        ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
+        ALIGN_POS_CENTER,
         obtain_font(get_font(TEXT_CONTEXT),get_text_size(TEXT_CONTEXT)),
         _("No matching packages"),
         get_text_color(TEXT_CONTEXT)
@@ -929,7 +928,8 @@ void init_ui_quit(void){
 
 /* 为固定工具栏设置独立视口，底部只保留正常列表留白。 */
 static void page_apply_header(layout_list_t *list){
-    list->l.align=make_align_free();
+    list->l.align_pos=ALIGN_POS_FREE;
+    list->l.align_size=ALIGN_SIZE_FIXED;
     list->front_offset=0.0f;
     list->back_offset=8.0f;
 }
@@ -942,7 +942,7 @@ int init_ui(void){
         {.text=_("Settings"),.icon=ICON_SETTINGS}
     };
     size_t count=sizeof(navigation)/sizeof(navigation[0]);
-    widget_sidebar_t *sidebar=widget_create_sidebar(get_root_layout(),make_align(3,3,1,1,0,0,1,1),
+    widget_sidebar_t *sidebar=widget_create_sidebar(get_root_layout(),ALIGN_POS_CENTER,ALIGN_SIZE_FILL,
         400.0f,_("Software"),navigation,count);
     if(sidebar==NULL){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("Failed to create main tabs"));
@@ -952,7 +952,7 @@ int init_ui(void){
     packages_page_t *packages_page=create_packages_page();
     installed_page_t *installed_page=create_installed_page();
     layout_rect_t *settings_page=create_layout(sizeof(*settings_page),NULL,0.0f,0.0f,
-        settings_page_draw,layout_update,NULL,NULL,make_align_free());
+        settings_page_draw,layout_update,NULL,NULL,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
     layout_t *pages[]={
         (layout_t *)packages_page,
         (layout_t *)installed_page,

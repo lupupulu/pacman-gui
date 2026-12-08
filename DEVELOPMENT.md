@@ -159,8 +159,10 @@ build/         构建产物（已被 .gitignore 忽略）
 - 主循环固定三段：`SDL_PollEvent` 收事件 → `sdlgui_handle_event()` 处理事件 →
   `SDL_RenderClear` / 绘制 / `SDL_RenderPresent`。`sdlgui_handle_event()` 封装了
   退出、Escape、窗口尺寸、系统主题、鼠标状态和输入框事件；返回 0 时退出主循环。
-  `SDL_PollEvent` 本身仍留在 `main.c`。要按时间推进动画时，用
-  `SDL_GetPerformanceCounter()` 求 `dt`（秒）并夹一个上限。
+  `SDL_PollEvent` 本身仍留在 `main.c`。
+- 用 `layout_set_animation(layout,callback)` 登记或重启动画。自定义 update 调用
+  `layout_update(layout)` 时会先对齐布局，再把布局和已过的毫秒数传给动画回调。
+  每个布局同时保存一个动画回调，传入 `NULL` 即可停止。
 - 窗口创建时带 `SDL_WINDOW_HIGH_PIXEL_DENSITY`：macOS 的 Retina 显示器上，
   窗口尺寸按“点”算，drawable 是它的 2 倍像素。布局、鼠标坐标统一用窗口逻辑尺寸，
   `SDL_SetRenderLogicalPresentation(..., SDL_LOGICAL_PRESENTATION_STRETCH)` 负责把
@@ -249,7 +251,7 @@ python3 tools/gen_lost_icon.py -o build/lost_icon.c \
 
 ### 图标 + 文字
 
-`draft_create_icon_with_text(align, font, context, wl, hl, color)` 把图标和单行文字
+`draft_create_icon_with_text(align_pos,align_size,font,context,wl,hl,color)` 把图标和单行文字
 合成到一张纹理里，`context` 支持内联图标：
 
 - `\name`：取 `name` 的最长合法字符串（`[A-Za-z0-9_]*`）查图标并插入；
@@ -280,7 +282,7 @@ static void on_switch(int on,void *data){
 
 widget_switch_t *sw = widget_create_switch(
     get_root_layout(),
-    make_align(3,3,0,0,0.0f,0.0f,0.0f,0.0f),
+    ALIGN_POS_CENTER,ALIGN_SIZE_FIXED,
     on_switch,
     NULL
 );
@@ -312,7 +314,7 @@ widget_switch_t *sw = widget_create_raw_switch(
     track_height,   // 轨道高度
     knob_height,    // 旋钮图标高度
     radius,         // 圆角半径；0=直角，<0 取轨道高度/2
-    align,
+    align_pos,align_size,
     off_color,      // 关闭轨道颜色
     on_color,       // 打开轨道颜色
     animation_ms,   // 滑动动画时长
@@ -382,7 +384,7 @@ static void on_select(size_t now,size_t from,void *data){
 
 widget_selector_t *selector = widget_create_selector(
     get_root_layout(),
-    make_align(3,0,0,0,0.0f,40.0f,0,0),
+    ALIGN_POS_CENTER_X,ALIGN_SIZE_FIXED,
     140.0f,                              // 每项宽度
     on_select,
     NULL,
@@ -405,7 +407,7 @@ widget_selector_t *selector = widget_create_selector(
 ```c
 widget_selector_t *selector = widget_create_raw_selector(
     parent,
-    align,
+    align_pos,align_size,
     item_width,      // 每项宽度
     height,          // 选择器高度
     radius,          // 圆角半径；0=直角，<0 取高度/2
@@ -449,8 +451,8 @@ static void on_slide(float offset,void *data){
 layout_list_t *list = create_layout_list(...);
 widget_slider_t *slider = create_layout_slider(
     get_root_layout(),
-    make_align(1,3,0,1,-get_theme_size("slider.width"),0.0f,0.0f,1.0f), // 父布局右侧
-    make_align(0,0,0,0,0,0,0,0),
+    ALIGN_POS_RIGHT,ALIGN_SIZE_FILL_HEIGHT, // 父布局右侧
+    ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
     list_content_height,                  // 内容总长度
     0,                                    // 0=竖向，1=横向
     on_slide,
@@ -490,7 +492,7 @@ layout_tab_t *page = create_layout_tab(
     parent,
     0.0f,
     0.0f,
-    make_align(3,3,1,1,0.0f,0.0f,1.0f,1.0f),
+    ALIGN_POS_CENTER,ALIGN_SIZE_FILL,
     1200.0f,          // 整页高度；<=0 表示按子布局自动计算
     header,           // 子布局的 align 相对整页计算
     form,
@@ -504,13 +506,25 @@ page->back_offset = 24.0f;
 - `l` 是可视区域；`to_draw` 是整页内容布局，子布局挂在 `to_draw` 下。
 - `content_height` 固定整页高度；传 0/负数时自动取
   `max(视口高度, 子布局下边界)`。
-- `align` 为 0 的子布局按整页相对坐标处理，会随内容一起滚动。
+- 使用 `ALIGN_POS_FREE` 的子布局按整页相对坐标处理，会随内容一起滚动。
 - `tab_add()` 追加子布局；`tab_slide()` / `tab_set_slide()` / `tab_get_slide()`
   负责滚动；`tab_get_content_height()` 返回含前后留白的总长度，可直接交给 slider。
 - 视口裁剪由 `l` 负责；完全在视口外的子布局不参与鼠标命中，滚轮优先由
   子布局消费，没人消费时 tab 自己滚动。
-- 自动高度适合按 y 堆叠的固定高度子布局；如果子布局的 height / vertical align
+- 自动高度适合按 y 堆叠的固定高度子布局；如果子布局的高度或垂直位置
   依赖整页高度，请使用固定 `content_height`，避免高度和子布局互相影响。
+
+## 位置与尺寸对齐
+
+构造布局、draft 和 bbox 时依次传入位置和尺寸。例如，`ALIGN_POS_TOP_RIGHT,ALIGN_SIZE_FIXED`
+把固定大小的对象贴到父布局右上角。`ALIGN_POS_OUT_TOP`、`ALIGN_POS_OUT_BOTTOM`、
+`ALIGN_POS_OUT_LEFT` 和 `ALIGN_POS_OUT_RIGHT` 贴在父布局外侧，另一轴居中。
+要把子布局放在父布局右侧并与顶边对齐，中间留 8 个逻辑像素，可写
+`ALIGN_POS(ALIGN_AFTER,ALIGN_START,8,0)`。外侧子布局仍受祖先视口裁剪。
+
+`ALIGN_SIZE_FILL` 填满父布局，`ALIGN_SIZE_FILL_WIDTH` 和 `ALIGN_SIZE_FILL_HEIGHT`
+只填充一个方向。`ALIGN_SIZE_SCALE(0.5f,1.0f)` 取父布局一半宽度和全部高度，
+`ALIGN_SIZE_OFFSET(-16,0)` 取父布局宽度减 16、高度不变。
 
 ## Label 布局
 
@@ -523,19 +537,18 @@ TTF_Font *font = obtain_font(get_font(TEXT_CONTEXT),
 layout_label_t *label = create_layout_label(
     parent,
     300.0f, 80.0f,                         // 标签宽高
-    make_align(3,3,0,0,0.0f,0.0f,0.0f,0.0f), // 标签自身位置
-    make_align(3,3,0,0,0.0f,0.0f,0.0f,0.0f), // 文字在标签内居中
+    ALIGN_POS_CENTER,ALIGN_SIZE_FIXED, // 标签自身位置
+    ALIGN_POS_CENTER,                 // 文字在标签内居中
     font,
     "标签文字",
     get_text_color(TEXT_CONTEXT)
 );
 ```
 
-- `text_align` 的 `horizon`：`0=左`、`1=右`、`3=居中`
-- `text_align` 的 `vertical`：`0=上`、`1=下`、`3=居中`
+- `text_align` 只接受位置参数，例如 `ALIGN_POS_LEFT` 表示靠左并垂直居中。
 - 文字会按标签宽度自动换行，并在标签高度处裁剪
 - 传入的文字会被复制，调用方可以立即释放临时字符串
-- 标签自身通过 `align` 参与布局更新，`text_align` 控制文字在标签内的对齐
+- 标签自身通过 `align_pos` 和 `align_size` 参与布局更新，`text_align` 控制文字在标签内的对齐
 
 ## Package 卡片
 
@@ -844,7 +857,7 @@ widget_selector_t *selector = widget_create_selector_title(
 
 widget_tabs_t *tabs = widget_create_tabs(
     get_root_layout(),
-    make_align(0,0,0,0,0.0f,0.0f,0.0f,0.0f),
+    ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
     tabs_size,
     selector
 );
@@ -897,7 +910,7 @@ layout_input_t *input = create_layout_input(
     get_root_layout(),
     320.0f,                     // 宽
     44.0f,                      // 高
-    make_align(3,0,0,0,0.0f,120.0f,0,0),
+    ALIGN_POS_CENTER_X,ALIGN_SIZE_FIXED,
     "",                         // 初始文字
     font,
     get_text_color(TEXT_CONTEXT),
@@ -1000,7 +1013,7 @@ static void on_search_change(const char *text, void *data){
 widget_input_t *search = widget_create_search_input(
     panel,
     0.0f,                       // 宽度，<=0 时取父布局宽度
-    make_align(3,0,2,0,0.0f,52.0f,-32.0f,0.0f),
+    ALIGN_POS_CENTER_X,ALIGN_SIZE(ALIGN_OFFSET,ALIGN_FIXED,-32.0f,0),
     "搜索已安装的软件包",
     on_search_change, NULL,     // 内容变化回调
     NULL, NULL                  // 回车提交回调

@@ -70,7 +70,7 @@ struct layout_input_t{
 
 /* 创建输入框布局；text 可为 NULL，font 必须非 NULL；
  * max_bytes=0 表示不限制文本字节数。 */
-layout_input_t *create_layout_input(void *parent,float w,float h,align_t align,
+layout_input_t *create_layout_input(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,
     const char *text,TTF_Font *font,unsigned color,size_t max_bytes,
     input_callback_func callback,void *data);
 
@@ -184,8 +184,6 @@ typedef struct {
     unsigned anim_from_border;
     unsigned anim_to_color;
     unsigned anim_to_border;
-    unsigned long anim_start;
-    unsigned long caret_time;    /* 最近一次编辑时间，用于闪烁复位 */
     unsigned long click_time;    /* 上一次点击时间，用于双击选词 */
     float click_x;               /* 上一次点击的横坐标 */
 
@@ -212,7 +210,7 @@ typedef struct {
 /* 不读取主题的输入框：尺寸、圆角、字体、颜色和动画时长全部由调用方传入。
  * text 可为 NULL；r<0 表示取高度的一半。
  * 左侧图标和清除按钮用 widget_input_set_icon()/widget_input_set_clear() 配置。 */
-widget_input_t *widget_create_raw_input(void *parent,float w,float h,float r,align_t align,
+widget_input_t *widget_create_raw_input(void *parent,float w,float h,float r,align_pos_t align_pos,align_size_t align_size,
     TTF_Font *font,const char *text,
     unsigned color,unsigned hover_color,unsigned focus_color,
     unsigned border_color,unsigned focus_border_color,
@@ -223,13 +221,13 @@ widget_input_t *widget_create_raw_input(void *parent,float w,float h,float r,ali
 
 /* 读取主题的高度/圆角/字体/配色和动画时长，再调用 raw 版本。
  * width<=0 时使用父布局宽度；placeholder 可以为 NULL。 */
-widget_input_t *widget_create_input(void *parent,float width,align_t align,
+widget_input_t *widget_create_input(void *parent,float width,align_pos_t align_pos,align_size_t align_size,
     const char *placeholder,
     input_change_func change_callback,void *change_data,
     input_callback_func submit_callback,void *submit_data);
 
 /* 搜索框：主题输入框 + 程序化生成的放大镜图标 + 清除按钮。 */
-widget_input_t *widget_create_search_input(void *parent,float width,align_t align,
+widget_input_t *widget_create_search_input(void *parent,float width,align_pos_t align_pos,align_size_t align_size,
     const char *placeholder,
     input_change_func change_callback,void *change_data,
     input_callback_func submit_callback,void *submit_data);
