@@ -108,7 +108,7 @@ pkg-config --cflags sdl3 sdl3-ttf
 ```
 Makefile       构建规则（macOS 用 Homebrew 前缀 + CoreText，Linux 用 pkg-config + fontconfig）
 src/main.c     程序入口与主循环
-src/init.c/.h  主界面侧栏、tabs 和页面创建
+src/init.c/.h  主界面导航项和页面创建
 src/pacman.c   包管理器后端注册表、统一包视图与软件包卡片
 src/pacman.h    package_t、pacman_t 和后端接口
 src/pacman_alpm.c/.h      libalpm 已安装包后端
@@ -117,7 +117,7 @@ src/sdlgui/
   sdlgui.c/.h       窗口、鼠标、绘制、事件循环与高 DPI 处理
   layout.c/.h       布局树、draft、label、list、tab、bbox 与 layout button
   input.c/.h        layout_input 与输入框控件 widget_input
-  widget.c/.h       按钮、开关、选择器、滑块与设置行控件
+  widget.c/.h       按钮、开关、选择器、侧栏、滑块与设置行控件
   theme.c/.h        主题、配色、字体缓存与 TOML 配置
   fontlookup.c/.h   字体族名 -> 字体文件（macOS CoreText / Linux fontconfig）
   sdlgui_i18n.h     本地化入口
@@ -196,7 +196,9 @@ build/         构建产物（已被 .gitignore 忽略）
 默认窗口为 960×640，最小为 640×420。窄窗口中的软件包来源会移到包名下方，
 避免与名称重叠。侧栏通过 `widget_tabs_select()` 即时切换页面。拖动侧栏右边缘
 可调整宽度，剩余内容区至少保留 400 px。顶部按钮可切换到图标模式；再次展开时恢复
-之前的宽度。自定义主题可用 `sidebar.width` 设置首次展开宽度。
+之前的宽度。应用通过 `widget_create_sidebar()` 定义导航项，再给侧栏的 tabs 挂接对应页面。
+侧栏的尺寸和配色由独立的 `[sidebar]` 表配置，`sidebar.width` 设置首次展开宽度。
+`[slider]` 配置列表滚动条。
 
 ## 主题图标
 

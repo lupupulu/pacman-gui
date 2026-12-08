@@ -26,7 +26,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include "sdlgui/sdlgui.h"
-#include "sdlgui/sdlgui_internal.h"
 #include "CDS/input.h"
 #include "widget.h"
 #include "sdlgui/sdlgui_i18n.h"
@@ -871,330 +870,10 @@ static installed_page_t *create_installed_page(void){
     return page;
 }
 
-/* ---- 主窗口侧栏 ---- */
-
-#define SIDEBAR_MIN_WIDTH 148.0f
-#define SIDEBAR_MAX_WIDTH 320.0f
-#define SIDEBAR_COMPACT_WIDTH 52.0f
-#define CONTENT_MIN_WIDTH 400.0f
-#define SIDEBAR_INSET 8.0f
-#define SIDEBAR_HANDLE_WIDTH 7.0f
-#define SIDEBAR_ROW_TOP 64.0f
-#define SIDEBAR_ROW_HEIGHT 38.0f
-#define SIDEBAR_ROW_STEP 42.0f
-
-typedef enum {
-    SIDEBAR_NONE=-1,
-    SIDEBAR_EXPLORE,
-    SIDEBAR_INSTALLED,
-    SIDEBAR_SETTINGS,
-    SIDEBAR_TOGGLE,
-    SIDEBAR_DIVIDER
-}sidebar_target_t;
-
-typedef struct {
-    layout_t l;
-    widget_tabs_t *tabs;
-    draft_text_t *brand;
-    draft_text_t *labels[SIDEBAR_TOGGLE];
-    SDL_Cursor *resize_cursor;
-    float preferred_width;
-    float sidebar_width;
-    float drag_offset;
-    sidebar_target_t hover;
-    sidebar_target_t pressed;
-    unsigned collapsed:1;
-    unsigned compact:1;
-    unsigned owns_press:1;
-}main_view_t;
-
-static main_view_t *main_view=NULL;
-
-static float sidebar_max_width(const main_view_t *view){
-    return SDL_min(SIDEBAR_MAX_WIDTH,view->l.width-CONTENT_MIN_WIDTH);
-}
-
-static void main_view_update(void *p){
-    main_view_t *view=p;
-    layout_update(&view->l);
-    float max_width=sidebar_max_width(view);
-    view->compact=view->collapsed||max_width<SIDEBAR_MIN_WIDTH;
-    view->sidebar_width=view->compact?SDL_min(SIDEBAR_COMPACT_WIDTH,view->l.width):
-        SDL_clamp(view->preferred_width,SIDEBAR_MIN_WIDTH,max_width);
-
-    layout_t *pane=&view->tabs->l;
-    pane->x=view->l.x+view->sidebar_width;
-    pane->y=view->l.y;
-    pane->width=view->l.width-view->sidebar_width;
-    pane->height=view->l.height;
-}
-
-static SDL_FRect sidebar_toggle_box(const main_view_t *view){
-    return (SDL_FRect){
-        .x=view->l.x+view->sidebar_width-(view->compact?42.0f:44.0f),
-        .y=view->l.y+12.0f,
-        .w=32.0f,
-        .h=32.0f
-    };
-}
-
-static SDL_FRect sidebar_row_box(const main_view_t *view,sidebar_target_t item){
-    return (SDL_FRect){
-        .x=view->l.x+SIDEBAR_INSET,
-        .y=view->l.y+SIDEBAR_ROW_TOP+item*SIDEBAR_ROW_STEP,
-        .w=view->sidebar_width-2.0f*SIDEBAR_INSET,
-        .h=SIDEBAR_ROW_HEIGHT
-    };
-}
-
-static void sidebar_fill_round(SDL_FRect box,float radius,unsigned color){
-    draft_rrect_t draft={
-        .x=box.x,.y=box.y,.width=box.w,.height=box.h,.r=radius,.color=color
-    };
-    draft_draw_rrect(&draft);
-}
-
-static void sidebar_draw_text(draft_text_t *label,float x,float center_y,unsigned color){
-    if(label->color!=color){
-        label->color=color;
-        draft_text_clear(label);
-    }
-    label->x=x;
-    label->y=center_y-label->height/2.0f;
-    draft_draw_text(label);
-}
-
-static void sidebar_draw_toggle(const main_view_t *view,SDL_Renderer *target,
-    unsigned hover_color,unsigned text_color){
-    SDL_FRect box=sidebar_toggle_box(view);
-    if(view->hover==SIDEBAR_TOGGLE){
-        sidebar_fill_round(box,5.0f,hover_color);
-    }
-
-    /* 小窗格和朝向箭头共用一个图形，紧凑模式下也能找到展开入口。 */
-    float x=box.x+7.0f;
-    float y=box.y+9.0f;
-    SDL_FRect panel={.x=x,.y=y,.w=18.0f,.h=14.0f};
-    SDL_SetRenderDrawColor(target,(Uint8)(text_color>>24),(Uint8)(text_color>>16),
-        (Uint8)(text_color>>8),(Uint8)text_color);
-    SDL_RenderRect(target,&panel);
-    SDL_RenderLine(target,x+5.0f,y+1.0f,x+5.0f,y+13.0f);
-    float tip=x+(view->compact?14.0f:9.0f);
-    float tail=x+(view->compact?10.0f:13.0f);
-    SDL_FPoint arrow[]={
-        {.x=tail,.y=y+4.0f},{.x=tip,.y=y+7.0f},{.x=tail,.y=y+10.0f}
-    };
-    SDL_RenderLines(target,arrow,3);
-}
-
-static void main_view_draw(void *p){
-    main_view_t *view=p;
-    SDL_Renderer *target=get_renderer();
-    unsigned divider=get_color("color.3");
-    unsigned accent=theme_color_or("input.focus_border",get_color("color.2"));
-    unsigned hover=theme_color_or("sidebar.hover",get_color("button.highlight"));
-    unsigned selected=theme_color_or("sidebar.selected",
-        theme_color_or("selector.selected",get_color("button.confirm")));
-    unsigned text=get_text_color(TEXT_CONTEXT);
-    float seam=view->l.x+view->sidebar_width;
-    fill_box(view->l.x,view->l.y,view->sidebar_width,view->l.height,get_color("color.0"));
-    fill_box(seam-1.0f,view->l.y,1.0f,view->l.height,divider);
-
-    if(!view->compact){
-        sidebar_draw_text(view->brand,view->l.x+16.0f,view->l.y+28.0f,get_text_color(TEXT_TITLE));
-        int resizing=view->hover==SIDEBAR_DIVIDER||view->pressed==SIDEBAR_DIVIDER;
-        unsigned grip=resizing?accent:theme_color_or("sidebar.grip",get_text_color(TEXT_SUBTITLE));
-        float grip_y=view->l.y+view->l.height/2.0f;
-        for(int i=-1;i<=1;i++){
-            fill_box(seam-5.0f,grip_y+i*5.0f,3.0f,2.0f,grip);
-        }
-        if(resizing){
-            fill_box(seam-1.0f,view->l.y,1.0f,view->l.height,accent);
-        }
-    }
-    sidebar_draw_toggle(view,target,hover,
-        sidebar_max_width(view)>=SIDEBAR_MIN_WIDTH?text:get_text_color(TEXT_SUBTITLE));
-
-    static const theme_icon_t icons[]={ICON_PACKAGE,ICON_INSTALLED,ICON_SETTINGS};
-    for(sidebar_target_t item=SIDEBAR_EXPLORE;item<SIDEBAR_TOGGLE;item++){
-        SDL_FRect box=sidebar_row_box(view,item);
-        float center_y=box.y+box.h/2.0f;
-        if(view->tabs->now_page==(size_t)item){
-            sidebar_fill_round(box,5.0f,selected);
-            fill_box(box.x,center_y-8.0f,2.0f,16.0f,accent);
-        }else if(view->hover==item){
-            sidebar_fill_round(box,5.0f,hover);
-        }
-
-        SDL_Texture *icon=get_icon(icons[item]);
-        if(icon!=NULL){
-            SDL_FRect dst={
-                .x=box.x+(view->compact?(box.w-18.0f)/2.0f:12.0f),
-                .y=center_y-9.0f,.w=18.0f,.h=18.0f
-            };
-            SDL_RenderTexture(target,icon,NULL,&dst);
-        }
-        if(!view->compact){
-            sidebar_draw_text(view->labels[item],box.x+40.0f,center_y,text);
-        }
-    }
-}
-
-static int sidebar_contains(const main_view_t *view,SDL_FPoint point){
-    SDL_FRect box={.x=view->l.x,.y=view->l.y,.w=view->sidebar_width,.h=view->l.height};
-    return SDL_PointInRectFloat(&point,&box);
-}
-
-static sidebar_target_t sidebar_hit(const main_view_t *view,SDL_FPoint point){
-    if(!sidebar_contains(view,point)){
-        return SIDEBAR_NONE;
-    }
-    if(!view->compact&&point.x>=view->l.x+view->sidebar_width-SIDEBAR_HANDLE_WIDTH){
-        return SIDEBAR_DIVIDER;
-    }
-    SDL_FRect toggle=sidebar_toggle_box(view);
-    if(sidebar_max_width(view)>=SIDEBAR_MIN_WIDTH&&SDL_PointInRectFloat(&point,&toggle)){
-        return SIDEBAR_TOGGLE;
-    }
-    for(sidebar_target_t item=SIDEBAR_EXPLORE;item<SIDEBAR_TOGGLE;item++){
-        SDL_FRect row=sidebar_row_box(view,item);
-        if(SDL_PointInRectFloat(&point,&row)){
-            return item;
-        }
-    }
-    return SIDEBAR_NONE;
-}
-
-static void sidebar_set_hover(main_view_t *view,sidebar_target_t target){
-    view->hover=target;
-    if(view->resize_cursor==NULL){
-        return;
-    }
-    if(target==SIDEBAR_DIVIDER){
-        if(SDL_GetCursor()!=view->resize_cursor){
-            SDL_SetCursor(view->resize_cursor);
-        }
-    }else if(SDL_GetCursor()==view->resize_cursor){
-        SDL_SetCursor(SDL_GetDefaultCursor());
-    }
-}
-
-static void sidebar_resize(main_view_t *view,float x){
-    float max_width=sidebar_max_width(view);
-    if(max_width>=SIDEBAR_MIN_WIDTH){
-        view->preferred_width=SDL_clamp(SDL_roundf(x-view->l.x+view->drag_offset),
-            SIDEBAR_MIN_WIDTH,max_width);
-        main_view_update(view);
-    }
-}
+static widget_sidebar_t *main_sidebar=NULL;
 
 int init_ui_handle_event(const SDL_Event *event){
-    main_view_t *view=main_view;
-    SDL_Window *window=get_window();
-    if(view==NULL||event==NULL||window==NULL||SDL_GetWindowFromEvent(event)!=window){
-        return 0;
-    }
-
-    if(event->type==SDL_EVENT_WINDOW_FOCUS_LOST){
-        view->owns_press=0;
-        view->pressed=SIDEBAR_NONE;
-        sidebar_set_hover(view,SIDEBAR_NONE);
-    }else if(event->type==SDL_EVENT_WINDOW_MOUSE_LEAVE&&view->pressed!=SIDEBAR_DIVIDER){
-        sidebar_set_hover(view,SIDEBAR_NONE);
-    }else if(event->type==SDL_EVENT_MOUSE_MOTION){
-        if(view->pressed==SIDEBAR_DIVIDER){
-            sidebar_resize(view,event->motion.x);
-            /* 拖住分隔线时，内容区控件不接收悬停。 */
-            set_mouse_pos(SDL_min(event->motion.x,view->l.x+view->sidebar_width-1.0f),event->motion.y);
-            return 1;
-        }
-        sidebar_set_hover(view,sidebar_hit(view,(SDL_FPoint){.x=event->motion.x,.y=event->motion.y}));
-    }else if(event->type==SDL_EVENT_MOUSE_BUTTON_DOWN||event->type==SDL_EVENT_MOUSE_BUTTON_UP){
-        if(event->button.button!=SDL_BUTTON_LEFT){
-            return 0;
-        }
-        SDL_FPoint point={.x=event->button.x,.y=event->button.y};
-        sidebar_target_t target=sidebar_hit(view,point);
-        if(event->type==SDL_EVENT_MOUSE_BUTTON_DOWN&&sidebar_contains(view,point)){
-            set_mouse_pos(point.x,point.y);
-            layout_input_blur();
-            view->owns_press=1;
-            view->pressed=target;
-            sidebar_set_hover(view,target);
-            view->drag_offset=view->l.x+view->sidebar_width-point.x;
-            return 1;
-        }
-        if(event->type==SDL_EVENT_MOUSE_BUTTON_UP&&view->owns_press){
-            sidebar_target_t pressed=view->pressed;
-            view->owns_press=0;
-            view->pressed=SIDEBAR_NONE;
-            set_mouse_pos(point.x,point.y);
-            if(pressed==SIDEBAR_DIVIDER){
-                sidebar_resize(view,point.x);
-            }else if(pressed==target&&target==SIDEBAR_TOGGLE){
-                view->collapsed=!view->collapsed;
-                main_view_update(view);
-            }else if(pressed==target&&target>=SIDEBAR_EXPLORE&&target<SIDEBAR_TOGGLE){
-                widget_tabs_select(view->tabs,(size_t)target);
-            }
-            sidebar_set_hover(view,sidebar_hit(view,point));
-            return 1;
-        }
-    }
-    return 0;
-}
-
-static void main_view_clear(void *p){
-    main_view_t *view=p;
-    sidebar_set_hover(view,SIDEBAR_NONE);
-    if(view->resize_cursor!=NULL){
-        SDL_DestroyCursor(view->resize_cursor);
-    }
-    draft_text_clear(view->brand);
-    free(view->brand);
-    for(size_t i=0;i<SIDEBAR_TOGGLE;i++){
-        draft_text_clear(view->labels[i]);
-        free(view->labels[i]);
-    }
-    main_view=NULL;
-}
-
-static main_view_t *create_main_view(void){
-    main_view_t *view=create_layout(sizeof(*view),get_root_layout(),get_root_w(),get_root_h(),
-        main_view_draw,main_view_update,main_view_clear,NULL,make_align(3,3,1,1,0,0,1,1));
-    if(view==NULL){
-        return NULL;
-    }
-
-    view->tabs=widget_create_tabs(&view->l,make_align_free(),NULL,NULL);
-    view->preferred_width=get_theme_size("sidebar.width");
-    view->hover=SIDEBAR_NONE;
-    view->pressed=SIDEBAR_NONE;
-    view->resize_cursor=SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_EW_RESIZE);
-
-    TTF_Font *title=obtain_font(get_font(TEXT_SUBTITLE),get_text_size(TEXT_SUBTITLE));
-    TTF_Font *font=obtain_font(get_font(TEXT_CONTEXT),get_text_size(TEXT_CONTEXT));
-    if(view->tabs!=NULL&&title!=NULL&&font!=NULL){
-        view->brand=draft_create_text(make_align_free(),title,(char *)_("Software"),
-            SIDEBAR_MIN_WIDTH-62.0f,0.0f,get_text_color(TEXT_TITLE));
-        const char *names[]={_("Explore"),_("Installed"),_("Settings")};
-        size_t i=0;
-        for(;i<SIDEBAR_TOGGLE;i++){
-            view->labels[i]=draft_create_text(make_align_free(),font,(char *)names[i],
-                SIDEBAR_MIN_WIDTH-60.0f,0.0f,get_text_color(TEXT_CONTEXT));
-            if(view->labels[i]==NULL){
-                break;
-            }
-        }
-        if(view->brand!=NULL&&i==SIDEBAR_TOGGLE){
-            main_view_update(view);
-            return view;
-        }
-    }
-
-    layout_detach(&view->l);
-    delete_layout(&view->l);
-    return NULL;
+    return widget_sidebar_handle_event(main_sidebar,event);
 }
 
 int init_ui_begin_refresh_packages(void){
@@ -1242,6 +921,7 @@ void init_ui_stop_threads(void){
 }
 
 void init_ui_quit(void){
+    main_sidebar=NULL;
     packages_page_view=NULL;
     installed_page_view=NULL;
     pacman_quit_all();
@@ -1256,8 +936,15 @@ static void page_apply_header(layout_list_t *list){
 
 int init_ui(void){
     update_root();
-    main_view_t *view=create_main_view();
-    if(view==NULL){
+    const widget_sidebar_item_t navigation[]={
+        {.text=_("Explore"),.icon=ICON_PACKAGE},
+        {.text=_("Installed"),.icon=ICON_INSTALLED},
+        {.text=_("Settings"),.icon=ICON_SETTINGS}
+    };
+    size_t count=sizeof(navigation)/sizeof(navigation[0]);
+    widget_sidebar_t *sidebar=widget_create_sidebar(get_root_layout(),make_align(3,3,1,1,0,0,1,1),
+        400.0f,_("Software"),navigation,count);
+    if(sidebar==NULL){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("Failed to create main tabs"));
         return 0;
     }
@@ -1266,11 +953,12 @@ int init_ui(void){
     installed_page_t *installed_page=create_installed_page();
     layout_rect_t *settings_page=create_layout(sizeof(*settings_page),NULL,0.0f,0.0f,
         settings_page_draw,layout_update,NULL,NULL,make_align_free());
-    layout_t *pages[SIDEBAR_TOGGLE]={
-        [SIDEBAR_EXPLORE]=(layout_t *)packages_page,
-        [SIDEBAR_INSTALLED]=(layout_t *)installed_page,
-        [SIDEBAR_SETTINGS]=(layout_t *)settings_page
+    layout_t *pages[]={
+        (layout_t *)packages_page,
+        (layout_t *)installed_page,
+        (layout_t *)settings_page
     };
+    widget_tabs_t *tabs=sidebar->tabs;
     if(packages_page==NULL||installed_page==NULL||settings_page==NULL){
         goto fail;
     }
@@ -1287,30 +975,30 @@ int init_ui(void){
     page_label(&settings_page->l,_("Managed by your package manager configuration."),182.0f,TEXT_CONTEXT);
     page_label(&settings_page->l,"pacman-gui",236.0f,TEXT_SUBTITLE);
 
-    widget_set_tabs(view->tabs,pages,SIDEBAR_TOGGLE);
-    if(view->tabs->page_count!=SIDEBAR_TOGGLE){
+    widget_set_tabs(tabs,pages,count);
+    if(tabs->page_count!=count){
         goto fail;
     }
-    for(size_t i=0;i<SIDEBAR_TOGGLE;i++){
-        if(view->tabs->pages[i]!=pages[i]){
+    for(size_t i=0;i<count;i++){
+        if(tabs->pages[i]!=pages[i]){
             goto fail;
         }
     }
 
-    main_view=view;
+    main_sidebar=sidebar;
     packages_page_view=packages_page;
     installed_page_view=installed_page;
     update_root();
     return 1;
 
 fail:
-    for(size_t i=0;i<SIDEBAR_TOGGLE;i++){
+    for(size_t i=0;i<count;i++){
         if(pages[i]!=NULL&&pages[i]->parent==NULL){
             delete_layout(pages[i]);
         }
     }
-    layout_detach(&view->l);
-    delete_layout(&view->l);
+    layout_detach(&sidebar->l);
+    delete_layout(&sidebar->l);
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("Failed to create main tabs"));
     return 0;
 }

@@ -23,6 +23,7 @@
 #define SDLGUI_WIDGET_H
 
 #include "layout.h"
+#include "theme.h"
 
 typedef struct {
     layout_t l;
@@ -169,6 +170,46 @@ void widget_set_tabs(widget_tabs_t *tabs,void *l,size_t n);
 void widget_set_tab(widget_tabs_t *tabs,void *l,size_t index);
 /* 程序化切换到第 index 页；有 selector 时同步其选中状态。 */
 void widget_tabs_select(widget_tabs_t *tabs,size_t index);
+
+
+typedef struct {
+    const char *text;
+    theme_icon_t icon;
+}widget_sidebar_item_t;
+
+typedef struct {
+    theme_icon_t icon;
+    draft_text_t *label;
+}widget_sidebar_entry_t;
+
+typedef struct widget_sidebar_t {
+    layout_t l;
+    widget_tabs_t *tabs;  /* 侧栏拥有的页面容器 */
+    /* 内部绘制与交互状态 */
+    draft_text_t *brand;
+    widget_sidebar_entry_t *items;
+    size_t count;
+    SDL_Cursor *resize_cursor;
+    float content_min_width;
+    float preferred_width;
+    float sidebar_width;
+    float drag_offset;
+    size_t hover;
+    size_t pressed;
+    unsigned collapsed:1;
+    unsigned compact:1;
+    unsigned owns_press:1;
+}widget_sidebar_t;
+
+/* 创建左侧导航和右侧页面容器。控件首成员为 layout_t，归 parent 管理。
+ * 控件会复制标题和导航项；content_min_width 为右侧内容区的最小宽度。
+ * 首次展开宽度和导航配色读取主题的 [sidebar] 表。 */
+widget_sidebar_t *widget_create_sidebar(layout_t *parent,align_t align,float content_min_width,
+    const char *title,const widget_sidebar_item_t *items,size_t count);
+/* tabs 归侧栏管理。用 widget_set_tabs() 按导航项的对应顺序设置页面。 */
+widget_tabs_t *widget_sidebar_get_tabs(widget_sidebar_t *sidebar);
+/* 在 sdlgui_handle_event() 之前调用，消费事件时返回 1。 */
+int widget_sidebar_handle_event(widget_sidebar_t *sidebar,const SDL_Event *event);
 
 
 /* offset 是内容滚动偏移（逻辑像素），不是相对增量 */
