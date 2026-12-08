@@ -1,0 +1,73 @@
+ifndef PACMAN_TEST_RULES
+# 从 tests/ 或使用 -f 调用时，交给项目入口统一配置 SDLGUI 的构建。
+PROJECT_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
+.DEFAULT_GOAL := test
+
+.PHONY: test test-input benchmark benchmark-build
+test test-input benchmark benchmark-build:
+	$(MAKE) -C "$(PROJECT_ROOT)" $@
+else
+
+.PHONY: test test-input benchmark benchmark-build
+
+# 测试复用应用使用的 SDLGUI 对象、编译参数和嵌入资源。
+TEST_SDLGUI_OBJS := $(filter build/obj/sdlgui/% build/obj/CDS/%,$(OBJS)) $(FONT_OBJ) $(LOST_ICON_OBJ)
+TEST_INPUT      := build/input-test
+TEST_INPUT_SRC  := tests/input_test.c
+TEST_INPUT_OBJ  := build/obj/input_test.o
+
+$(TEST_INPUT_OBJ): $(TEST_INPUT_SRC)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(TEST_INPUT): $(TEST_INPUT_OBJ) $(TEST_SDLGUI_OBJS)
+	@mkdir -p $(dir $@)
+	$(CC) $(TEST_INPUT_OBJ) $(TEST_SDLGUI_OBJS) -o $@ $(LDFLAGS) $(LDLIBS)
+
+test-input: $(TEST_INPUT)
+	./$(TEST_INPUT)
+
+# 性能基准的 GTK/Qt 依赖仅在显式构建相应程序时检查。
+BENCH_DIR := tests/benchmark
+BENCH_COMMON := $(BENCH_DIR)/common.h
+BENCHMARKS := build/bench-sdlgui build/bench-gtk4 build/bench-qt6
+BENCH_DEPS := $(BENCHMARKS:build/%=build/obj/%.d)
+
+build/obj/bench-sdlgui.o: $(BENCH_DIR)/sdlgui.c $(BENCH_COMMON)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+build/bench-sdlgui: build/obj/bench-sdlgui.o $(TEST_SDLGUI_OBJS)
+	$(CC) $^ -o $@ $(LDFLAGS) $(LDLIBS)
+
+build/obj/bench-gtk4.o: $(BENCH_DIR)/gtk4.c $(BENCH_COMMON)
+	@$(PKGCONF) --exists gtk4 || { echo "benchmark requires gtk4 development files"; exit 1; }
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $$($(PKGCONF) --cflags gtk4) -c $< -o $@
+
+build/bench-gtk4: build/obj/bench-gtk4.o
+	$(CC) $^ -o $@ $(LDFLAGS) $$($(PKGCONF) --libs gtk4)
+
+build/obj/bench-qt6.o: $(BENCH_DIR)/qt6.cpp $(BENCH_COMMON)
+	@$(PKGCONF) --exists Qt6Widgets || { echo "benchmark requires Qt6Widgets development files"; exit 1; }
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -std=c++17 -Wall -Wextra -fPIC -g -MMD -MP \
+		$(filter -O% -flto -fsanitize=%,$(CFLAGS)) $$($(PKGCONF) --cflags Qt6Widgets) -c $< -o $@
+
+build/bench-qt6: build/obj/bench-qt6.o
+	$(CXX) $^ -o $@ $(LDFLAGS) $$($(PKGCONF) --libs Qt6Widgets)
+
+benchmark-build: $(BENCHMARKS)
+
+BENCH_ARGS ?=
+
+benchmark: benchmark-build
+	$(PYTHON) $(BENCH_DIR)/run.py $(BENCH_ARGS)
+
+# 输入框程序是交互测试，只构建。离屏基准可以自动运行到结束。
+test: $(TEST_INPUT) benchmark-build
+	$(PYTHON) $(BENCH_DIR)/run.py --memory $(BENCH_ARGS)
+
+-include $(TEST_INPUT_OBJ:.o=.d) $(BENCH_DEPS)
+
+endif

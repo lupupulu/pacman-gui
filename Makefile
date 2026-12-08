@@ -5,7 +5,9 @@
 #    make debug  带 ASan/UBSan 与调试信息编译
 #    make app    （macOS）生成 build/pacman-gui.app
 #    make compdb 生成 compile_commands.json（VS Code / clangd 用）
+#    make test  构建测试并比较 GUI 内存占用
 #    make test-input 编译并运行输入框测试程序
+#    make benchmark  比较 SDLGUI、GTK 4 与 Qt 6 Widgets 的离屏绘制
 #    make OPT=-O3 LTO=1  开启链接时优化（也支持 -Os/-O2）
 #    make clean  清理构建产物
 #    make font   重新生成 build/pacman_pixel_font.c
@@ -162,7 +164,7 @@ CFLAGS  += -O0 -g3 -fsanitize=address,undefined
 LDFLAGS += -fsanitize=address,undefined
 endif
 
-.PHONY: all run debug clean font locale app run-app compdb test-input
+.PHONY: all run debug clean font locale app run-app compdb
 
 all: $(TARGET) $(LOCALE_MOS)
 
@@ -175,23 +177,6 @@ locale: $(LOCALE_MOS)
 build/locale/%/LC_MESSAGES/pacman-gui.mo: po/%.po
 	@mkdir -p $(dir $@)
 	$(MSGFMT) --check --check-format -o $@ $<
-
-# 输入框测试程序：不包含 src/main.o，使用自己的 main
-TEST_INPUT      := build/input-test
-TEST_INPUT_SRC  := tests/input_test.c
-TEST_INPUT_OBJ  := build/obj/input_test.o
-TEST_INPUT_OBJS := $(filter-out build/obj/main.o,$(OBJS))
-
-$(TEST_INPUT_OBJ): $(TEST_INPUT_SRC)
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -c $< -o $@
-
-$(TEST_INPUT): $(TEST_INPUT_OBJ) $(TEST_INPUT_OBJS)
-	@mkdir -p $(dir $@)
-	$(CC) $(TEST_INPUT_OBJ) $(TEST_INPUT_OBJS) -o $@ $(LDFLAGS) $(LDLIBS)
-
-test-input: $(TEST_INPUT)
-	./$(TEST_INPUT)
 
 build/obj/%.o: $(SRCDIR)/%.c
 	@mkdir -p $(dir $@) $(COMPDB_DIR)
@@ -280,5 +265,8 @@ app run-app:
 	@echo "make $@: 该目标只在 macOS 上可用" >&2
 	@false
 endif
+
+PACMAN_TEST_RULES := 1
+include tests/Makefile
 
 -include $(DEPS)

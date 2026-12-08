@@ -69,7 +69,8 @@ make
 make run                 # 编译并运行
 make debug               # ASan/UBSan 调试版本
 make OPT=-O3 LTO=1       # 优化 + LTO
-make test-input          # 输入框测试程序
+make test                # SDLGUI、GTK 4、Qt 6 的离屏内存基准
+make test-input          # 交互式输入框测试
 make locale              # 只编译 po/*.po 翻译
 make app                 # macOS 应用包
 make clean

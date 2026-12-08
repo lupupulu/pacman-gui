@@ -73,6 +73,50 @@ Dock 图标、菜单栏名称和高分屏支持都来自这个包；直接运行
 `install_name_tool` 把依赖的 `.dylib` 放进 `Contents/Frameworks/` 并改写
 install name，然后做正式签名/公证。
 
+## GUI 性能基准
+
+`make test` 使用 `tests/Makefile` 构建输入框测试程序和三套 GUI 基准，并自动输出
+SDLGUI、GTK 4 和 Qt 6 Widgets 的内存对比。交互式输入测试仍可用 `make test-input` 启动。
+`make benchmark` 同时输出耗时与内存。GTK 与 Qt 开发包通过
+`pkg-config` 的 `gtk4` 和 `Qt6Widgets` 模块查找，Qt 还需要 C++17 编译器。
+GTK 需要显示服务来创建隐藏窗口，Linux 可以在桌面会话或 Xvfb 中运行。
+
+```sh
+make test
+make -C tests
+GDK_BACKEND=x11 xvfb-run -a make test
+make test BENCH_ARGS='--rows 100 1000 5000 10000 --frames 90 --repeats 5'
+
+make benchmark-build
+python3 tests/benchmark/run.py --memory --memory-metric uss
+python3 tests/benchmark/run.py --rows 100 1000 5000 10000 --frames 90 --repeats 5 --json
+```
+
+三套程序都在 800×480 的视口内滚动相同的非虚拟化列表。每行高 40 px，包含一个
+文字标签和一个按钮。滚动从列表中段开始，每帧移动 17 px。基准先校验滚动前后的
+像素，再预热 24 帧。SDLGUI 使用 SDL 软件渲染器，GTK 使用 Cairo 绘制快照，
+Qt Widgets 渲染到 QImage。三者均同步绘制到内存，测量范围不包含窗口合成和 VSync。
+
+每轮使用独立进程，在空视口、建表、首帧、滚动和销毁列表行后取样。
+滚动耗时只测连续移动，随后再访问全列表中均匀分布的 48 个位置，并取滚动后的内存。
+内存表的 `Growth` 是同一进程的滚动后读数减去空视口读数，可用于估算列表增量开销。
+保留空视口时测得的 `Cleared` 包括框架缓存和分配器尚未归还的内存。
+
+Linux 从 `/proc/self/smaps_rollup` 读取 RSS、PSS 和 USS。PSS 按共享比例分摊驻留页，
+USS 是私有干净页与私有脏页之和。表格优先显示 PSS，缺少时使用 RSS。
+可用 `--memory-metric` 切换，`--json` 保留所有阶段、匿名 PSS 和逐轮数据。
+峰值 RSS 取系统高水位和各阶段 RSS 的最大值。macOS 报告 RSS。
+[Linux 内核的进程内存指标说明](https://docs.kernel.org/filesystems/proc.html)
+
+报告轮换工具包的执行顺序，表格取各轮指标的中位数。耗时表给出从初始化到空视口
+首次绘制、建表、首个列表画面以及连续滚动单帧的 P50、P95。评估首次出现列表的
+耗时，可以合看初始化、建表和首个列表画面三段。
+
+结果适用于这组完整控件和 CPU 绘制路径。GPU 运行、GTK/Qt 的模型视图列表、
+SDLGUI 实际包卡片和后端搜索属于不同工作负载。
+[GTK 渲染接口](https://docs.gtk.org/gsk4/method.RenderNode.draw.html) ·
+[Qt Widgets 渲染接口](https://doc.qt.io/qt-6/qwidget.html#render)
+
 ## VS Code / clangd
 
 VS Code 的 C/C++ 扩展不会读取 Makefile 里的 `-I`，所以终端能编译时，
