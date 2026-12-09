@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """生成默认的开关旋钮 PNG：64×64 白色抗锯齿圆。
 
-旋钮图标作为主题资源在运行时加载，不嵌入可执行文件。
+旋钮图标作为主题资源在运行时加载，不嵌入可执行文件；默认主题直接读取 knob.svg。
 
 用法：
     python3 tools/gen_switch_icon.py --png assets/default/icon/knob.png

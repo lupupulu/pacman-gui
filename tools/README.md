@@ -85,14 +85,15 @@ python3 tools/gen_ascii_font.py
 
 ## `make_icon.py`
 
-生成 `assets/icon.png`（256×256）、`assets/icon-64.png`（窗口图标）和
-`assets/icon-1024.png`（macOS `.icns` 母版）。需要 Pillow：
+生成 `assets/icon.png`（256×256）、`assets/icon-64.png`（兼容旧窗口图标）和
+`assets/icon-1024.png`（macOS `.icns` 母版）。需要 `rsvg-convert`：
 
 ```sh
 python3 tools/make_icon.py
 ```
 
-先按 4 倍尺寸绘制再缩小，做超采样抗锯齿。
+先按 4 倍尺寸绘制再缩小，做超采样抗锯齿。运行时窗口图标已经由 SDL3_image
+直接读取 `assets/icon.svg`，不再依赖 `icon-64.png`。
 
 ## `make_icns.sh`
 
@@ -121,17 +122,16 @@ make compdb
 python3 tools/gen_lost_icon.py -o build/lost_icon.c
 ```
 
-加 `--png` 可以同时输出一份 PNG 副本；默认主题现在以
-`assets/default/icon/lost.svg` 为源、通过 `render_icons.sh` 生成 PNG，
-一般不需要再用这个参数覆盖它。
+加 `--png` 可以同时输出一份 PNG 副本；默认主题运行时优先直接加载
+`assets/default/icon/lost.svg`，一般不需要再用这个参数覆盖它。
 
-生成的数据由 `src/sdlgui_theme.c` 通过 `SDL_CreateSurfaceFrom()` 直接使用，
-运行时不需要外部图标文件。
+生成的数据由 `src/sdlgui/theme.c` 通过 `SDL_CreateSurfaceFrom()` 直接使用，
+作为没有外部主题图标时的最终回退。
 
 ## `gen_switch_icon.py`
 
 旧脚本：生成一个独立的 64×64 白色抗锯齿圆 PNG。默认主题的旋钮现在以
-`assets/default/icon/knob.svg` 为源，由 `render_icons.sh` 渲染。
+`assets/default/icon/knob.svg` 为源，由 SDL3_image 在运行时直接加载。
 
 ```sh
 python3 tools/gen_switch_icon.py --png /tmp/knob.png
@@ -139,8 +139,8 @@ python3 tools/gen_switch_icon.py --png /tmp/knob.png
 
 ## `render_icons.sh`
 
-默认主题图标以 `assets/default/icon/*.svg` 为源文件，运行时使用同名 64×64 PNG。
-修改 SVG 后重新渲染：
+默认主题图标以 `assets/default/icon/*.svg` 为源文件，运行时由 SDL3_image
+直接加载。此脚本只在需要同名 PNG 兼容回退时使用：
 
 ```sh
 sh tools/render_icons.sh

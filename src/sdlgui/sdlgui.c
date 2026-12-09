@@ -21,6 +21,7 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
+#include <SDL3_image/SDL_image.h>
 #include "sdlgui.h"
 #include "layout.h"
 #include "input.h"
@@ -481,7 +482,7 @@ void sdlgui_init(const char *title,int width,int height,const char *iconpath,con
     if(iconpath!=NULL){
         /* macOS 上窗口图标无效，但开发时其他平台仍然需要 */
         char *resolved=resolve_asset_path(iconpath);
-        SDL_Surface *icon=SDL_LoadSurface(resolved!=NULL?resolved:iconpath);
+        SDL_Surface *icon=IMG_Load(resolved!=NULL?resolved:iconpath);
         free(resolved);
         if(!icon){
             SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,_("Icon load failed: %s"),SDL_GetError());

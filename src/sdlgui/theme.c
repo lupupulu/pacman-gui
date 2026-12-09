@@ -21,6 +21,7 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
+#include <SDL3_image/SDL_image.h>
 #include <stdlib.h>
 #include <string.h>
 #include <float.h>
@@ -60,8 +61,6 @@ typedef struct {
     confc_array_t *text_sizes;   /* 借用主配置的字号数组 */
 
     char *icon_path;
-    SDL_Texture **icons;
-    size_t icon_size;
 }theme_t;
 
 static theme_t theme;
@@ -136,6 +135,7 @@ static const theme_number_rule_t theme_number_rules[]={
     {.key="selector.item_width",.legacy_key="selector_item_width",.fallback=80.0,.kind=THEME_SIZE},
     {.key="selector.rrect",.legacy_key=NULL,.fallback=3.0,.kind=THEME_RADIUS},
     {.key="sidebar.width",.legacy_key=NULL,.fallback=192.0,.kind=THEME_SIZE},
+    {.key="sidebar.animation_time",.legacy_key=NULL,.fallback=180.0,.kind=THEME_TIME},
     {.key="slider.width",.legacy_key="slider_width",.fallback=6.0,.kind=THEME_SIZE},
     {.key="slider.least_height",.legacy_key="slider_least_height",.fallback=32.0,.kind=THEME_NONNEGATIVE_SIZE},
     {.key="slider.animation_time",.legacy_key="slider_animation_time",.fallback=200.0,.kind=THEME_TIME},
@@ -153,32 +153,11 @@ extern const size_t pacman_lost_icon_len;
 extern const int pacman_lost_icon_w;
 extern const int pacman_lost_icon_h;
 
-typedef struct {
-    char *name;          /* 规则名；icon_rules 按 name 升序排列 */
-    unsigned long index;
-}icon_pair_t;
-
-static const icon_pair_t icon_default_rules[]={
-    {.name="lost",.index=ICON_LOST},
-    {.name="knob",.index=ICON_KNOB},
-    {.name="settings",.index=ICON_SETTINGS},
-    {.name="package",.index=ICON_PACKAGE},
-    {.name="installed",.index=ICON_INSTALLED},
-    {.name="install",.index=ICON_INSTALL},
-    {.name="update",.index=ICON_UPDATE},
-    {.name="delete",.index=ICON_DELETE},
-    {.name="warning",.index=ICON_WARNING}
-};
-
-static darray_t(icon_pair_t) icon_rules;
-static size_t icon_index_max=0;       /* 下一个可分配的图标下标 */
 static SDL_Texture *builtin_lost_texture=NULL;
 
 static void theme_free(theme_t *th);
 static void release_font_cache(void);
-static void release_icon_rules(void);
-static void theme_load_icons(void);
-static int theme_ensure_icon_slots(void);
+static void release_icon_cache(void);
 static int theme_create_builtin_lost(void);
 
 /* 复制字符串；源为 NULL 时返回 NULL */
@@ -240,34 +219,6 @@ static char *theme_dirname(const char *path){
     return dir;
 }
 
-/* 图标名补 .png 后缀；已经带 .png（大小写不敏感）就不重复添加 */
-static int theme_ends_with_png(const char *name){
-    size_t size=strlen(name);
-    if(size<4){
-        return 0;
-    }
-    return name[size-4]=='.' &&
-           (name[size-3]=='p'||name[size-3]=='P') &&
-           (name[size-2]=='n'||name[size-2]=='N') &&
-           (name[size-1]=='g'||name[size-1]=='G');
-}
-
-static char *theme_icon_filename(const char *name){
-    if(name==NULL||name[0]=='\0'){
-        return NULL;
-    }
-    if(theme_ends_with_png(name)){
-        return theme_dup_string(name);
-    }
-    size_t size=strlen(name);
-    char *filename=malloc(size+sizeof(".png"));
-    if(filename!=NULL){
-        memcpy(filename,name,size);
-        memcpy(filename+size,".png",sizeof(".png"));
-    }
-    return filename;
-}
-
 /* 按指定像素尺寸打开内嵌字体，失败返回 NULL */
 static TTF_Font *create_embedded_font(float ptsize){
     if(!TTF_WasInit()){
@@ -300,21 +251,11 @@ int theme_load_default_font(void){
     return 1;
 }
 
-/* 统一的主题初始化：字体 + icon_default_rules。
- * 调用前 renderer 必须已经创建；icon_rules 会先清空再按默认规则建立。 */
+/* 统一的主题初始化：字体 + 内置占位图标。
+ * 调用前 renderer 必须已经创建。 */
 int theme_init(void){
+    release_icon_cache();
     theme_free(&theme);
-    release_icon_rules();
-    icon_index_max=0;
-
-    for(size_t i=0;i<sizeof(icon_default_rules)/sizeof(icon_default_rules[0]);i++){
-        if(add_icon_rule(icon_default_rules[i].name,(long)icon_default_rules[i].index)<0){
-            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                         _("theme_init: failed to add default icon rule %s"),
-                         icon_default_rules[i].name);
-            return 0;
-        }
-    }
 
     if(!theme_load_default_font()){
         return 0;
@@ -357,13 +298,7 @@ static void theme_free(theme_t *th){
     for(size_t i=0;i<th->font_size;i++){
         free(th->fonts[i]);
     }
-    for(size_t i=0;i<th->icon_size;i++){
-        if(th->icons[i]!=NULL){
-            SDL_DestroyTexture(th->icons[i]);
-        }
-    }
     free(th->fonts);
-    free(th->icons);
     free(th->icon_path);
     *th=(theme_t){0};
 }
@@ -680,18 +615,10 @@ void theme_set(const char *path,const char *file){
         goto fail;
     }
 
-    size_t icon_count=icon_index_max>0?icon_index_max:1;
-    tmp.icons=calloc(icon_count,sizeof(*tmp.icons));
-    if(tmp.icons==NULL){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("theme_set: failed to allocate icon slots"));
-        goto fail;
-    }
-    tmp.icon_size=icon_count;
-
     free(dir);
+    release_icon_cache();
     theme_free(&theme);
     theme=tmp;
-    theme_load_icons();
     sdlgui_i18n_init();
     theme_select_system();
 
@@ -841,7 +768,7 @@ float get_text_size(theme_text_t index){
 }
 
 /* lost 图标是占位图，统一乘上当前文字色，深色/浅色主题都能看清。
- * 主题自带的 lost.png 也走这里；其他图标保持原色。 */
+ * 主题自带的 lost.svg/lost.png 也走这里；其他图标保持原色。 */
 static void theme_tint_icon(SDL_Texture *texture){
     if(texture==NULL){
         return;
@@ -854,35 +781,9 @@ static void theme_tint_icon(SDL_Texture *texture){
     SDL_SetTextureAlphaMod(texture,(Uint8)(color&0xFF));
 }
 
-SDL_Texture *get_icon(theme_icon_t index){
-    size_t slot=(size_t)index;
-    if(theme.name!=NULL&&theme.icons!=NULL&&slot<theme.icon_size&&theme.icons[slot]!=NULL){
-        if(index!=ICON_KNOB){
-            theme_tint_icon(theme.icons[slot]);
-        }
-        return theme.icons[slot];
-    }
-
-    /* 旋钮只从主题加载，不提供内置或 lost 回退 */
-    if(index==ICON_KNOB){
-        return NULL;
-    }
-
-    /* 外部主题可能自己带了 lost.png，缺失的图标先回退到它 */
-    if(theme.name!=NULL&&theme.icons!=NULL&&(size_t)ICON_LOST<theme.icon_size&&
-       theme.icons[ICON_LOST]!=NULL){
-        theme_tint_icon(theme.icons[ICON_LOST]);
-        return theme.icons[ICON_LOST];
-    }
-
-    /* 内置主题，或外部主题缺少该图标：回退到编译期内嵌的问号 */
-    theme_tint_icon(builtin_lost_texture);
-    return builtin_lost_texture;
-}
-
 void theme_quit(void){
+    release_icon_cache();
     theme_free(&theme);
-    release_icon_rules();
     if(builtin_lost_texture!=NULL){
         SDL_DestroyTexture(builtin_lost_texture);
         builtin_lost_texture=NULL;
@@ -1141,14 +1042,6 @@ TTF_Font *obtain_font(const char *name,float ptsize){
 
 /* ---- 图标 ---- */
 
-static void release_icon_rules(void){
-    for(size_t i=0;i<icon_rules.size;i++){
-        free(icon_rules.arr[i].name);
-    }
-    da_clear(&icon_rules);
-    icon_index_max=0;
-}
-
 /* 内置 lost 图标的 RGBA 数据 -> surface；数据是静态的，surface 不拥有像素 */
 static SDL_Surface *theme_builtin_lost_surface(void){
     if(pacman_lost_icon_w<=0||pacman_lost_icon_h<=0){
@@ -1173,7 +1066,7 @@ static SDL_Texture *theme_texture_from_surface(SDL_Surface *surface){
 
     SDL_Renderer *icon_renderer=get_renderer();
     if(icon_renderer==NULL){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("load_icon: renderer is not available"));
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("obtain_icon: renderer is not available"));
         SDL_DestroySurface(surface);
         return NULL;
     }
@@ -1182,221 +1075,269 @@ static SDL_Texture *theme_texture_from_surface(SDL_Surface *surface){
     SDL_DestroySurface(surface);
     if(texture==NULL){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     _("load_icon: SDL_CreateTextureFromSurface failed: %s"),SDL_GetError());
+                     _("obtain_icon: SDL_CreateTextureFromSurface failed: %s"),SDL_GetError());
         return NULL;
     }
-    SDL_SetTextureScaleMode(texture,SDL_SCALEMODE_NEAREST);
+    /* SVG/PNG 主题图标会缩放到不同控件尺寸，线性采样避免最近邻闪烁。 */
+    SDL_SetTextureScaleMode(texture,SDL_SCALEMODE_LINEAR);
     SDL_SetTextureBlendMode(texture,SDL_BLENDMODE_BLEND);
     return texture;
-}
-
-SDL_Texture *load_icon(const char *path,const char *name){
-    char *filename=theme_icon_filename(name);
-    if(filename==NULL){
-        return NULL;
-    }
-
-    SDL_Surface *surface=NULL;
-    if(path==NULL){
-        /* 内置主题没有图标目录，只有编译期嵌入的 lost */
-        if(SDL_strcasecmp(filename,"lost.png")==0){
-            surface=theme_builtin_lost_surface();
-        }else{
-            SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
-                         _("load_icon: no built-in icon named %s"),filename);
-        }
-        free(filename);
-    }else{
-        char *file=theme_join_path(path,filename);
-        free(filename);
-        if(file!=NULL){
-            surface=SDL_LoadSurface(file);
-            if(surface==NULL){
-                SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
-                             _("load_icon: cannot load %s: %s"),file,SDL_GetError());
-            }
-            free(file);
-        }
-    }
-
-    return theme_texture_from_surface(surface);
 }
 
 static int theme_create_builtin_lost(void){
     if(builtin_lost_texture!=NULL){
         return 1;
     }
-    builtin_lost_texture=load_icon(NULL,"lost");
+    builtin_lost_texture=theme_texture_from_surface(theme_builtin_lost_surface());
     if(builtin_lost_texture==NULL){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      _("theme_init: failed to create the built-in lost icon"));
         return 0;
     }
+    SDL_SetTextureScaleMode(builtin_lost_texture,SDL_SCALEMODE_NEAREST);
     return 1;
 }
 
-/* 主题加载后新增规则时，按需扩大纹理槽数组 */
-static int theme_ensure_icon_slots(void){
-    if(theme.name==NULL){
-        return 1;   /* 内置主题直接用 builtin_lost_texture */
-    }
-    if(icon_index_max<=theme.icon_size){
-        return 1;
-    }
+typedef struct {
+    char *file;
+    float size;          /* 逻辑边长，缓存键 */
+    char *path;          /* 实际加载的 SVG/PNG；回退到 lost 时为 NULL */
+    SDL_Texture *texture;
+    unsigned owns_texture:1;
+}icon_pair_t;
 
-    size_t count=icon_index_max;
-    SDL_Texture **grown=realloc(theme.icons,count*sizeof(*grown));
-    if(grown==NULL){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("theme: failed to grow icon slots"));
-        return 0;
-    }
-    for(size_t i=theme.icon_size;i<count;i++){
-        grown[i]=NULL;
-    }
-    theme.icons=grown;
-    theme.icon_size=count;
-    return 1;
-}
+static darray_t(icon_pair_t) icon_cache;
 
-/* 按规则名加载还没有纹理的槽；同名别名共享同一个 slot */
-static void theme_load_icons(void){
-    if(theme.name==NULL||theme.icon_path==NULL||theme.icons==NULL){
-        return;
+static int icon_pair_cmp(const icon_pair_t *a,const icon_pair_t *b){
+    int file_cmp=strcmp(a->file,b->file);
+    if(file_cmp!=0){
+        return file_cmp;
     }
-
-    SDL_PathInfo info;
-    if(!SDL_GetPathInfo(theme.icon_path,&info)||info.type!=SDL_PATHTYPE_DIRECTORY){
-        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                    _("theme: icon directory %s not found; using built-in icons"),
-                    theme.icon_path);
-        return;
-    }
-
-    for(size_t i=0;i<icon_rules.size;i++){
-        size_t slot=(size_t)icon_rules.arr[i].index;
-        if(slot>=theme.icon_size||theme.icons[slot]!=NULL){
-            continue;
-        }
-        theme.icons[slot]=load_icon(theme.icon_path,icon_rules.arr[i].name);
-    }
-}
-
-static size_t icon_rule_lower_bound(const char *name){
-    size_t low=0;
-    size_t high=icon_rules.size;
-    while(low<high){
-        size_t mid=low+(high-low)/2;
-        if(strcmp(icon_rules.arr[mid].name,name)<0){
-            low=mid+1;
-        }else{
-            high=mid;
-        }
-    }
-    return low;
-}
-
-/* 规则名必须能安全地当作标识符/文件名：
- * 只允许 A-Z a-z 0-9 和 '_'，且首字符不能是数字。 */
-static int icon_rule_name_valid(const char *name){
-    if(name==NULL||name[0]=='\0'){
-        return 0;
-    }
-
-    unsigned char first=(unsigned char)name[0];
-    if(!((first>='A'&&first<='Z')||(first>='a'&&first<='z')||first=='_')){
-        return 0;
-    }
-
-    for(const char *p=name;*p!='\0';p++){
-        unsigned char c=(unsigned char)*p;
-        if(!((c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='_')){
-            return 0;
-        }
-    }
-    return 1;
-}
-
-long add_icon_rule(const char *name,long index){
-    if(!icon_rule_name_valid(name)){
-        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                    _("add_icon_rule: invalid icon name \"%s\""),
-                    name!=NULL?name:"(null)");
+    if(a->size<b->size){
         return -1;
     }
-
-    size_t pos=icon_rule_lower_bound(name);
-    if(pos<icon_rules.size&&strcmp(icon_rules.arr[pos].name,name)==0){
-        return -1;   /* 同名规则已经存在 */
-    }
-
-    size_t old_max=icon_index_max;
-    long assigned=index;
-    if(assigned<0){
-        if(icon_index_max>=(size_t)LONG_MAX){
-            return -1;
-        }
-        assigned=(long)icon_index_max++;
-    }else if((size_t)assigned>=icon_index_max){
-        icon_index_max=(size_t)assigned+1;
-    }
-
-    char *copy=theme_dup_string(name);
-    if(copy==NULL){
-        icon_index_max=old_max;
-        return -1;
-    }
-
-    icon_pair_t pair={.name=copy,.index=(theme_icon_t)assigned};
-    if(da_add_loc(sizeof(pair),&icon_rules,&pair,pos)!=0){
-        free(copy);
-        icon_index_max=old_max;
-        return -1;
-    }
-
-    if(theme.name!=NULL&&theme_ensure_icon_slots()){
-        theme_load_icons();
-    }
-    return assigned;
-}
-
-int del_icon_rule(const char *name,theme_icon_t index){
-    if(name==NULL){
+    if(a->size>b->size){
         return 1;
-    }
-
-    size_t pos=icon_rule_lower_bound(name);
-    if(pos>=icon_rules.size||strcmp(icon_rules.arr[pos].name,name)!=0||
-       icon_rules.arr[pos].index!=index){
-        return 1;
-    }
-
-    theme_icon_t removed=icon_rules.arr[pos].index;
-    free(icon_rules.arr[pos].name);
-    da_del(sizeof(icon_pair_t),&icon_rules,pos);
-
-    int used=0;
-    for(size_t i=0;i<icon_rules.size;i++){
-        if(icon_rules.arr[i].index==removed){
-            used=1;
-            break;
-        }
-    }
-    if(!used&&theme.name!=NULL&&theme.icons!=NULL&&(size_t)removed<theme.icon_size){
-        if(theme.icons[(size_t)removed]!=NULL){
-            SDL_DestroyTexture(theme.icons[(size_t)removed]);
-            theme.icons[(size_t)removed]=NULL;
-        }
     }
     return 0;
 }
 
-unsigned long find_icon(const char *name){
-    if(!icon_rule_name_valid(name)){
-        return ICON_LOST;
+/* 缓存按 (file, size) 升序排列，返回第一个不小于 key 的位置 */
+static size_t icon_cache_lower_bound(const icon_pair_t *key){
+    size_t lo=0;
+    size_t hi=icon_cache.size;
+    while(lo<hi){
+        size_t mid=lo+(hi-lo)/2;
+        if(icon_pair_cmp(&icon_cache.arr[mid],key)<0){
+            lo=mid+1;
+        }else{
+            hi=mid;
+        }
     }
-    size_t pos=icon_rule_lower_bound(name);
-    if(pos<icon_rules.size&&strcmp(icon_rules.arr[pos].name,name)==0){
-        return icon_rules.arr[pos].index;
+    return lo;
+}
+
+static icon_pair_t *icon_cache_find(const char *file,float size){
+    icon_pair_t key={.file=(char *)file,.size=size};
+    size_t pos=icon_cache_lower_bound(&key);
+    if(pos<icon_cache.size&&icon_pair_cmp(&icon_cache.arr[pos],&key)==0){
+        return &icon_cache.arr[pos];
     }
-    return ICON_LOST;
+    return NULL;
+}
+
+static int icon_cache_insert(icon_pair_t *entry){
+    icon_pair_t key={.file=entry->file,.size=entry->size};
+    return da_add_loc(sizeof(*entry),&icon_cache,entry,icon_cache_lower_bound(&key));
+}
+
+static void release_icon_cache(void){
+    for(size_t i=0;i<icon_cache.size;i++){
+        icon_pair_t *entry=&icon_cache.arr[i];
+        if(entry->owns_texture&&entry->texture!=NULL){
+            SDL_DestroyTexture(entry->texture);
+        }
+        free(entry->file);
+        free(entry->path);
+    }
+    da_clear(&icon_cache);
+}
+
+static int theme_ends_with(const char *name,const char *extension){
+    size_t name_size=strlen(name);
+    size_t ext_size=strlen(extension);
+    if(name_size<ext_size){
+        return 0;
+    }
+    return SDL_strcasecmp(name+name_size-ext_size,extension)==0;
+}
+
+static char *theme_icon_filename(const char *name,const char *extension){
+    size_t name_size=strlen(name);
+    size_t ext_size=strlen(extension);
+    char *filename=malloc(name_size+ext_size+1);
+    if(filename!=NULL){
+        memcpy(filename,name,name_size);
+        memcpy(filename+name_size,extension,ext_size+1);
+    }
+    return filename;
+}
+
+/* 按请求的物理边长加载图标：SVG 直接按尺寸栅格化，PNG 缩放到同一尺寸。 */
+static SDL_Surface *theme_load_icon_surface(const char *file,int size){
+    if(theme_ends_with(file,".svg")){
+        SDL_IOStream *io=SDL_IOFromFile(file,"rb");
+        if(io==NULL){
+            SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
+                         _("obtain_icon: cannot open %s: %s"),file,SDL_GetError());
+            return NULL;
+        }
+        SDL_Surface *surface=IMG_LoadSizedSVG_IO(io,size,size);
+        SDL_CloseIO(io);
+        if(surface==NULL){
+            SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
+                         _("obtain_icon: cannot load %s: %s"),file,SDL_GetError());
+        }
+        return surface;
+    }
+
+    SDL_Surface *surface=IMG_Load(file);
+    if(surface==NULL){
+        SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
+                     _("obtain_icon: cannot load %s: %s"),file,SDL_GetError());
+        return NULL;
+    }
+    if(surface->w==size&&surface->h==size){
+        return surface;
+    }
+    SDL_Surface *scaled=SDL_ScaleSurface(surface,size,size,SDL_SCALEMODE_LINEAR);
+    SDL_DestroySurface(surface);
+    return scaled;
+}
+
+/* 查找并加载主题图标：无扩展名时 SVG 优先，PNG 作为兼容回退。
+ * 带目录的路径直接使用，否则相对主题的 icon_path 解析。 */
+static SDL_Texture *theme_load_icon(const char *file,int pixel_size,char **path_out){
+    *path_out=NULL;
+    int has_dir=file[0]=='/'||strchr(file,'/')!=NULL;
+    if(!has_dir&&theme.icon_path==NULL){
+        return NULL;
+    }
+
+    int explicit_extension=theme_ends_with(file,".svg")||theme_ends_with(file,".png");
+    const char *extensions[]={".svg",".png"};
+    size_t count=explicit_extension?1:2;
+    for(size_t i=0;i<count;i++){
+        char *filename=explicit_extension?theme_dup_string(file):
+            theme_icon_filename(file,extensions[i]);
+        if(filename==NULL){
+            continue;
+        }
+        char *path=has_dir?filename:theme_join_path(theme.icon_path,filename);
+        if(path!=filename){
+            free(filename);
+        }
+        if(path==NULL){
+            continue;
+        }
+
+        SDL_Surface *surface=theme_load_icon_surface(path,pixel_size);
+        if(surface!=NULL){
+            SDL_Texture *texture=theme_texture_from_surface(surface);
+            if(texture!=NULL){
+                *path_out=path;
+                return texture;
+            }
+        }
+        free(path);
+    }
+    return NULL;
+}
+
+/* 取路径的文件名部分（不含目录），用于识别旋钮图标。 */
+static const char *theme_icon_basename(const char *file){
+    const char *slash=strrchr(file,'/');
+    return slash!=NULL?slash+1:file;
+}
+
+static int theme_icon_file_is_knob(const char *file){
+    const char *base=theme_icon_basename(file);
+    size_t size=strlen(base);
+    if(theme_ends_with(base,".svg")||theme_ends_with(base,".png")){
+        size-=4;
+    }
+    return size==4&&strncmp(base,"knob",4)==0;
+}
+
+/* 除真实旋钮外，主题图标都跟随文字色；旋钮缺失而回退到 lost 时也要着色。 */
+static void theme_tint_obtained_icon(const char *file,const char *path,SDL_Texture *texture){
+    if(texture!=NULL&&(!theme_icon_file_is_knob(file)||path==NULL)){
+        theme_tint_icon(texture);
+    }
+}
+
+SDL_Texture *obtain_icon(const char *file,float size){
+    if(file==NULL||file[0]=='\0'){
+        file="lost";
+    }
+    if(!isfinite(size)||size<=0.0f){
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("obtain_icon: invalid icon size %.1f"),(double)size);
+        return NULL;
+    }
+
+    icon_pair_t *hit=icon_cache_find(file,size);
+    if(hit!=NULL){
+        theme_tint_obtained_icon(file,hit->path,hit->texture);
+        return hit->texture;
+    }
+
+    /* 缓存键用逻辑尺寸；实际栅格化按 Retina 缩放放大 */
+    float pixel_size=SDL_ceilf(size*sdlgui_get_scale());
+    if(pixel_size<1.0f){
+        pixel_size=1.0f;
+    }
+
+    char *path=NULL;
+    SDL_Texture *texture=theme_load_icon(file,(int)pixel_size,&path);
+    unsigned owns_texture=texture!=NULL;
+    if(texture==NULL){
+        if(!theme_create_builtin_lost()){
+            free(path);
+            return NULL;
+        }
+        texture=builtin_lost_texture;
+        if(!theme_icon_file_is_knob(file)){
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                        _("obtain_icon: icon %s not found; using the embedded lost icon"),file);
+        }
+    }
+
+    char *file_copy=theme_dup_string(file);
+    if(file_copy==NULL){
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("obtain_icon: failed to copy icon file"));
+        free(path);
+        if(owns_texture){
+            SDL_DestroyTexture(texture);
+        }
+        return NULL;
+    }
+
+    icon_pair_t entry={
+        .file=file_copy,
+        .size=size,
+        .path=path,
+        .texture=texture,
+        .owns_texture=owns_texture
+    };
+    if(icon_cache_insert(&entry)!=0){
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("obtain_icon: failed to grow the icon cache"));
+        free(entry.file);
+        free(entry.path);
+        if(entry.owns_texture){
+            SDL_DestroyTexture(entry.texture);
+        }
+        return NULL;
+    }
+    theme_tint_obtained_icon(file,entry.path,entry.texture);
+    return texture;
 }

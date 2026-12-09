@@ -1,6 +1,6 @@
 #!/bin/sh
-# 将默认主题的 SVG 图标按 64x64 渲染为同名 PNG。
-# 源 SVG 保留在 assets/default/icon/ 下，PNG 只作为运行时资源。
+# 将默认主题的 SVG 图标按 64x64 导出为同名 PNG。
+# 运行时优先由 SDL3_image 直接加载 SVG，PNG 只作为可选兼容回退。
 set -eu
 cd "$(dirname "$0")/.."
 

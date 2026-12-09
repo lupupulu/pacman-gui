@@ -20,7 +20,7 @@ pacman-gui 是一个使用 C99 和 SDL3 编写的 Arch Linux 包管理器图形�
   - 包操作在后台线程执行，完成后重新枚举注册表并刷新 packages/installed 卡片。
   - 搜索、已安装列表和包操作的线程/注册表生命周期已做隔离。
 - **界面**
-  - SDL3 + SDL3_ttf，支持 Linux 与 macOS。
+  - SDL3 + SDL3_ttf + SDL3_image，支持 Linux 与 macOS，图标直接加载 SVG。
   - 左侧导航即时切换探索、已安装和设置页。拖动右边缘可调整侧栏宽度，点击侧栏顶部按钮可收起或展开。
   - packages 和 installed 页各有防抖搜索框；搜索结果按相关性排序，
     每个后端/子批次完成就先显示，不必等所有管理器结束；搜索页最多保留
@@ -40,7 +40,7 @@ pacman-gui 是一个使用 C99 和 SDL3 编写的 Arch Linux 包管理器图形�
 Arch Linux：
 
 ```sh
-sudo pacman -S --needed base-devel sdl3 sdl3_ttf fontconfig pacman pkgconf python
+sudo pacman -S --needed base-devel sdl3 sdl3_ttf sdl3_image fontconfig pacman pkgconf python
 ```
 
 可选：`gettext`（本地化）、`git`（获取源码）、`yay`/`paru`/`pikaur`
@@ -49,7 +49,7 @@ sudo pacman -S --needed base-devel sdl3 sdl3_ttf fontconfig pacman pkgconf pytho
 macOS：
 
 ```sh
-brew install sdl3 sdl3_ttf pkgconf python gettext
+brew install sdl3 sdl3_ttf sdl3_image pkgconf python gettext
 ```
 
 macOS 不需要 fontconfig；没有 `pkgconf` 时 Makefile 会回退到 Homebrew 前缀下的 include/lib。libalpm 后端只在能读取 `/var/lib/pacman/local` 时启用，Homebrew 后端只在找到 `brew` 时启用。

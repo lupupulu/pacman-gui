@@ -34,6 +34,7 @@ rrect = 3.0
 
 [sidebar]
 width = 192.0 # 侧栏首次展开时的宽度
+animation_time = 500 # 展开/紧凑切换时长，0 表示立即切换
 
 [slider]
 animation_time = 200

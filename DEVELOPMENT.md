@@ -6,7 +6,7 @@
 ## 依赖
 
 - C99 编译器（gcc / clang）
-- SDL3 + SDL3_ttf 开发包
+- SDL3 + SDL3_ttf + SDL3_image 开发包
 - make
 - Python 3.9+（构建时运行 `tools/ttf_to_c.py`，把字体嵌成 C）
 - 字体解析：macOS 用系统 CoreText；Linux 用 fontconfig
@@ -16,13 +16,13 @@
 Arch Linux：
 
 ```sh
-sudo pacman -S sdl3 sdl3_ttf fontconfig pacman
+sudo pacman -S sdl3 sdl3_ttf sdl3_image fontconfig pacman
 ```
 
 macOS（Homebrew）：
 
 ```sh
-brew install sdl3 sdl3_ttf        # 必需
+brew install sdl3 sdl3_ttf sdl3_image # 必需
 brew install pkgconf gettext      # 可选：pkg-config；gettext 用于本地化
 ```
 
@@ -50,7 +50,8 @@ make OPT=-O3 LTO=1
 
 `make` 在 macOS 上没有装 pkg-config 也能工作：Makefile 会退回
 `$(brew --prefix)` 下的 `include/` 和 `lib/`；装了 pkg-config 则自动使用
-`sdl3` 和 `sdl3-ttf`（或 `SDL3_ttf`）模块。Linux 上如果 `pkg-config` 能找到
+`sdl3`、`sdl3-ttf`（或 `SDL3_ttf`）和 `sdl3-image`（或 `SDL3_image`）模块。
+Linux 上如果 `pkg-config` 能找到
 `libalpm`，Makefile 会定义 `HAVE_LIBALPM`、编译 alpm 后端并链接 `-lalpm`；
 找不到时不编译该后端，`pacman.c` 里对应的注册分支也不会生效。
 
@@ -68,7 +69,7 @@ build/pacman-gui.app/Contents/
 Dock 图标、菜单栏名称和高分屏支持都来自这个包；直接运行
 `build/pacman-gui` 时系统仍会给它一个普通窗口，但不会有自定义图标。
 
-这个 `.app` 默认仍然链接 Homebrew 里的 SDL3 / SDL3_ttf / gettext，适合在本机
+这个 `.app` 默认仍然链接 Homebrew 里的 SDL3 / SDL3_ttf / SDL3_image / gettext，适合在本机
 开发和测试。要分发到没有 Homebrew 的机器，需要用 `dylibbundler` 或
 `install_name_tool` 把依赖的 `.dylib` 放进 `Contents/Frameworks/` 并改写
 install name，然后做正式签名/公证。
@@ -144,7 +145,7 @@ make compdb   # 内部会 make clean，然后用 clang -MJ 重建并合并
 也可以直接在终端查看真实参数：
 
 ```sh
-pkg-config --cflags sdl3 sdl3-ttf
+pkg-config --cflags sdl3 sdl3-ttf sdl3-image
 ```
 
 ## 目录结构
@@ -176,17 +177,11 @@ assets/theme.toml            主题名映射（theme 参数 -> 主题目录名�
 assets/default/config.toml   默认主题的共享设置与切片文件映射
 assets/default/light.toml    浅色配色
 assets/default/dark.toml     深色配色
-assets/default/icon/*.svg     默认主题图标源文件
-assets/default/icon/lost.png  默认主题自带的 lost 图标（由 gen_lost_icon.py 生成）
-assets/default/icon/knob.png  默认主题自带的开关旋钮图标（运行时加载，不嵌入）
-assets/default/icon/package.png 安装包图标
-assets/default/icon/installed.png 已安装图标
-assets/default/icon/install.png 安装图标
-assets/default/icon/update.png 更新图标
-assets/default/icon/delete.png 删除图标
-assets/default/icon/settings.png 设置图标
-assets/default/icon/warning.svg   关键包操作前二次确认的警告图标源文件
-assets/default/icon/warning.png   警告图标运行时 PNG
+assets/default/icon/*.svg     默认主题图标源文件，运行时由 SDL3_image 直接加载
+assets/default/icon/*.png     可选 PNG 回退资源
+assets/icon.svg               应用窗口图标，运行时直接加载
+assets/icon.png               桌面/打包用 PNG 图标
+assets/icon-1024.png          macOS ICNS 母版
 tools/         字体、图标、icns 与编译数据库生成脚本
 assets/        主题、字体、图标
 build/         构建产物（已被 .gitignore 忽略）
@@ -235,52 +230,45 @@ build/         构建产物（已被 .gitignore 忽略）
 ## 应用图标与默认布局
 
 应用图标的矢量源文件为 `assets/icon.svg`，使用原创的蓝色软件包和安装箭头。
-安装 `librsvg` 后运行 `python3 tools/make_icon.py`，可重新生成
-`icon.png`（256px）、`icon-64.png`（窗口图标）与 `icon-1024.png`（ICNS 母版）。
+窗口图标由 SDL3_image 在运行时直接加载 SVG；`tools/make_icon.py` 仍可导出
+`icon.png`（256px）、`icon-64.png`（兼容旧窗口图标）与 `icon-1024.png`（ICNS 母版）。
 
 默认界面使用 Breeze 风格的侧栏、固定搜索工具栏和独立滚动列表；
 默认窗口为 960×640，最小为 640×420。窄窗口中的软件包来源会移到包名下方，
 避免与名称重叠。侧栏通过 `widget_tabs_select()` 即时切换页面。拖动侧栏右边缘
 可调整宽度，剩余内容区至少保留 400 px。顶部按钮可切换到图标模式；再次展开时恢复
 之前的宽度。应用通过 `widget_create_sidebar()` 定义导航项，再给侧栏的 tabs 挂接对应页面。
-侧栏的尺寸和配色由独立的 `[sidebar]` 表配置，`sidebar.width` 设置首次展开宽度。
-`[slider]` 配置列表滚动条。
+侧栏的尺寸和配色由独立的 `[sidebar]` 表配置，`sidebar.width` 设置首次展开宽度，
+`sidebar.animation_time` 控制展开/紧凑切换的动画时长。`[slider]` 配置列表滚动条。
 
 ## 主题图标
 
-图标规则和图标目录都由主题层管理：
+图标和字体一样按文件和尺寸缓存：
 
 - 配置根层可选 `icon_path`，相对 `config.toml` 所在目录；不写时默认
-  `<配置目录>/icon`。
-- `load_icon(path,name)` 只负责查找并加载：在 `path` 下找 `name.png`
-  （`name` 已带 `.png` 时不重复添加），返回新纹理；它不修改规则。
-- `theme_init()` 在 `sdlgui_init()` 中调用，负责预热默认字体，并从
-  `icon_default_rules` 初始化 `icon_rules`。`icon_rules` 是按 name 升序排列的
-  动态数组。
-- `find_icon("name")` 找不到或名字非法时返回 `ICON_LOST`；`add_icon_rule(name,-1)`
-  自动分配下标；`del_icon_rule(name,index)` 删除规则并回收不再使用的纹理。
-- 规则名必须匹配 `[A-Za-z_][A-Za-z0-9_]*`：只允许大小写字母、数字和下划线，
-  且数字不能作为首字母。非法名字会被 `add_icon_rule()` 拒绝并记录警告。
-- `get_icon(index)` 对普通图标在主题缺失时回退到 lost；`ICON_KNOB` 例外，
-  缺失时返回 `NULL`，开关控件只绘制轨道。
+  `<配置目录>/icon`。只有不带目录的图标名会相对它解析。
+- `obtain_icon(file,size)` 取图标，`file` 可以是绝对路径、带目录的相对路径或
+  图标名。带目录的路径直接使用，图标名没有扩展名时优先加载 `name.svg`，
+  其次加载 `name.png`；纹理按请求的逻辑边长乘 UI 缩放后栅格化，缓存键是
+  `(file,size)`。返回的纹理由主题缓存管理，主题切换或退出后失效。
+- 找不到或加载失败时直接回退到内嵌 lost 问号，不再查找主题自己的 lost。
+  `theme_init()` 在 `sdlgui_init()` 中调用，负责预热默认字体和这个占位图标。
+- `widget_create_switch()` 按 `"knob"` 取旋钮，侧栏导航项、内联 `\name`
+  标记以及 `widget_create_sidebar()` 的 `.icon` 字段都直接传图标名或文件。
+  不再需要预先注册图标规则或分配下标。
 
 内置主题的 `icon_path` 为 `NULL`，它的 lost 图标是一个 64×64 的白色问号，
 由 `tools/gen_lost_icon.py` 在构建时生成到 `build/lost_icon.c`，和嵌入字体一样
 链接进可执行文件，运行时不需要外部图片。
 
-开关旋钮图标是纯运行时主题资源，规则名是 `knob`，默认文件为
-`assets/default/icon/knob.png`；它不会嵌入可执行文件。主题没有提供旋钮图标时
-开关只绘制轨道，不会回退到内嵌图片或色块。
+开关旋钮图标是纯运行时主题资源，默认文件为 `assets/default/icon/knob.svg`；
+它不会嵌入可执行文件。实际加载的旋钮保持原色，如果主题没有提供旋钮，则回退到
+lost 问号并按文字色着色。其余图标都按当前 `TEXT_CONTEXT` 的文字颜色着色，
+因此浅色和深色配色下都能看清。默认主题提供 `lost`、`knob`、`package`、
+`installed`、`install`、`update`、`delete`、`settings` 和 `warning` 图标。
 
-同一张图也生成了一份 PNG 副本放在 `assets/default/icon/lost.png`，所以默认主题
-会直接读取这个文件。除 `ICON_KNOB` 外，`get_icon()` 会按当前 `TEXT_CONTEXT`
-的文字颜色给图标着色，因此浅色和深色配色下都能看清。外部主题缺少某个
-图标时，会优先回退到主题自己的 `icon/lost.png`，没有才使用内置问号。默认主题
-提供的图标规则包括 `lost`、`knob`、`package`、`installed`、`install`、
-`update`、`delete` 和 `settings`。
-
-默认主题图标的源文件是 `assets/default/icon/*.svg`，运行时读取同名 64×64 PNG。
-修改 SVG 后重新渲染：
+默认主题直接加载 `assets/default/icon/*.svg`，不需要预先渲染 PNG。仓库保留的
+同名 PNG 仅用于兼容旧主题或作为可选回退；确实需要导出时可运行：
 
 ```sh
 sh tools/render_icons.sh
@@ -343,9 +331,10 @@ int on = sw->on;
 
 开关悬停时不会额外高亮，只保留开/关两种轨道颜色。
 
-旋钮使用主题图标 `ICON_KNOB`（默认文件 `assets/default/icon/knob.png`），
-按原图颜色绘制，不再按颜色字段着色。图标默认铺满开关高度，因此圆形边缘与
-开关上下外沿对齐；主题没有提供该图标时 `widget_create_switch()` 返回 NULL。
+旋钮使用主题图标 `knob`（默认文件 `assets/default/icon/knob.svg`），
+通过 `obtain_icon("knob",knob_height)` 取得；按原图颜色绘制，不再按颜色字段
+着色。图标默认铺满开关高度，因此圆形边缘与开关上下外沿对齐；主题没有提供该
+图标时回退到 lost 问号。
 
 旋钮滑动时长由 `switch.animation_time` 控制（默认 150 ms）。
 
@@ -619,8 +608,8 @@ layout_label_t *label = create_layout_label(
 - 内核、驱动、基础库等关键包在 `pkg_add()` / `pkg_available_add()` 时通过
   `pacman_package_is_critical()` 写入 `package_t.need_warning`：第一次点击
   只把按钮文字改成 `\\warning + 原操作`（例如 `\\warning \\install reinstall`），
-  第二次点击才真正启动操作；操作被后端拒绝时按钮恢复原文。图标规则名是
-  `warning`，默认主题提供 `assets/default/icon/warning.png`。
+  第二次点击才真正启动操作；操作被后端拒绝时按钮恢复原文。图标名是
+  `warning`，默认主题提供 `assets/default/icon/warning.svg`。
 - 关键包规则在 `pacman.c` 的 `package_critical_rules[]`，按名字前缀 +
   `-` 边界匹配，包含 `linux*`、`nvidia*`、`xf86-video*`、`mesa*`、
   `amdgpu*`、`dkms*`、`systemd*`、`glibc*`、`gcc-libs*`、`grub*`、
@@ -1088,7 +1077,7 @@ widget_input_t *search = widget_create_search_input(
 ```c
 widget_input_set_text(search, "font");        // 改写内容，光标移到末尾
 widget_input_set_placeholder(search, "搜索");  // 替换占位文字
-widget_input_set_icon(search, get_icon(...)); // 借用的纹理，控件不释放
+widget_input_set_icon(search, obtain_icon("warning", 18.0f)); // 借用的纹理，控件不释放
 widget_input_set_clear(search, 1);            // 启用清除按钮
 widget_input_set_max_bytes(search, 96);       // 0 表示不限制
 widget_input_focus(search);                   // 直接聚焦
@@ -1182,9 +1171,9 @@ SDLGUI 会尝试选择 `light` 或 `dark`。对应切片存在时，系统配色
 | `item_height`、`button.height` | 列表项和按钮高度，单位为 px。按钮高度上限为列表项高度。 |
 | `switch.width`、`switch.icon_height` | 轨道宽度和旋钮图标尺寸，单位为 px。图标尺寸为 0 时跟随轨道高度。 |
 | `selector.item_width` | 设置行选择器的每项宽度，单位为 px。 |
-| `sidebar.width` | 主窗口侧栏首次展开的宽度，单位为 px。默认 192 px，可拖动调整。 |
+| `sidebar.width`、`sidebar.animation_time` | 主窗口侧栏首次展开的宽度和展开/紧凑切换时长，宽度单位为 px、时长单位为 ms。宽度默认 192 px，可拖动调整；默认主题时长 500 ms，未配置时回退 180 ms，0 表示立即切换。 |
 | `slider.width`、`slider.least_height` | 滑块厚度和最小长度，单位为 px。 |
-| `button.animation_time`、`switch.animation_time`、`slider.animation_time` | 按钮渐变、开关与选择器滑动、滑块淡出的时长，单位为 ms。 |
+| `button.animation_time`、`switch.animation_time`、`sidebar.animation_time`、`slider.animation_time` | 按钮渐变、开关与选择器滑动、侧栏展开/紧凑、滑块淡出的时长，单位为 ms。 |
 | `button.rrect`、`switch.rrect`、`selector.rrect`、`slider.rrect` | 控件圆角半径，单位为 px。0 为直角，负值取短边的一半。输入框沿用按钮圆角。 |
 
 每个切片文件都需要 `color` 和 `text` 两个非空数组，颜色写成 `0xRRGGBBAA` 整数。
@@ -1245,11 +1234,11 @@ Makefile 会自动加 `-lintl` 和对应头文件路径。
 Linux（pkg-config 模块名）：
 
 ```make
-PKGS := sdl3 sdl3-ttf fontconfig
+PKGS := sdl3 sdl3-ttf sdl3-image fontconfig
 ```
 
-macOS 不链 fontconfig，SDL3/SDL3_ttf 从 Homebrew 前缀取；要加 SDL3_image 之类的库，
-在对应分支里加 `-lSDL3_image`（或把模块名加进 `PKGS`）即可。
+macOS 不链 fontconfig，SDL3/SDL3_ttf/SDL3_image 从 Homebrew 前缀取；没有
+pkg-config 时 Makefile 会直接链接 `-lSDL3 -lSDL3_ttf -lSDL3_image`。
 
 GUI 里必然要显示文字，用 SDL3_ttf 渲染分数/包名列表的最小例子：
 

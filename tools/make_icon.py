@@ -3,7 +3,8 @@
 
 运行 python3 tools/make_icon.py；需要 librsvg 的 rsvg-convert。
 SVG 是唯一源文件，三个尺寸都直接从矢量渲染，避免反复缩放。
-64px 用于 SDL 窗口，256px 用于桌面，1024px 用于 macOS ICNS。
+64px 用于兼容旧窗口图标，256px 用于桌面，1024px 用于 macOS ICNS。
+运行时窗口图标已经由 SDL3_image 直接读取 SVG。
 """
 from pathlib import Path
 import shutil

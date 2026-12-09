@@ -21,6 +21,7 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
+#include <SDL3_image/SDL_image.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1501,7 +1502,7 @@ draft_texture_t *draft_create_picture_from_memory(align_pos_t align_pos,align_si
     if(io==NULL){
         return NULL;
     }
-    SDL_Surface *surface=SDL_LoadSurface_IO(io,true);
+    SDL_Surface *surface=IMG_Load_IO(io,true);
     return draft_create_texture_from_surface(align_pos,align_size,surface,w,h);
 }
 
@@ -1509,7 +1510,7 @@ draft_texture_t *draft_create_picture(align_pos_t align_pos,align_size_t align_s
     if(path==NULL){
         return NULL;
     }
-    SDL_Surface *surface=SDL_LoadSurface(path);
+    SDL_Surface *surface=IMG_Load(path);
     return draft_create_texture_from_surface(align_pos,align_size,surface,w,h);
 }
 
@@ -1693,13 +1694,13 @@ draft_texture_t *draft_create_icon_with_text(align_pos_t align_pos,align_size_t 
             memcpy(copy,name,length);
             copy[length]='\0';
 
-            theme_icon_t icon_index=find_icon(copy);
+            SDL_Texture *icon=obtain_icon(copy,hl>0.0f?hl:(float)line_height/scale);
             if(copy!=small){
                 free(copy);
             }
 
             size_t before=parts.size;
-            if(!icon_text_add_icon(&parts,get_icon(icon_index),icon_height)){
+            if(!icon_text_add_icon(&parts,icon,icon_height)){
                 icon_text_free_parts(&parts);
                 return NULL;
             }

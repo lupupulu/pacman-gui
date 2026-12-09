@@ -25,7 +25,7 @@ FONT_C   := build/pacman_pixel_font.c
 FONT_SYM := pacman_pixel_ttf
 FONT_OBJ := build/obj/pacman_pixel_font.o
 
-# 内置图标：只把 lost 图标嵌入可执行文件；开关旋钮作为主题 PNG 资源加载。
+# 内置图标：只把 lost 图标嵌入可执行文件；主题图标由 SDL3_image 直接加载 SVG。
 LOST_ICON_GENERATOR := tools/gen_lost_icon.py
 LOST_ICON_C         := build/lost_icon.c
 LOST_ICON_OBJ       := build/obj/lost_icon.o
@@ -114,13 +114,14 @@ ifeq ($(UNAME_S),Darwin)
 
   ifneq ($(HAVE_PKGCONFIG),)
     TTF_PKG := $(shell $(PKGCONF) --exists sdl3-ttf && echo sdl3-ttf || echo SDL3_ttf)
-    PKGS    := sdl3 $(TTF_PKG)
+    IMAGE_PKG := $(shell $(PKGCONF) --exists sdl3-image && echo sdl3-image || echo SDL3_image)
+    PKGS    := sdl3 $(TTF_PKG) $(IMAGE_PKG)
     CFLAGS  += $(shell $(PKGCONF) --cflags $(PKGS))
     LDLIBS  += $(shell $(PKGCONF) --libs $(PKGS))
   else
     # 没装 pkg-config 时直接使用 Homebrew 前缀
     CFLAGS += -I$(BREW_PREFIX)/include
-    LDLIBS += -L$(BREW_PREFIX)/lib -Wl,-rpath,$(BREW_PREFIX)/lib -lSDL3 -lSDL3_ttf
+    LDLIBS += -L$(BREW_PREFIX)/lib -Wl,-rpath,$(BREW_PREFIX)/lib -lSDL3 -lSDL3_ttf -lSDL3_image
   endif
 
   # gettext 可选：装了就有真正的本地化，没装则界面回退英文
@@ -130,7 +131,8 @@ ifeq ($(UNAME_S),Darwin)
   endif
 else
   TTF_PKG := $(shell $(PKGCONF) --exists sdl3-ttf && echo sdl3-ttf || echo SDL3_ttf)
-  PKGS    := sdl3 $(TTF_PKG) fontconfig
+  IMAGE_PKG := $(shell $(PKGCONF) --exists sdl3-image && echo sdl3-image || echo SDL3_image)
+  PKGS    := sdl3 $(TTF_PKG) $(IMAGE_PKG) fontconfig
   CFLAGS  += $(shell $(PKGCONF) --cflags $(PKGS))
   LDLIBS  += $(shell $(PKGCONF) --libs $(PKGS))
   # 背景加载线程需要 pthread；macOS 的 pthread 在 libSystem 里，不需要这个标志

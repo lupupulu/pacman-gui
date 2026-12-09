@@ -39,21 +39,8 @@ typedef enum {
     TEXT_CONTEXT
 }theme_text_t;
 
-/* 内置图标下标。其他图标通过 add_icon_rule() 动态分配。 */
-typedef enum {
-    ICON_LOST=0,
-    ICON_KNOB,        /* 开关旋钮 */
-    ICON_SETTINGS,    /* 设置 */
-    ICON_PACKAGE,     /* 安装包 */
-    ICON_INSTALLED,   /* 已安装 */
-    ICON_INSTALL,     /* 安装 */
-    ICON_UPDATE,      /* 更新 */
-    ICON_DELETE,      /* 删除 */
-    ICON_WARNING,     /* 关键包操作确认 */
-}theme_icon_t;
-
 /* 生命周期函数，供 sdlgui_init() / sdlgui_quit() 调用。
- * theme_init() 预热内置字体并初始化图标规则和占位图标。 */
+ * theme_init() 预热内置字体和占位图标。 */
 int theme_init(void);
 int theme_load_default_font(void);
 void theme_quit(void);
@@ -75,25 +62,16 @@ unsigned get_text_color(theme_text_t index);
 /* 取得字体族名，名称在更换主题或退出前有效。 */
 const char *get_font(theme_text_t index);
 float get_text_size(theme_text_t index);
-/* 取图标；返回的纹理归主题所有，主题切换/退出后失效。
- * 主题没有 ICON_KNOB 时返回 NULL；其余图标回退到 lost 问号。 */
-SDL_Texture *get_icon(theme_icon_t index);
 
 /* 按字体族名和字号取字体：命中缓存直接返回；找不到时返回内嵌字体。
  * 返回的 TTF_Font 归缓存所有，调用方不要 TTF_CloseFont()。 */
 TTF_Font *obtain_font(const char *name,float ptsize);
 
-/* 只负责查找并加载图标：在 path 下找 name.png（name 已带 .png 时不重复添加）。
- * path 为 NULL 时只支持内置的 "lost"。返回的纹理由调用方释放。 */
-SDL_Texture *load_icon(const char *path,const char *name);
-/* 按 name 有序插入规则；index<0 时自动分配新下标。
- * name 必须匹配 [A-Za-z_][A-Za-z0-9_]*（数字不能作首字母）。
- * 返回 name 对应的下标，name 已存在、非法或失败返回 -1。 */
-long add_icon_rule(const char *name,long index);
-/* 删除一条规则；返回 0-完成 1-无条目 */
-int del_icon_rule(const char *name,theme_icon_t index);
-/* 按 name 查规则；找不到时返回 ICON_LOST。 */
-unsigned long find_icon(const char *name);
+/* 按图标文件和逻辑边长取图标。file 可以是绝对路径、相对路径或图标名：
+ * 图标名相对主题的 icon_path 查找，无扩展名时优先 .svg 再试 .png。
+ * 纹理按请求尺寸栅格化并缓存，找不到时回退到内嵌 lost。
+ * 返回的 SDL_Texture 归缓存所有，调用方不要销毁。 */
+SDL_Texture *obtain_icon(const char *file,float size);
 
 
 #endif

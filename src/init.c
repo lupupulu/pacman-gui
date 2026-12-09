@@ -937,9 +937,9 @@ static void page_apply_header(layout_list_t *list){
 int init_ui(void){
     update_root();
     const widget_sidebar_item_t navigation[]={
-        {.text=_("Explore"),.icon=ICON_PACKAGE},
-        {.text=_("Installed"),.icon=ICON_INSTALLED},
-        {.text=_("Settings"),.icon=ICON_SETTINGS}
+        {.text=_("Explore"),.icon="package"},
+        {.text=_("Installed"),.icon="installed"},
+        {.text=_("Settings"),.icon="settings"}
     };
     size_t count=sizeof(navigation)/sizeof(navigation[0]);
     widget_sidebar_t *sidebar=widget_create_sidebar(get_root_layout(),ALIGN_POS_CENTER,ALIGN_SIZE_FILL,

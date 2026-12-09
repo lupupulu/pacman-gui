@@ -60,7 +60,7 @@ int main(int argc,char *argv[]){
      * 枚举放到 init_ui() 之后的后台线程，避免阻塞窗口出现。 */
     int backends_initialized=pacman_init_all();
 
-    sdlgui_init(WINDOW_TITLE,WINDOW_W,WINDOW_H,"assets/icon-64.png",NULL);
+    sdlgui_init(WINDOW_TITLE,WINDOW_W,WINDOW_H,"assets/icon.svg",NULL);
 
     if(backends_initialized<=0){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("No package backend initialized"));
