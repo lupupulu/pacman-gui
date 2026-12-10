@@ -6,7 +6,7 @@ description = "Breeze-inspired light and dark theme."
 default = "light"
 # 按标题、副标题、正文排列；缺少的级别沿用最后一项。字号单位为 pt。
 fonts = ["sans-serif", "sans-serif", "sans-serif"]
-text_size = [20, 14, 13]
+text_size = [18, 14, 13]
 # 行高和控件尺寸单位为 px。图标路径相对于本文件，默认为 icon。
 item_height = 40.0
 # icon_path = "icon"
@@ -20,7 +20,7 @@ dark = "dark.toml"
 [button]
 height = 32.0
 animation_time = 150
-rrect = 3.0
+rrect = 5.0
 
 [switch]
 animation_time = 150
@@ -30,7 +30,7 @@ rrect = -1
 
 [selector]
 item_width = 80.0
-rrect = 3.0
+rrect = 5.0
 
 [sidebar]
 width = 192.0 # 侧栏首次展开时的宽度

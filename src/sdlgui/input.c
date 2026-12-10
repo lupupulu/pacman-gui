@@ -1889,11 +1889,12 @@ widget_input_t *widget_create_input(void *parent,float width,align_pos_t align_p
         return NULL;
     }
 
-    /* 常态使用面板底色和控件边框，悬停时稍微混入按钮底色。 */
+    /* 搜索框比工具栏底色更深一点，悬停稍亮，聚焦只换强调色边框。 */
     unsigned text_color=get_text_color(TEXT_CONTEXT);
     unsigned placeholder_color=(text_color&0xFFFFFF00u)|0xAAu;
+    unsigned field_color=get_color("color.1");
     unsigned hover_color=input_color_gradient(get_color("button.normal"),
-        get_color("color.1"),1,4);
+        field_color,1,4);
 
     widget_input_t *widget=widget_create_raw_input(
         parent,
@@ -1903,9 +1904,9 @@ widget_input_t *widget_create_input(void *parent,float width,align_pos_t align_p
         align_pos,align_size,
         font,
         "",
-        get_color("color.1"),
+        field_color,
         hover_color,
-        get_color("color.1"),
+        field_color,
         theme_color_or("button.border",get_color("color.3")),
         theme_color_or("input.focus_border",get_color("button.highlight")),
         text_color,

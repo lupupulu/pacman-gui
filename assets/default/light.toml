@@ -23,7 +23,8 @@ selected = 0xC4E3F5FF
 
 [sidebar]
 hover = 0xE3E7EAFF
-selected = 0xD1E8F6FF
+selected = 0x3DAEE9FF
+selected_text = 0xFCFCFCFF
 grip = 0x7B8792FF
 
 [slider]

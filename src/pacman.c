@@ -1078,7 +1078,7 @@ static void package_update(void *p){
     package_set_box(&card->name->l,left,top+8.0f,name_width,22.0f);
     if(card->source!=NULL){
         float source_width=wide?PACKAGE_SOURCE_WIDTH:info_width;
-        card->source->text_align=wide?ALIGN_POS_RIGHT:ALIGN_POS_TOP_LEFT;
+        card->source->text.align_pos=wide?ALIGN_POS_RIGHT:ALIGN_POS_TOP_LEFT;
         package_set_box(&card->source->l,wide?left+info_width-source_width:left,
             top+(wide?8.0f:32.0f),source_width,20.0f);
     }

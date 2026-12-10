@@ -107,19 +107,16 @@ static void fill_box(float x,float y,float width,float height,unsigned color){
 }
 
 static void page_draw(layout_rect_t *rect,float height){
+    /* KDE 的页面标题区与内容同底色，只用一条细分隔线。 */
     rect->color=get_color("color.1");
     rect_draw(rect);
-    fill_box(rect->l.x,rect->l.y,rect->l.width,height,get_color("color.0"));
+    fill_box(rect->l.x,rect->l.y,rect->l.width,height,get_color("button.normal"));
     fill_box(rect->l.x,rect->l.y+height-1.0f,rect->l.width,1.0f,get_color("color.3"));
 }
 
 static void settings_page_draw(void *p){
     layout_rect_t *rect=p;
     page_draw(rect,PAGE_TITLE_HEIGHT);
-    float width=SDL_min(560.0f,SDL_max(0.0f,rect->l.width-PAGE_MARGIN*2.0f));
-    unsigned divider=get_color("color.3");
-    fill_box(rect->l.x+PAGE_MARGIN,rect->l.y+142.0f,width,1.0f,divider);
-    fill_box(rect->l.x+PAGE_MARGIN,rect->l.y+224.0f,width,1.0f,divider);
 }
 
 static layout_label_t *page_label(layout_t *parent,const char *text,float y,
@@ -382,9 +379,10 @@ static void packages_page_update(void *p){
     float width=page->rect.l.width;
     float hint_y=0.0f;
     if(width>0.0f){
-        if(page->search!=NULL){
-            hint_y=page->search->l.y+page->search->l.height+32.0f;
-        }
+        float area_top=page->search!=NULL?
+            page->search->l.y+page->search->l.height:page->rect.l.y+PAGE_TITLE_HEIGHT;
+        float area_bottom=page->rect.l.y+page->rect.l.height;
+        hint_y=area_top+(area_bottom-area_top)/2.0f-16.0f;
 
         layout_label_t *hints[]={
             page->intro_hint,
@@ -453,9 +451,9 @@ static layout_label_t *packages_page_hint(layout_t *parent,const char *text){
         32.0f,
         ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
         ALIGN_POS_CENTER,
-        obtain_font(get_font(TEXT_CONTEXT),get_text_size(TEXT_CONTEXT)),
+        obtain_font(get_font(TEXT_SUBTITLE),get_text_size(TEXT_SUBTITLE)),
         text,
-        get_text_color(TEXT_CONTEXT)
+        get_text_color(TEXT_SUBTITLE)
     );
     if(label!=NULL){
         label->l.enable=0;
@@ -751,8 +749,10 @@ static void installed_page_update(void *p){
     float width=page->rect.l.width;
     if(width>0.0f){
         if(page->empty_hint!=NULL&&page->search!=NULL){
+            float area_top=page->search->l.y+page->search->l.height;
+            float area_bottom=page->rect.l.y+page->rect.l.height;
             page->empty_hint->l.x=page->rect.l.x+PAGE_MARGIN;
-            page->empty_hint->l.y=page->search->l.y+page->search->l.height+32.0f;
+            page->empty_hint->l.y=area_top+(area_bottom-area_top)/2.0f-16.0f;
             page->empty_hint->l.width=width-PAGE_MARGIN*2.0f;
             page->empty_hint->l.height=32.0f;
         }
@@ -856,9 +856,9 @@ static installed_page_t *create_installed_page(void){
         32.0f,
         ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
         ALIGN_POS_CENTER,
-        obtain_font(get_font(TEXT_CONTEXT),get_text_size(TEXT_CONTEXT)),
+        obtain_font(get_font(TEXT_SUBTITLE),get_text_size(TEXT_SUBTITLE)),
         _("No matching packages"),
-        get_text_color(TEXT_CONTEXT)
+        get_text_color(TEXT_SUBTITLE)
     );
     if(page->empty_hint==NULL){
         delete_layout((layout_t *)page);
@@ -969,11 +969,6 @@ int init_ui(void){
     page_label(&packages_page->rect.l,_("Explore"),14.0f,TEXT_TITLE);
     page_label(&installed_page->rect.l,_("Installed"),14.0f,TEXT_TITLE);
     page_label(&settings_page->l,_("Settings"),14.0f,TEXT_TITLE);
-    page_label(&settings_page->l,_("Appearance"),72.0f,TEXT_SUBTITLE);
-    page_label(&settings_page->l,_("Uses the system light or dark appearance."),100.0f,TEXT_CONTEXT);
-    page_label(&settings_page->l,_("Software sources"),154.0f,TEXT_SUBTITLE);
-    page_label(&settings_page->l,_("Managed by your package manager configuration."),182.0f,TEXT_CONTEXT);
-    page_label(&settings_page->l,"pacman-gui",236.0f,TEXT_SUBTITLE);
 
     widget_set_tabs(tabs,pages,count);
     if(tabs->page_count!=count){

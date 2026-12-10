@@ -73,7 +73,7 @@ static const unsigned builtin_text_colors[][3]={
     {0x232629FF,0x4E5964FF,0x232629FF},
     {0xFCFCFCFF,0xC7CDD2FF,0xFCFCFCFF}
 };
-static const unsigned builtin_text_size[]={20,14,13};
+static const unsigned builtin_text_size[]={18,14,13};
 static const char *const builtin_font_names[]={"sans-serif","sans-serif","sans-serif"};
 
 enum {
@@ -89,10 +89,10 @@ typedef struct {
 }theme_color_rule_t;
 
 static const theme_color_rule_t theme_color_rules[]={
-    {.key="color.0",.legacy_index=0,.light=0xEFF0F1FF,.dark=0x2A2E32FF},
+    {.key="color.0",.legacy_index=0,.light=0xEFF0F1FF,.dark=0x202326FF},
     {.key="color.1",.legacy_index=1,.light=0xFFFFFFFF,.dark=0x1B1E20FF},
     {.key="color.2",.legacy_index=2,.light=0x3DAEE9FF,.dark=0x3DAEE9FF},
-    {.key="color.3",.legacy_index=THEME_COLOR_DIVIDER,.light=0xD5D8DCFF,.dark=0x454A4FFF},
+    {.key="color.3",.legacy_index=THEME_COLOR_DIVIDER,.light=0xD5D8DCFF,.dark=0x33383DFF},
     {.key="button.normal",.legacy_index=2,.light=0xFCFCFCFF,.dark=0x292C30FF},
     {.key="button.confirm",.legacy_index=3,.light=0xA3D4FAFF,.dark=0x1E5774FF},
     {.key="button.highlight",.legacy_index=4,.light=0xD6ECF8FF,.dark=0x2D4655FF},
@@ -100,12 +100,12 @@ static const theme_color_rule_t theme_color_rules[]={
     {.key="switch.on",.legacy_index=6,.light=0x2980B9FF,.dark=0x1D99F3FF},
     {.key="slider.normal",.legacy_index=7,.light=0x898B8DFF,.dark=0x8E9091FF},
     {.key="slider.highlight",.legacy_index=8,.light=0x2980B9FF,.dark=0x3DAEE9FF},
-    {.key="button.border",.legacy_index=THEME_COLOR_OPTIONAL,.light=0xB7BDC3FF,.dark=0x60666CFF},
+    {.key="button.border",.legacy_index=THEME_COLOR_OPTIONAL,.light=0xB7BDC3FF,.dark=0x3B4045FF},
     {.key="input.focus_border",.legacy_index=THEME_COLOR_OPTIONAL,.light=0x2980B9FF,.dark=0x3DAEE9FF},
-    {.key="selector.track",.legacy_index=THEME_COLOR_OPTIONAL,.light=0xEFF0F1FF,.dark=0x2A2E32FF},
+    {.key="selector.track",.legacy_index=THEME_COLOR_OPTIONAL,.light=0xEFF0F1FF,.dark=0x202326FF},
     {.key="selector.selected",.legacy_index=THEME_COLOR_OPTIONAL,.light=0xC4E3F5FF,.dark=0x204C63FF},
-    {.key="sidebar.hover",.legacy_index=THEME_COLOR_OPTIONAL,.light=0xE3E7EAFF,.dark=0x353C42FF},
-    {.key="sidebar.selected",.legacy_index=THEME_COLOR_OPTIONAL,.light=0xD1E8F6FF,.dark=0x204C63FF},
+    {.key="sidebar.hover",.legacy_index=THEME_COLOR_OPTIONAL,.light=0xE3E7EAFF,.dark=0x2A2E32FF},
+    {.key="sidebar.selected",.legacy_index=THEME_COLOR_OPTIONAL,.light=0x3DAEE9FF,.dark=0x3DAEE9FF},
     {.key="sidebar.grip",.legacy_index=THEME_COLOR_OPTIONAL,.light=0x7B8792FF,.dark=0x929BA4FF}
 };
 
@@ -127,13 +127,13 @@ static const theme_number_rule_t theme_number_rules[]={
     {.key="item_height",.legacy_key="item_height",.fallback=40.0,.kind=THEME_SIZE},
     {.key="button.height",.legacy_key="button_height",.fallback=32.0,.kind=THEME_SIZE},
     {.key="button.animation_time",.legacy_key="button_animation_time",.fallback=150.0,.kind=THEME_TIME},
-    {.key="button.rrect",.legacy_key="rect_round_corner",.fallback=3.0,.kind=THEME_RADIUS},
+    {.key="button.rrect",.legacy_key="rect_round_corner",.fallback=5.0,.kind=THEME_RADIUS},
     {.key="switch.width",.legacy_key="switch_width",.fallback=44.0,.kind=THEME_SIZE},
     {.key="switch.icon_height",.legacy_key="switch_icon_height",.fallback=20.0,.kind=THEME_NONNEGATIVE_SIZE},
     {.key="switch.animation_time",.legacy_key="switch_animation_time",.fallback=150.0,.kind=THEME_TIME},
     {.key="switch.rrect",.legacy_key=NULL,.fallback=-1.0,.kind=THEME_RADIUS},
     {.key="selector.item_width",.legacy_key="selector_item_width",.fallback=80.0,.kind=THEME_SIZE},
-    {.key="selector.rrect",.legacy_key=NULL,.fallback=3.0,.kind=THEME_RADIUS},
+    {.key="selector.rrect",.legacy_key=NULL,.fallback=5.0,.kind=THEME_RADIUS},
     {.key="sidebar.width",.legacy_key=NULL,.fallback=192.0,.kind=THEME_SIZE},
     {.key="sidebar.animation_time",.legacy_key=NULL,.fallback=180.0,.kind=THEME_TIME},
     {.key="slider.width",.legacy_key="slider_width",.fallback=6.0,.kind=THEME_SIZE},

@@ -196,8 +196,8 @@ typedef struct {
 }widget_sidebar_item_t;
 
 typedef struct {
-    char *icon;
-    draft_text_t *label;
+    char *icon;                 /* 图标名或文件，主题切换后按它重新取图 */
+    draft_icon_text_t *draft;   /* 图标 + 文字，控件拥有 */
 }widget_sidebar_entry_t;
 
 typedef struct widget_sidebar_t {

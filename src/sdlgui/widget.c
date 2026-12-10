@@ -777,7 +777,7 @@ void set_selector_item(widget_selector_t *selector,size_t i,const char *text){
     }
 
     selector_update(selector);
-    update_sons(selector);
+    layout_update_sons((sublayout_t *)selector);
 }
 
 void set_selector_item_width(widget_selector_t *selector,float width){
@@ -809,7 +809,7 @@ void set_selector_item_width(widget_selector_t *selector,float width){
 
     layout_set_animation(&selector->l.l,NULL);
     selector_update(selector);
-    update_sons(selector);
+    layout_update_sons((sublayout_t *)selector);
 }
 
 void set_selector_vertical(widget_selector_t *selector,int vertical){
@@ -1287,8 +1287,10 @@ widget_tabs_t *widget_create_tabs(void *parent,align_pos_t align_pos,align_size_
 #define SIDEBAR_INSET 8.0f
 #define SIDEBAR_HANDLE_WIDTH 7.0f
 #define SIDEBAR_ROW_TOP 64.0f
-#define SIDEBAR_ROW_HEIGHT 38.0f
-#define SIDEBAR_ROW_STEP 42.0f
+#define SIDEBAR_ROW_HEIGHT 34.0f
+#define SIDEBAR_ROW_STEP 38.0f
+#define SIDEBAR_ICON_SIZE 18.0f
+#define SIDEBAR_ICON_GAP 10.0f
 
 #define SIDEBAR_NONE SIZE_MAX
 #define SIDEBAR_TOGGLE (SIZE_MAX-1)
@@ -1434,6 +1436,17 @@ static void sidebar_draw_text(draft_text_t *label,float x,float center_y,unsigne
     SDL_SetTextureAlphaMod(label->cache,255);
 }
 
+static void sidebar_tint_icon(SDL_Texture *icon,unsigned color){
+    if(icon==NULL){
+        return;
+    }
+    SDL_SetTextureColorMod(icon,
+        (Uint8)((color>>24)&0xFF),
+        (Uint8)((color>>16)&0xFF),
+        (Uint8)((color>>8)&0xFF));
+    SDL_SetTextureAlphaMod(icon,(Uint8)(color&0xFF));
+}
+
 static void sidebar_draw_toggle(const widget_sidebar_t *view,SDL_Renderer *target,
     unsigned hover_color,unsigned text_color){
     SDL_FRect box=sidebar_toggle_box(view);
@@ -1470,7 +1483,6 @@ static void sidebar_draw(void *p){
         theme_color_or("selector.selected",get_color("button.confirm")));
     unsigned text=get_text_color(TEXT_CONTEXT);
     float seam=sidebar_snap_pixel(view->l.x+view->sidebar_width);
-    float open=sidebar_open_amount(view);
     unsigned label_alpha=sidebar_label_alpha(view);
 
     /* 宽度动画期间把文字和图标裁在侧栏内，避免收缩时画到内容区。 */
@@ -1511,26 +1523,33 @@ static void sidebar_draw(void *p){
     for(size_t item=0;item<view->count;item++){
         SDL_FRect box=sidebar_row_box(view,item);
         float center_y=box.y+box.h/2.0f;
-        if(view->tabs->now_page==item){
+        int is_selected=view->tabs->now_page==item;
+        if(is_selected){
             sidebar_fill_round(box,5.0f,selected);
-            sidebar_fill_box(box.x,center_y-8.0f,2.0f,16.0f,accent);
         }else if(view->hover==item){
             sidebar_fill_round(box,5.0f,hover);
         }
 
-        SDL_Texture *icon=obtain_icon(view->items[item].icon,18.0f);
-        if(icon!=NULL){
-            float compact_x=(box.w-18.0f)/2.0f;
-            float icon_x=12.0f+(compact_x-12.0f)*(1.0f-open);
-            SDL_FRect dst={
-                .x=sidebar_snap_pixel(box.x+icon_x),
-                .y=sidebar_snap_pixel(center_y-9.0f),
-                .w=sidebar_snap_size(18.0f),.h=sidebar_snap_size(18.0f)
-            };
-            SDL_RenderTexture(target,icon,NULL,&dst);
-        }
-        if(label_alpha>0){
-            sidebar_draw_text(view->items[item].label,box.x+40.0f,center_y,text,label_alpha);
+        draft_icon_text_t *entry=view->items[item].draft;
+        if(entry!=NULL){
+            unsigned item_text=is_selected?
+                theme_color_or("sidebar.selected_text",0xFCFCFCFF):text;
+            entry->icon=obtain_icon(view->items[item].icon,SIDEBAR_ICON_SIZE);
+            if(is_selected){
+                sidebar_tint_icon(entry->icon,item_text);
+            }
+            if(entry->text.color!=item_text){
+                entry->text.color=item_text;
+                draft_text_clear(&entry->text);
+            }
+            /* 图标固定在紧凑栏的居中位置；展开时只改变裁剪宽度和文字透明度。
+             * 像素对齐交给 draft_draw_icon_text()，避免此处先取整造成纵向跳动。 */
+            float icon_x=(SIDEBAR_COMPACT_WIDTH-SIDEBAR_ICON_SIZE)/2.0f-SIDEBAR_INSET;
+            entry->x=box.x+icon_x;
+            entry->y=center_y-entry->height/2.0f;
+            entry->show_text=label_alpha>0;
+            entry->text_alpha=label_alpha;
+            draft_draw_icon_text(entry);
         }
     }
 
@@ -1660,7 +1679,10 @@ static void sidebar_clear(void *p){
     }
     sidebar_free_text(view->brand);
     for(size_t i=0;i<view->count;i++){
-        sidebar_free_text(view->items[i].label);
+        if(view->items[i].draft!=NULL){
+            draft_icon_text_clear(view->items[i].draft);
+            free(view->items[i].draft);
+        }
         SDL_free(view->items[i].icon);
     }
     free(view->items);
@@ -1711,9 +1733,13 @@ widget_sidebar_t *widget_create_sidebar(layout_t *parent,align_pos_t align_pos,a
     view->count=count;
     for(size_t i=0;i<count;i++){
         view->items[i].icon=items[i].icon!=NULL?SDL_strdup(items[i].icon):NULL;
-        view->items[i].label=sidebar_create_text(font,items[i].text,SIDEBAR_MIN_WIDTH-60.0f,
-            get_text_color(TEXT_CONTEXT));
-        if(view->items[i].label==NULL||(items[i].icon!=NULL&&view->items[i].icon==NULL)){
+        SDL_Texture *icon=obtain_icon(items[i].icon,SIDEBAR_ICON_SIZE);
+        view->items[i].draft=draft_create_icon_text(
+            ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
+            icon,SIDEBAR_ICON_SIZE,SIDEBAR_ICON_GAP,
+            font,items[i].text,get_text_color(TEXT_CONTEXT)
+        );
+        if(view->items[i].draft==NULL||(items[i].icon!=NULL&&view->items[i].icon==NULL)){
             goto fail;
         }
     }

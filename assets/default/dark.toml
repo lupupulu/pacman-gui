@@ -1,7 +1,7 @@
 # 参考 KDE Breeze Dark。窗口、视图、按钮和强调色取自上游配色。
 # 颜色使用 0xRRGGBBAA。color 依次是主背景、次要背景、强调色、分割线。
 # text 依次是标题、副标题、正文的颜色。
-color = [0x2A2E32FF, 0x1B1E20FF, 0x3DAEE9FF, 0x454A4FFF]
+color = [0x202326FF, 0x1B1E20FF, 0x3DAEE9FF, 0x33383DFF]
 text = [0xFCFCFCFF, 0xC7CDD2FF, 0xFCFCFCFF]
 
 [button]
@@ -22,8 +22,9 @@ track = 0x2A2E32FF
 selected = 0x204C63FF
 
 [sidebar]
-hover = 0x353C42FF
-selected = 0x204C63FF
+hover = 0x2A2E32FF
+selected = 0x3DAEE9FF
+selected_text = 0xFCFCFCFF
 grip = 0x929BA4FF
 
 [slider]

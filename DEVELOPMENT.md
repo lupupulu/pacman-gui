@@ -1167,7 +1167,7 @@ SDLGUI 会尝试选择 `light` 或 `dark`。对应切片存在时，系统配色
 
 | 主配置键 | 用途 |
 | --- | --- |
-| `fonts`、`text_size` | 按标题、副标题、正文排列的字体族和字号。字号单位为 pt。缺少某一级时沿用最后一项。省略字体族时沿用当前设置，省略字号时用 20、16、14 pt。 |
+| `fonts`、`text_size` | 按标题、副标题、正文排列的字体族和字号。字号单位为 pt。缺少某一级时沿用最后一项。省略字体族时沿用当前设置，省略字号时用 18、14、13 pt。 |
 | `item_height`、`button.height` | 列表项和按钮高度，单位为 px。按钮高度上限为列表项高度。 |
 | `switch.width`、`switch.icon_height` | 轨道宽度和旋钮图标尺寸，单位为 px。图标尺寸为 0 时跟随轨道高度。 |
 | `selector.item_width` | 设置行选择器的每项宽度，单位为 px。 |
@@ -1188,7 +1188,7 @@ SDLGUI 会尝试选择 `light` 或 `dark`。对应切片存在时，系统配色
 | `input.focus_border` | 输入框焦点边框。省略时沿用按钮悬停色。 |
 | `switch.off`、`switch.on` | 开关的关闭和打开轨道色。 |
 | `selector.track`、`selector.selected` | 选择器的轨道和选中滑块颜色。省略时沿用对应的开关颜色。 |
-| `sidebar.hover`、`sidebar.selected` | 主侧栏导航的悬停和选中背景。省略时沿用按钮悬停色和选择器选中配色。 |
+| `sidebar.hover`、`sidebar.selected`、`sidebar.selected_text` | 主侧栏导航的悬停/选中背景和选中项文字颜色。省略时沿用按钮悬停色、选择器选中配色和白字。 |
 | `sidebar.grip` | 分隔线的拖动把手颜色。省略时沿用副标题颜色。 |
 | `slider.normal`、`slider.highlight` | 滚动滑块的常态和拖动颜色。 |
 

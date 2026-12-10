@@ -81,14 +81,16 @@ typedef struct {
 #define ALIGN_SIZE_SCALE(w_,h_) ALIGN_SIZE(ALIGN_SCALE,ALIGN_SCALE,w_,h_)
 #define ALIGN_SIZE_OFFSET(w_,h_) ALIGN_SIZE(ALIGN_OFFSET,ALIGN_OFFSET,w_,h_)
 
-typedef void(*update_func)(void *l);
-typedef void(*animate_func)(void *layout,Uint64 elapsed);
-typedef void(*draw_func)(void *l);
-typedef void(*clear_func)(void *l);
-typedef void(*mouse_func)(void *l);
+typedef void(*layout_update_func)(void *l);
+typedef void(*layout_animate_func)(void *layout,Uint64 elapsed);
+typedef void(*layout_draw_func)(void *l);
+typedef void(*layout_clear_func)(void *l);
+typedef void(*layout_mouse_func)(void *l);
 
 typedef struct sublayout_t {
     struct sublayout_t *parent;   /* 自引用必须带 tag，否则 typedef 名字在这里还不可见 */
+    layout_update_func update;
+    layout_draw_func draw;
     align_pos_t align_pos;
     align_size_t align_size;
     float x;
@@ -96,13 +98,15 @@ typedef struct sublayout_t {
     float width;
     float height;
 }sublayout_t;
-#define SUBLAYOUT_DEF    \
-    sublayout_t *parent; \
-    align_pos_t align_pos; \
-    align_size_t align_size; \
-    float x;             \
-    float y;             \
-    float width;         \
+#define SUBLAYOUT_DEF          \
+    sublayout_t *parent;       \
+    layout_update_func update; \
+    layout_draw_func draw;     \
+    align_pos_t align_pos;     \
+    align_size_t align_size;   \
+    float x;                   \
+    float y;                   \
+    float width;               \
     float height;
 
 struct layout_t{
@@ -119,27 +123,25 @@ struct layout_t{
     layout_t **sons;  // 依赖此布局的子布局
     size_t son_size;
 
-    animate_func animation;
+    layout_animate_func animation;
     Uint64 animation_start;
-    draw_func draw;
-    update_func update;
-    clear_func clear;
-    mouse_func mouse;
+    layout_clear_func clear;
+    layout_mouse_func mouse;
 };
 
 /* parent==NULL 时创建不挂接的孤儿布局；使用前需要 layout_attach()。
- * update/mouse 只处理该布局自身；子布局的遍历由 update_sons()/layout_mouse()
+ * update/mouse 只处理该布局自身；子布局的遍历由 layout_update_sons()/layout_mouse()
  * 统一递归完成。容器布局没有自己的鼠标行为时 mouse 传 NULL。 */
-void *create_layout(size_t siz,layout_t *parent,float w,float h,draw_func draw,update_func update,clear_func clear,mouse_func mouse,align_pos_t align_pos,align_size_t align_size);
+void *create_layout(size_t siz,layout_t *parent,float w,float h,layout_draw_func draw,layout_update_func update,layout_clear_func clear,layout_mouse_func mouse,align_pos_t align_pos,align_size_t align_size);
 void delete_layout(layout_t *l);
 
 int layout_attach(layout_t *child,layout_t *parent);
 void layout_detach(layout_t *child);
 
-void update_sons(void *l);   /* 调用子布局的 update，并递归更新子布局的子树 */
+void layout_update_sons(sublayout_t *l);   /* 调用子布局的 update，并递归更新子布局的子树 */
 void layout_update(void *l); /* 更新对齐并推进本布局的动画 */
 /* 登记或重新开始动画。回调接收布局和已经过的毫秒数，传 NULL 停止。 */
-void layout_set_animation(layout_t *layout,animate_func animation);
+void layout_set_animation(layout_t *layout,layout_animate_func animation);
 void layout_mouse(void *l);  /* 调用子布局的 mouse，并递归遍历子布局的子树 */
 
 
@@ -154,27 +156,17 @@ layout_rect_t *create_layout_rect(void *parent,float w,float h,align_pos_t align
 
 
 typedef struct {
-    draw_func draw;
-    clear_func clear;
-    SUBLAYOUT_DEF
-}draft_t;
-
-typedef struct {
-    draw_func draw;
-    clear_func clear;
     SUBLAYOUT_DEF
     unsigned color;
     unsigned border_color;
 }draft_default_t;
 
-draft_default_t *draft_create_default(draw_func draw,align_pos_t align_pos,align_size_t align_size,float w,float h,unsigned color,unsigned border_color);
+draft_default_t *draft_create_default(layout_draw_func draw,align_pos_t align_pos,align_size_t align_size,float w,float h,unsigned color,unsigned border_color);
 void draft_draw_rect(void *l);
 void draft_draw_circle_w(void *l);
 void draft_draw_circle_h(void *l);
 
 typedef struct {
-    draw_func draw;
-    clear_func clear;
     SUBLAYOUT_DEF
     float points[3][2];   /* 以包围盒左上角为原点的局部坐标 */
     unsigned color;
@@ -185,8 +177,6 @@ draft_triangle_t *draft_create_triangle(align_pos_t align_pos,align_size_t align
 void draft_draw_triangle(void *l);
 
 typedef struct {
-    draw_func draw;
-    clear_func clear;
     SUBLAYOUT_DEF
     float r;  // 圆角半径；auto_radius 时按当前短边的一半重新计算
     unsigned auto_radius:1;
@@ -198,8 +188,6 @@ draft_rrect_t *draft_create_rrect(align_pos_t align_pos,align_size_t align_size,
 void draft_draw_rrect(void *l);
 
 typedef struct {
-    draw_func draw;
-    clear_func clear;
     SUBLAYOUT_DEF
 
     unsigned can_enter:1; // 允许多行显示
@@ -226,9 +214,26 @@ draft_text_t *draft_create_text(align_pos_t align_pos,align_size_t align_size,TT
 void draft_draw_text(void *l);
 void draft_text_clear(void *l);   // 释放 can_change=0 的缓存纹理
 
+/* 一个图标加一段文字的草稿。图标纹理借用，文字由本 draft 复制并释放；
+ * 文字固定排在图标右侧 gap 处，text_alpha 只影响文字（0-255）。
+ * show_text 为 0 时只绘制图标，宽高也收缩到图标大小。 */
 typedef struct {
-    draw_func draw;
-    clear_func clear;
+    SUBLAYOUT_DEF
+
+    SDL_Texture *icon;   /* 借用；NULL 时只绘制文字 */
+    float icon_size;     /* 图标逻辑边长 */
+    float gap;           /* 图标与文字的间距 */
+    unsigned text_alpha;
+    unsigned show_text:1;
+    draft_text_t text;   /* 内部文字，随本 draft 一起释放 */
+}draft_icon_text_t;
+
+draft_icon_text_t *draft_create_icon_text(align_pos_t align_pos,align_size_t align_size,
+    SDL_Texture *icon,float icon_size,float gap,TTF_Font *font,const char *text,unsigned color);
+void draft_draw_icon_text(void *l);
+void draft_icon_text_clear(void *l);   // 只释放内部文字，图标纹理不归本 draft
+
+typedef struct {
     SUBLAYOUT_DEF
 
     SDL_Texture *tex;
@@ -249,11 +254,10 @@ draft_texture_t *draft_create_icon_with_text(align_pos_t align_pos,align_size_t 
 void draft_draw_texture(void *l);
 void draft_texture_clear(void *l);   // 只释放由图片创建的贴图，用户传入的纹理不动
 
+
 typedef struct {
     layout_t l;
-    draft_text_t *text;   // 内部文字 draft，由 label 释放
-    char *context;        // label 自己复制的一份文字
-    align_pos_t text_align;   // 文字在 label 内的对齐
+    draft_text_t text;        /* 内部文字，随 label 释放；text.context 是复制的文字 */
 }layout_label_t;
 
 /* 在 label 内显示一段会按 w 换行、按 h 裁剪的文字。
@@ -271,8 +275,8 @@ layout_label_t *create_layout_label(void *parent,float w,float h,align_pos_t ali
 typedef int(*bbox_check_func)(void*,float x,float y);
 
 typedef struct {
-    bbox_check_func check;
     SUBLAYOUT_DEF
+    bbox_check_func check;
 }bbox_t; // 判定框公共前缀
 
 typedef bbox_t bbox_default_t; // 默认判定框（矩形/圆）
@@ -289,8 +293,8 @@ int bbox_check_circle_h(void *sublayout,float x,float y);
 
 
 typedef struct {
-    bbox_check_func check;
     SUBLAYOUT_DEF
+    bbox_check_func check;
     float points[3][2];   /* 以包围盒左上角为原点的局部坐标 */
 }bbox_triangle_t;
 
@@ -299,8 +303,8 @@ int bbox_check_triangle(void *sublayout,float x,float y);  /* 三角形 */
 
 
 typedef struct {
-    bbox_check_func check;
     SUBLAYOUT_DEF
+    bbox_check_func check;
     float r;  // 圆角半径；auto_radius 时按当前短边的一半重新计算
     unsigned auto_radius:1;
 }bbox_rrect_t;
