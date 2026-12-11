@@ -60,29 +60,29 @@ void sdlgui_init(const char *title,int width,int height,const char *iconpath,con
 void sdlgui_theme_init(const char *theme);
 void sdlgui_quit(void);
 
-void set_window(SDL_Window *w);
-SDL_Window *get_window(void);
-void set_renderer(SDL_Renderer *r);
-SDL_Renderer *get_renderer(void);
+void sdlgui_set_window(SDL_Window *w);
+SDL_Window *sdlgui_get_window(void);
+void sdlgui_set_renderer(SDL_Renderer *r);
+SDL_Renderer *sdlgui_get_renderer(void);
 
-void set_mouse_pos(float x,float y);
-float get_mouse_x(void);
-float get_mouse_y(void);
+void sdlgui_set_mouse_pos(float x,float y);
+float sdlgui_get_mouse_x(void);
+float sdlgui_get_mouse_y(void);
 
 /* 滚轮/触摸板滚动增量，正方向与 SDL_MouseWheelEvent 一致；
- * 累积到下一次 update_root() 时由鼠标下的可滑动列表消费。 */
-void set_mouse_wheel(float x,float y);
-float get_mouse_wheel_x(void);
-float get_mouse_wheel_y(void);
-#define get_mouse_wheel get_mouse_wheel_y
+ * 累积到下一次 layout_root_update() 时由鼠标下的可滑动列表消费。 */
+void sdlgui_set_mouse_wheel(float x,float y);
+float sdlgui_get_mouse_wheel_x(void);
+float sdlgui_get_mouse_wheel_y(void);
+#define sdlgui_get_mouse_wheel sdlgui_get_mouse_wheel_y
 
 /* 五个鼠标按键状态：1=按下，0=未按下（左 中 右 侧键X1 侧键X2） */
-void set_mouse_button(int left,int mid,int right,int x1,int x2);
-int get_mouse_left(void);
-int get_mouse_mid(void);
-int get_mouse_right(void);
-int get_mouse_x1(void);
-int get_mouse_x2(void);
+void sdlgui_set_mouse_button(int left,int mid,int right,int x1,int x2);
+int sdlgui_get_mouse_left(void);
+int sdlgui_get_mouse_mid(void);
+int sdlgui_get_mouse_right(void);
+int sdlgui_get_mouse_x1(void);
+int sdlgui_get_mouse_x2(void);
 
 /* 处理一个 SDL 事件；返回 0 表示应用应退出，1 表示继续。
  * SDL_PollEvent 仍由调用方主循环负责。 */

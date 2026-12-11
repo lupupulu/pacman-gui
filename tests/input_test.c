@@ -26,7 +26,7 @@ static void on_submit(const char *text, void *data)
 
 static void set_color(unsigned color)
 {
-    SDL_SetRenderDrawColor(get_renderer(),
+    SDL_SetRenderDrawColor(sdlgui_get_renderer(),
         (Uint8)((color >> 24) & 0xFF),
         (Uint8)((color >> 16) & 0xFF),
         (Uint8)((color >> 8) & 0xFF),
@@ -62,20 +62,20 @@ static void draw_caret(const layout_input_t *input, TTF_Font *font)
     }
 
     SDL_FRect caret = {x, y, 2.0f, line_height};
-    set_color(get_text_color(TEXT_CONTEXT));
-    SDL_RenderFillRect(get_renderer(), &caret);
+    set_color(theme_get_text_color(TEXT_CONTEXT));
+    SDL_RenderFillRect(sdlgui_get_renderer(), &caret);
 }
 
 static void render(const layout_rect_t *field, const layout_input_t *input,
                    TTF_Font *font)
 {
-    SDL_Renderer *renderer = get_renderer();
+    SDL_Renderer *renderer = sdlgui_get_renderer();
 
-    set_color(get_color("color.0"));
+    set_color(theme_get_color("color.0"));
     SDL_RenderClear(renderer);
 
-    update_root();
-    draw_root();
+    layout_root_update();
+    layout_root_draw();
 
     if (layout_input_is_focused(input)) {
         SDL_FRect border = {
@@ -84,7 +84,7 @@ static void render(const layout_rect_t *field, const layout_input_t *input,
             field->l.width + 4.0f,
             field->l.height + 4.0f
         };
-        set_color(get_color("button.highlight"));
+        set_color(theme_get_color("button.highlight"));
         SDL_RenderRect(renderer, &border);
     }
 
@@ -104,7 +104,7 @@ static TTF_Font *load_test_font(void)
     };
 
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
-        TTF_Font *font = obtain_font(names[i], get_text_size(TEXT_CONTEXT));
+        TTF_Font *font = theme_obtain_font(names[i], theme_get_text_size(TEXT_CONTEXT));
         if (font != NULL) {
             if (i > 0) {
                 SDL_Log("input-test: using fallback CJK font \"%s\"", names[i]);
@@ -118,11 +118,11 @@ static TTF_Font *load_test_font(void)
 int main(void)
 {
     sdlgui_init("input-test", 640, 360, NULL, NULL);
-    if (get_window() == NULL) {
+    if (sdlgui_get_window() == NULL) {
         return 1;
     }
 
-    update_root();
+    layout_root_update();
 
     TTF_Font *font = load_test_font();
     if (font == NULL) {
@@ -130,25 +130,25 @@ int main(void)
         return 1;
     }
 
-    layout_label_t *hint = create_layout_label(
-        get_root_layout(),
+    layout_label_t *hint = layout_create_label(
+        layout_root_get_layout(),
         500.0f, 86.0f, ALIGN_POS_FREE,ALIGN_SIZE_FIXED, ALIGN_POS_TOP_LEFT,
         font,
         "Click the input field and type.\n"
         "Horizontal wheel scrolls the text when it overflows.\n"
         "Enter submits. Esc blurs; press Esc again to quit.",
-        get_text_color(TEXT_CONTEXT)
+        theme_get_text_color(TEXT_CONTEXT)
     );
 
-    layout_rect_t *field = create_layout_rect(
-        get_root_layout(), FIELD_W, FIELD_H, ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
-        get_color("color.1"));
-    layout_input_t *input = create_layout_input(
-        get_root_layout(),
+    layout_rect_t *field = layout_create_rect(
+        layout_root_get_layout(), FIELD_W, FIELD_H, ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
+        theme_get_color("color.1"));
+    layout_input_t *input = layout_create_input(
+        layout_root_get_layout(),
         FIELD_W, FIELD_H, ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
         "中文输入测试：The quick brown fox jumps over the lazy dog",
         font,
-        get_text_color(TEXT_CONTEXT),
+        theme_get_text_color(TEXT_CONTEXT),
         FIELD_MAX_BYTES,
         on_submit,
         NULL
@@ -164,14 +164,14 @@ int main(void)
 
     field->l.x = FIELD_X;
     field->l.y = FIELD_Y;
-    field->color = get_color("color.1");
+    field->color = theme_get_color("color.1");
 
     input->l.x = FIELD_X;
     input->l.y = FIELD_Y;
     layout_input_set_cursor(input, 0);  /* 让初始光标从行首开始，便于观察 */
     input->text_scroll = 0.0f;
 
-    update_root();
+    layout_root_update();
 
     int running = 1;
     while (running) {
@@ -183,8 +183,8 @@ int main(void)
         }
 
         field->color = layout_input_is_focused(input)
-            ? get_color("button.normal")
-            : get_color("color.1");
+            ? theme_get_color("button.normal")
+            : theme_get_color("color.1");
 
         render(field, input, font);
     }

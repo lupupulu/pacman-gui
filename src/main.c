@@ -66,7 +66,7 @@ int main(int argc,char *argv[]){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("No package backend initialized"));
     }
 
-    SDL_Window *window=get_window();
+    SDL_Window *window=sdlgui_get_window();
     if(window==NULL||!SDL_SetWindowMinimumSize(window,WINDOW_MIN_W,WINDOW_MIN_H)){
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                     _("Failed to set minimum window size: %s"),SDL_GetError());

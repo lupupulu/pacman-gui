@@ -55,23 +55,23 @@ int theme_select_system(void);
 
 /* 按点分键名查询。颜色来自当前切片，尺寸（px）和时长（ms）来自主配置。
  * 内置键有默认值；其他键缺失或类型不符时返回 0。 */
-unsigned get_color(const char *key);
-float get_theme_size(const char *key);
-unsigned long get_theme_time(const char *key);
-unsigned get_text_color(theme_text_t index);
+unsigned theme_get_color(const char *key);
+float theme_get_size(const char *key);
+unsigned long theme_get_time(const char *key);
+unsigned theme_get_text_color(theme_text_t index);
 /* 取得字体族名，名称在更换主题或退出前有效。 */
-const char *get_font(theme_text_t index);
-float get_text_size(theme_text_t index);
+const char *theme_get_font(theme_text_t index);
+float theme_get_text_size(theme_text_t index);
 
 /* 按字体族名和字号取字体：命中缓存直接返回；找不到时返回内嵌字体。
  * 返回的 TTF_Font 归缓存所有，调用方不要 TTF_CloseFont()。 */
-TTF_Font *obtain_font(const char *name,float ptsize);
+TTF_Font *theme_obtain_font(const char *name,float ptsize);
 
 /* 按图标文件和逻辑边长取图标。file 可以是绝对路径、相对路径或图标名：
  * 图标名相对主题的 icon_path 查找，无扩展名时优先 .svg 再试 .png。
  * 纹理按请求尺寸栅格化并缓存，找不到时回退到内嵌 lost。
  * 返回的 SDL_Texture 归缓存所有，调用方不要销毁。 */
-SDL_Texture *obtain_icon(const char *file,float size);
+SDL_Texture *theme_obtain_icon(const char *file,float size);
 
 
 #endif

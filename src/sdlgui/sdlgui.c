@@ -48,7 +48,7 @@
 
 /* ---- 路径工具：主题/资源搜索用 ---- */
 
-static char *gui_join_path(const char *left,const char *right){
+static char *sdlgui_join_path(const char *left,const char *right){
     if(left==NULL){ left=""; }
     if(right==NULL){ right=""; }
 
@@ -70,11 +70,11 @@ static char *gui_join_path(const char *left,const char *right){
     return result;
 }
 
-static int gui_path_readable(const char *path){
+static int sdlgui_path_readable(const char *path){
     return path!=NULL&&path[0]!='\0'&&access(path,R_OK)==0;
 }
 
-static char *gui_strdup(const char *text){
+static char *sdlgui_strdup(const char *text){
     if(text==NULL){
         return NULL;
     }
@@ -87,7 +87,7 @@ static char *gui_strdup(const char *text){
 }
 
 /* 把一项追加到 ':' 分隔的搜索路径；失败返回 0，原指针保持有效 */
-static int gui_path_list_add(char **list,const char *entry){
+static int sdlgui_path_list_add(char **list,const char *entry){
     if(entry==NULL||entry[0]=='\0'){
         return 1;
     }
@@ -112,7 +112,7 @@ static int gui_path_list_add(char **list,const char *entry){
 /* 环境 locale 不可用（例如 LANG=C）时，只在 LC_CTYPE 上退回常见 UTF-8
  * locale。CDS/input 的 UTF-8 光标移动依赖 MB_CUR_MAX>1，而 LC_MESSAGES
  * 继续留在 C，避免内建主题意外启用了系统 messages 域的翻译。 */
-static void gui_setup_ctype(void){
+static void sdlgui_setup_ctype(void){
     if(MB_CUR_MAX>1){
         return;
     }
@@ -131,15 +131,15 @@ static void gui_setup_ctype(void){
 }
 
 /* 加载外部主题后按环境 locale 启用完整的本地化（含 LC_MESSAGES）。 */
-static void gui_setup_locale(void){
+static void sdlgui_setup_locale(void){
     if(setlocale(LC_ALL,"")==NULL){
         setlocale(LC_ALL,"C");
     }
-    gui_setup_ctype();
+    sdlgui_setup_ctype();
 }
 
 void sdlgui_i18n_init(void){
-    gui_setup_locale();
+    sdlgui_setup_locale();
 #ifdef SDLGUI_HAVE_GETTEXT
     /* 优先找可执行文件/应用包旁边的 locale，没有再退回编译时的 SDLGUI_LOCALEDIR */
     const char *locale_dir=SDLGUI_LOCALEDIR;
@@ -148,18 +148,18 @@ void sdlgui_i18n_init(void){
 
     const char *base=SDL_GetBasePath();
     if(base!=NULL){
-        from_base=gui_join_path(base,"locale");
-        if(!gui_path_readable(from_base)){
+        from_base=sdlgui_join_path(base,"locale");
+        if(!sdlgui_path_readable(from_base)){
             free(from_base);
             from_base=NULL;
-            from_parent=gui_join_path(base,"../locale");
-            if(!gui_path_readable(from_parent)){
+            from_parent=sdlgui_join_path(base,"../locale");
+            if(!sdlgui_path_readable(from_parent)){
                 free(from_parent);
                 from_parent=NULL;
                 /* macOS 应用包：可执行文件在 Contents/MacOS，翻译在
                  * Contents/Resources/locale。 */
-                from_parent=gui_join_path(base,"../Resources/locale");
-                if(!gui_path_readable(from_parent)){
+                from_parent=sdlgui_join_path(base,"../Resources/locale");
+                if(!sdlgui_path_readable(from_parent)){
                     free(from_parent);
                     from_parent=NULL;
                 }
@@ -239,24 +239,24 @@ static float mouse_wheel[]={0.0f,0.0f};   /* 两次 update 之间累积的滚动
 
 
 
-void set_mouse_pos(float x,float y){
+void sdlgui_set_mouse_pos(float x,float y){
     mouse_pos[0]=x;
     mouse_pos[1]=y;
 }
-void set_mouse_wheel(float x,float y){
+void sdlgui_set_mouse_wheel(float x,float y){
     mouse_wheel[0]+=x;
     mouse_wheel[1]+=y;
 }
-float get_mouse_x(void){
+float sdlgui_get_mouse_x(void){
     return mouse_pos[0];
 }
-float get_mouse_y(void){
+float sdlgui_get_mouse_y(void){
     return mouse_pos[1];
 }
-float get_mouse_wheel_x(void){
+float sdlgui_get_mouse_wheel_x(void){
     return mouse_wheel[0];
 }
-float get_mouse_wheel_y(void){
+float sdlgui_get_mouse_wheel_y(void){
     return mouse_wheel[1];
 }
 
@@ -265,32 +265,32 @@ void sdlgui_consume_wheel(void){
     mouse_wheel[1]=0.0f;
 }
 
-void set_mouse_button(int left,int mid,int right,int x1,int x2){
+void sdlgui_set_mouse_button(int left,int mid,int right,int x1,int x2){
     mouse_buttons[0]=left?1:0;
     mouse_buttons[1]=mid?1:0;
     mouse_buttons[2]=right?1:0;
     mouse_buttons[3]=x1?1:0;
     mouse_buttons[4]=x2?1:0;
 }
-int get_mouse_left(void){
+int sdlgui_get_mouse_left(void){
     return mouse_buttons[0];
 }
-int get_mouse_mid(void){
+int sdlgui_get_mouse_mid(void){
     return mouse_buttons[1];
 }
-int get_mouse_right(void){
+int sdlgui_get_mouse_right(void){
     return mouse_buttons[2];
 }
-int get_mouse_x1(void){
+int sdlgui_get_mouse_x1(void){
     return mouse_buttons[3];
 }
-int get_mouse_x2(void){
+int sdlgui_get_mouse_x2(void){
     return mouse_buttons[4];
 }
 
 
 /* 在主题搜索路径中查找 <name>/config.toml，返回 malloc 路径 */
-static char *find_theme_config(const char *theme_path,const char *name){
+static char *sdlgui_find_theme_config(const char *theme_path,const char *name){
     size_t size=strlen(name)+sizeof("/config.toml");
     char *target=malloc(size);
     if(target==NULL){
@@ -304,38 +304,38 @@ static char *find_theme_config(const char *theme_path,const char *name){
 
 /* 运行时主题目录：可执行文件/应用包里的 assets、当前平台的用户/系统目录。
  * SDLGUI_THEME_PATH 环境变量会完全覆盖这份列表（见 load_theme_by_name）。 */
-static char *build_theme_search_path(void){
+static char *sdlgui_build_theme_search_path(void){
     char *list=NULL;
 
     const char *base=SDL_GetBasePath();
     if(base!=NULL){
         static const char *subdirs[]={"assets","../assets","themes"};
         for(size_t i=0;i<sizeof(subdirs)/sizeof(subdirs[0]);i++){
-            char *entry=gui_join_path(base,subdirs[i]);
+            char *entry=sdlgui_join_path(base,subdirs[i]);
             if(entry!=NULL){
-                gui_path_list_add(&list,entry);
+                sdlgui_path_list_add(&list,entry);
                 free(entry);
             }
         }
     }
 
-    gui_path_list_add(&list,SDLGUI_THEME_PATH);
+    sdlgui_path_list_add(&list,SDLGUI_THEME_PATH);
     return list;
 }
 
 /* 主题搜索路径：SDLGUI_THEME_PATH 完全覆盖，否则用内建列表。 */
-static const char *theme_search_path(char **owned){
+static const char *sdlgui_theme_search_path(char **owned){
     *owned=NULL;
     const char *path=getenv("SDLGUI_THEME_PATH");
     if(path==NULL||path[0]=='\0'){
-        *owned=build_theme_search_path();
+        *owned=sdlgui_build_theme_search_path();
         path=*owned!=NULL?*owned:SDLGUI_THEME_PATH;
     }
     return path;
 }
 
 /* theme.toml 里保存 theme 名到实际主题目录名的映射。 */
-static char *theme_map_lookup(const char *theme_path,const char *key){
+static char *sdlgui_theme_map_lookup(const char *theme_path,const char *key){
     char *file=confc_find_path(theme_path,"theme.toml");
     if(file==NULL){
         return NULL;
@@ -343,7 +343,7 @@ static char *theme_map_lookup(const char *theme_path,const char *key){
 
     confc_t config=toml_load(file);
     const char *value=confc_take_string(confc_find(config.root,key));
-    char *name=value!=NULL&&value[0]!='\0'?gui_strdup(value):NULL;
+    char *name=value!=NULL&&value[0]!='\0'?sdlgui_strdup(value):NULL;
     confc_unload(&config);
     free(file);
     return name;
@@ -352,16 +352,16 @@ static char *theme_map_lookup(const char *theme_path,const char *key){
 static const char default_theme_name[]="default";
 
 /* 根据 theme.toml 把传入值换算成主题名；NULL/空串从 default 键开始。 */
-static char *resolve_theme_name(const char *theme_path,const char *theme){
+static char *sdlgui_resolve_theme_name(const char *theme_path,const char *theme){
     const char *key=(theme!=NULL&&theme[0]!='\0')?theme:default_theme_name;
-    char *mapped=theme_map_lookup(theme_path,key);
-    return mapped!=NULL?mapped:gui_strdup(key);
+    char *mapped=sdlgui_theme_map_lookup(theme_path,key);
+    return mapped!=NULL?mapped:sdlgui_strdup(key);
 }
 
-static void load_theme_config(const char *theme_path,const char *name){
-    char *found=find_theme_config(theme_path,name);
+static void sdlgui_load_theme_config(const char *theme_path,const char *name){
+    char *found=sdlgui_find_theme_config(theme_path,name);
     if(found==NULL&&strcmp(name,default_theme_name)!=0){
-        found=find_theme_config(theme_path,default_theme_name);
+        found=sdlgui_find_theme_config(theme_path,default_theme_name);
     }
     if(found==NULL){
         return;   /* 保持内置主题 */
@@ -378,11 +378,11 @@ static void load_theme_config(const char *theme_path,const char *name){
 /* 独立的主题加载：先查 theme.toml 映射，再按主题名加载配置并选择系统亮/暗。 */
 void sdlgui_theme_init(const char *theme){
     char *owned=NULL;
-    const char *theme_path=theme_search_path(&owned);
+    const char *theme_path=sdlgui_theme_search_path(&owned);
 
-    char *name=resolve_theme_name(theme_path,theme);
+    char *name=sdlgui_resolve_theme_name(theme_path,theme);
     if(name!=NULL){
-        load_theme_config(theme_path,name);
+        sdlgui_load_theme_config(theme_path,name);
         free(name);
     }
     free(owned);
@@ -393,12 +393,12 @@ void sdlgui_theme_init(const char *theme){
 
 /* 找资源文件：先按当前目录/绝对路径找，再找可执行文件旁边和上一级。
  * 应用包里的 assets 在 Contents/Resources/assets，开发时在仓库 assets。 */
-static char *resolve_asset_path(const char *path){
+static char *sdlgui_resolve_asset_path(const char *path){
     if(path==NULL||path[0]=='\0'){
         return NULL;
     }
-    if(gui_path_readable(path)){
-        return gui_strdup(path);
+    if(sdlgui_path_readable(path)){
+        return sdlgui_strdup(path);
     }
     if(path[0]=='/'){
         return NULL;
@@ -410,18 +410,18 @@ static char *resolve_asset_path(const char *path){
     }
 
     char *result=NULL;
-    char *candidate=gui_join_path(base,path);
-    if(gui_path_readable(candidate)){
+    char *candidate=sdlgui_join_path(base,path);
+    if(sdlgui_path_readable(candidate)){
         result=candidate;
         candidate=NULL;
     }
     free(candidate);
 
     if(result==NULL){
-        char *parent=gui_join_path(base,"..");
+        char *parent=sdlgui_join_path(base,"..");
         if(parent!=NULL){
-            candidate=gui_join_path(parent,path);
-            if(gui_path_readable(candidate)){
+            candidate=sdlgui_join_path(parent,path);
+            if(sdlgui_path_readable(candidate)){
                 result=candidate;
                 candidate=NULL;
             }
@@ -477,11 +477,11 @@ void sdlgui_init(const char *title,int width,int height,const char *iconpath,con
 
     /* 内建主题只补 LC_CTYPE，LC_MESSAGES 保持 C（界面为英文）；
      * 外部主题已经在 theme_set() 里启用完整的 gettext 本地化。 */
-    gui_setup_ctype();
+    sdlgui_setup_ctype();
 
     if(iconpath!=NULL){
         /* macOS 上窗口图标无效，但开发时其他平台仍然需要 */
-        char *resolved=resolve_asset_path(iconpath);
+        char *resolved=sdlgui_resolve_asset_path(iconpath);
         SDL_Surface *icon=IMG_Load(resolved!=NULL?resolved:iconpath);
         free(resolved);
         if(!icon){
@@ -513,16 +513,16 @@ void sdlgui_quit(void){
 }
 
 
-void set_window(SDL_Window *w){
+void sdlgui_set_window(SDL_Window *w){
     window=w;
 }
-SDL_Window *get_window(void){
+SDL_Window *sdlgui_get_window(void){
     return window;
 }
-void set_renderer(SDL_Renderer *r){
+void sdlgui_set_renderer(SDL_Renderer *r){
     renderer=r;
 }
-SDL_Renderer *get_renderer(void){
+SDL_Renderer *sdlgui_get_renderer(void){
     return renderer;
 }
 
@@ -540,7 +540,7 @@ int sdlgui_handle_event(const SDL_Event *event){
         return 1;
     }
 
-    SDL_Window *w=get_window();
+    SDL_Window *w=sdlgui_get_window();
 
     switch(event->type){
     case SDL_EVENT_QUIT:
@@ -553,22 +553,22 @@ int sdlgui_handle_event(const SDL_Event *event){
     case SDL_EVENT_WINDOW_RESIZED:
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
     case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
-        update_root();
+        layout_root_update();
         break;
     case SDL_EVENT_SYSTEM_THEME_CHANGED:
         theme_select_system();
         break;
     case SDL_EVENT_MOUSE_MOTION:
         if(w!=NULL&&event->motion.windowID==SDL_GetWindowID(w)){
-            set_mouse_pos(event->motion.x,event->motion.y);
+            sdlgui_set_mouse_pos(event->motion.x,event->motion.y);
         }
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
         if(w!=NULL&&event->button.windowID==SDL_GetWindowID(w)){
-            set_mouse_pos(event->button.x,event->button.y);
+            sdlgui_set_mouse_pos(event->button.x,event->button.y);
             SDL_MouseButtonFlags buttons=SDL_GetMouseState(NULL,NULL);
-            set_mouse_button((buttons&SDL_BUTTON_LMASK)!=0,
+            sdlgui_set_mouse_button((buttons&SDL_BUTTON_LMASK)!=0,
                 (buttons&SDL_BUTTON_MMASK)!=0,
                 (buttons&SDL_BUTTON_RMASK)!=0,
                 (buttons&SDL_BUTTON_X1MASK)!=0,
@@ -577,8 +577,8 @@ int sdlgui_handle_event(const SDL_Event *event){
         break;
     case SDL_EVENT_MOUSE_WHEEL:
         if(w!=NULL&&event->wheel.windowID==SDL_GetWindowID(w)){
-            set_mouse_pos(event->wheel.mouse_x,event->wheel.mouse_y);
-            set_mouse_wheel(event->wheel.x,event->wheel.y);
+            sdlgui_set_mouse_pos(event->wheel.mouse_x,event->wheel.mouse_y);
+            sdlgui_set_mouse_wheel(event->wheel.x,event->wheel.y);
         }
         break;
     default:
@@ -598,15 +598,15 @@ void sdlgui_render_frame(void){
     /* 先同步窗口尺寸和逻辑呈现，再清屏/绘制。缩放窗口时如果先清屏、
      * 后更新逻辑尺寸，这一帧会按旧尺寸绘制，下一帧才恢复，看起来像
      * 旧画面留下的虚影。 */
-    update_root();
+    layout_root_update();
 
-    unsigned background=get_color("color.0");
+    unsigned background=theme_get_color("color.0");
     SDL_SetRenderDrawColor(renderer,
         (background>>24)&0xFF,(background>>16)&0xFF,
         (background>>8)&0xFF,background&0xFF);
     SDL_RenderClear(renderer);
 
-    draw_root();
+    layout_root_draw();
 
     SDL_RenderPresent(renderer);
     rendering=0;
@@ -626,7 +626,7 @@ static bool SDLCALL sdlgui_live_resize_watch(void *userdata,SDL_Event *event){
         return true;
     }
 
-    SDL_Window *w=get_window();
+    SDL_Window *w=sdlgui_get_window();
     if(w!=NULL&&event->window.windowID==SDL_GetWindowID(w)){
         sdlgui_render_frame();
     }

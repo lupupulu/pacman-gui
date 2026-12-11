@@ -20,7 +20,7 @@
 
 - `else` 紧跟在右花括号后：`}else{`、`}else if(...){`。
 - 控制关键字和括号之间不加空格：`if(...)`、`for(...)`、`while(...)`、`switch(...)`。
-- 函数调用、参数列表、数组下标中逗号后不加空格：`ALIGN_POS(ALIGN_START,ALIGN_START,0,0)`、`create_layout(a,b,c)`。
+- 函数调用、参数列表、数组下标中逗号后不加空格：`ALIGN_POS(ALIGN_START,ALIGN_START,0,0)`、`layout_create(a,b,c)`。
 - 二元运算符、赋值、比较、三元运算符两侧不加空格：
 
   ```c
@@ -47,7 +47,7 @@
 - 多行函数调用保持 4 空格续行，末尾 `);` 单独一行：
 
   ```c
-  layout_list_t *list=create_layout_list(
+  layout_list_t *list=layout_create_list(
       parent,
       0.0f,
       0.0f,
@@ -64,12 +64,12 @@
 ## 命名与接口
 
 - 类型使用 `_t` 后缀：`layout_t`、`widget_selector_t`、`layout_input_t`。
-- 布局构造函数使用 `create_layout_*`：`create_layout_list`、`create_layout_label`、
-  `create_layout_input`、`create_layout_package`。
+- 布局构造函数使用 `layout_create_*`：`layout_create_list`、`layout_create_label`、
+  `layout_create_input`、`layout_create_package`。
 - 控件构造函数沿用现有前缀：
   - `widget_create_*`：主题版本
   - `widget_create_raw_*`：显式传入尺寸/字体/颜色的 raw 版本
-  - `set_*`：控件属性设置
+  - `widget_*_set_*`：控件属性设置
 - 内部辅助函数使用 `static`，命名为 `xxx_yyy`；文件内部状态也用 `_` 分隔。
 - 公开函数和结构体字段要能表达用途；已有公开 API 不要随意改名。
 

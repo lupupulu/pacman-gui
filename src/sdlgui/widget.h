@@ -148,10 +148,10 @@ widget_selector_t *widget_create_selector_title(void *parent,align_pos_t align_p
     selector_callback_func callback,void *data,...);
 
 /* 设置/重设第 i 项文字（会重建该项文字纹理）和项目宽度。 */
-void set_selector_item(widget_selector_t *selector,size_t i,const char *text);
-void set_selector_item_width(widget_selector_t *selector,float width);
+void widget_selector_set_item(widget_selector_t *selector,size_t i,const char *text);
+void widget_selector_set_item_width(widget_selector_t *selector,float width);
 /* 切换为纵向导航，保留回调、选中项和每项尺寸。 */
-void set_selector_vertical(widget_selector_t *selector,int vertical);
+void widget_selector_set_vertical(widget_selector_t *selector,int vertical);
 
 typedef void (*widget_size_func)(float *w,float *h);
 typedef struct {
@@ -258,8 +258,8 @@ typedef struct {
 
 /* all_height 是内容总长度，direction=0 竖向、1 横向；滑块长度取视口与内容的
  * 比例并限制在 least_height 以上。callback 收到绝对滚动偏移，
- * 可直接用于 list_set_slide()。 */
-widget_slider_t *create_layout_slider(void *parent,align_pos_t align_pos,align_size_t align_size,align_pos_t slider_pos,align_size_t slider_size,
+ * 可直接用于 layout_list_set_slide()。 */
+widget_slider_t *widget_create_slider(void *parent,align_pos_t align_pos,align_size_t align_size,align_pos_t slider_pos,align_size_t slider_size,
     float all_height,int direction,slider_callback_func callback,void *data);
 
 /* 同步滑块位置（例如列表滚轮滚动后调用），不触发 callback。 */
@@ -285,16 +285,16 @@ typedef struct {
 /* 左侧文字 + 右侧控件的通用行布局。
  * text 的所有权会在成功后交给 item；widget 会被挂到 item 下。
  * w<=0 时由 align 决定宽度，h<=0 时使用主题 item_height。 */
-widget_item_t *create_raw_item(void *parent,align_pos_t align_pos,align_size_t align_size,float w,float h,
+widget_item_t *widget_create_raw_item(void *parent,align_pos_t align_pos,align_size_t align_size,float w,float h,
     draft_texture_t *text,int type,void *widget);
 
 /* 右侧开关/按钮；按钮宽度取主题 switch_width。 */
-widget_item_t *create_item_switch(void *parent,align_pos_t align_pos,align_size_t align_size,const char *text,
+widget_item_t *widget_create_item_switch(void *parent,align_pos_t align_pos,align_size_t align_size,const char *text,
     switch_callback_func callback,void *data);
-widget_item_t *create_item_with_button(void *parent,align_pos_t align_pos,align_size_t align_size,const char *text,
+widget_item_t *widget_create_item_with_button(void *parent,align_pos_t align_pos,align_size_t align_size,const char *text,
     const char *button,button_callback_func callback,void *data);
 /* 右侧 selector；每一项宽度取主题 selector_item_width。 */
-widget_item_t *create_item_selector(void *parent,align_pos_t align_pos,align_size_t align_size,const char *text,
+widget_item_t *widget_create_item_selector(void *parent,align_pos_t align_pos,align_size_t align_size,const char *text,
     selector_callback_func callback,void *data,...);
 
 

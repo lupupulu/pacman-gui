@@ -70,7 +70,7 @@ struct layout_input_t{
 
 /* 创建输入框布局；text 可为 NULL，font 必须非 NULL；
  * max_bytes=0 表示不限制文本字节数。 */
-layout_input_t *create_layout_input(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,
+layout_input_t *layout_create_input(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,
     const char *text,TTF_Font *font,unsigned color,size_t max_bytes,
     input_callback_func callback,void *data);
 

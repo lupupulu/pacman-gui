@@ -42,13 +42,13 @@ static void draft_text_init(draft_text_t *d,align_pos_t align_pos,align_size_t a
 
 static layout_t root={.son_resizable=1,.enable=1,.active=1,.update=layout_update};
 
-void resize_root(int w,int h){
+void layout_root_resize(int w,int h){
     root.width=w;
     root.height=h;
 }
 
-void update_root(void){
-    if(get_window()==NULL||renderer==NULL){
+void layout_root_update(void){
+    if(sdlgui_get_window()==NULL||renderer==NULL){
         return;
     }
 
@@ -56,7 +56,7 @@ void update_root(void){
     sdlgui_sync_render_geometry();
 
     int w=0,h=0;
-    if(!SDL_GetWindowSize(get_window(),&w,&h)){
+    if(!SDL_GetWindowSize(sdlgui_get_window(),&w,&h)){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("Get size of window failed: %s"),SDL_GetError());
         return;
     }
@@ -71,24 +71,24 @@ void update_root(void){
     layout_update(&root);
     layout_update_sons((sublayout_t *)&root);
 }
-const layout_t *get_root(void){
+const layout_t *layout_root_get(void){
     return &root;
 }
-layout_t *get_root_layout(void){
+layout_t *layout_root_get_layout(void){
     return &root;
 }
 
-float get_root_w(void){
+float layout_root_width(void){
     return root.width;
 }
-float get_root_h(void){
+float layout_root_height(void){
     return root.height;
 }
 
 
 /* 把绘制限制在 [x,x+w) x [y,y+h) 内；已有裁剪区时取交集。
- * 成功返回 1，old/had_clip 用于 draw_clip_end() 恢复原来的裁剪状态。 */
-static int draw_clip_begin(float x,float y,float w,float h,SDL_Rect *old,int *had_clip){
+ * 成功返回 1，old/had_clip 用于 layout_clip_end() 恢复原来的裁剪状态。 */
+static int layout_clip_begin(float x,float y,float w,float h,SDL_Rect *old,int *had_clip){
     if(renderer==NULL){
         return 0;
     }
@@ -129,7 +129,7 @@ static int draw_clip_begin(float x,float y,float w,float h,SDL_Rect *old,int *ha
     return SDL_SetRenderClipRect(renderer,&clip)?1:0;
 }
 
-static void draw_clip_end(const SDL_Rect *old,int had_clip){
+static void layout_clip_end(const SDL_Rect *old,int had_clip){
     SDL_SetRenderClipRect(renderer,had_clip?old:NULL);
 }
 
@@ -139,7 +139,7 @@ static int layout_aligned_outside(const sublayout_t *l){
 }
 
 /* 外侧子布局沿用祖先的裁剪区；普通子布局额外受当前布局边界裁剪。 */
-static void draw_sublayout(sublayout_t *sl){
+static void layout_sublayout_draw(sublayout_t *sl){
     if(sl==NULL){
         return;
     }
@@ -150,7 +150,7 @@ static void draw_sublayout(sublayout_t *sl){
 
     SDL_Rect old;
     int had_clip=0;
-    int visible=draw_clip_begin(l->x,l->y,l->width,l->height,&old,&had_clip);
+    int visible=layout_clip_begin(l->x,l->y,l->width,l->height,&old,&had_clip);
     if(visible&&sl->draw){
         sl->draw(sl);
     }
@@ -164,29 +164,29 @@ static void draw_sublayout(sublayout_t *sl){
             }
             if(layout_aligned_outside((sublayout_t *)child)){
                 if(visible){
-                    draw_clip_end(&old,had_clip);
+                    layout_clip_end(&old,had_clip);
                 }
-                draw_sublayout((sublayout_t *)child);
+                layout_sublayout_draw((sublayout_t *)child);
                 if(visible){
-                    visible=draw_clip_begin(l->x,l->y,l->width,l->height,&old,&had_clip);
+                    visible=layout_clip_begin(l->x,l->y,l->width,l->height,&old,&had_clip);
                 }
             }else if(visible){
-                draw_sublayout((sublayout_t *)child);
+                layout_sublayout_draw((sublayout_t *)child);
             }
         }
     }
 
     if(visible){
-        draw_clip_end(&old,had_clip);
+        layout_clip_end(&old,had_clip);
     }
 }
 
-void draw_root(void){
-    draw_sublayout((sublayout_t *)&root);
+void layout_root_draw(void){
+    layout_sublayout_draw((sublayout_t *)&root);
 }
 
 
-void rect_draw(void *p){
+void layout_rect_draw(void *p){
     layout_rect_t *rect=p;
     layout_t *l=&rect->l;
     SDL_FRect box={.x=l->x,.y=l->y,.w=l->width,.h=l->height};
@@ -198,7 +198,7 @@ void rect_draw(void *p){
     SDL_RenderFillRect(renderer,&box);
 }
 
-void *create_layout(size_t siz,layout_t *parent,float w,float h,layout_draw_func draw,layout_update_func update,layout_clear_func clear,layout_mouse_func mouse,align_pos_t align_pos,align_size_t align_size){
+void *layout_create(size_t siz,layout_t *parent,float w,float h,layout_draw_func draw,layout_update_func update,layout_clear_func clear,layout_mouse_func mouse,align_pos_t align_pos,align_size_t align_size){
     if(siz<sizeof(layout_t)){
         return NULL;
     }
@@ -227,7 +227,7 @@ void *create_layout(size_t siz,layout_t *parent,float w,float h,layout_draw_func
     new->enable=1;         // 新建的布局默认启用
     new->active=1;
     new->son_resizable=1;  // sons 数组是 realloc 出来的，可以继续增删、需要 free
-    new->need_free=1;      // 本结构体是 malloc 出来的，delete_layout 时要 free
+    new->need_free=1;      // 本结构体是 malloc 出来的，layout_delete 时要 free
     new->align_pos=align_pos;
     new->align_size=align_size;
     new->parent=(sublayout_t*)parent;   /* layout_t 与 sublayout_t 前缀相同，可互转 */
@@ -278,12 +278,12 @@ int layout_attach(layout_t *child,layout_t *parent){
     return 1;
 }
 
-void delete_layout(layout_t *l){
+void layout_delete(layout_t *l){
     /* 逆序删除：后创建的子布局可能持有对先创建兄弟的回调/指针
      * （例如 tabs 会恢复外部 selector 的 callback），逆序能保证被引用的
      * 对象还活着；和构造顺序相反的析构也更符合栈式生命周期。 */
     for(size_t i=l->son_size;i>0;i--){
-        delete_layout(l->sons[i-1]);
+        layout_delete(l->sons[i-1]);
     }
     if(l->son_resizable){
         free(l->sons);
@@ -310,7 +310,7 @@ void layout_update_sons(sublayout_t *sl){
         }else if(son[i]->animation!=NULL){
             layout_update(son[i]);
         }
-        if(l->x<get_root_w()*2&&l->y<get_root_h()*2&&l->x+l->width>-get_root_w()*2&&l->y+l->height>-get_root_h()*2){
+        if(l->x<layout_root_width()*2&&l->y<layout_root_height()*2&&l->x+l->width>-layout_root_width()*2&&l->y+l->height>-layout_root_height()*2){
             layout_update_sons((sublayout_t *)son[i]);
         }
     }
@@ -320,8 +320,8 @@ static int layout_contains_mouse(const layout_t *l){
     if(l==NULL||l->width<0.0f||l->height<0.0f){
         return 0;
     }
-    float mx=get_mouse_x();
-    float my=get_mouse_y();
+    float mx=sdlgui_get_mouse_x();
+    float my=sdlgui_get_mouse_y();
     return mx>=l->x&&mx<=l->x+l->width&&my>=l->y&&my<=l->y+l->height;
 }
 
@@ -340,7 +340,7 @@ static void layout_mouse_dispatch(layout_t *son,int within_clip){
     son->mouse_inside=inside;
 
     int tracking=son->mouse_tracking;
-    int button_down=get_mouse_left()!=0;
+    int button_down=sdlgui_get_mouse_left()!=0;
     int visit=inside||was_inside||tracking;
     for(size_t i=0;i<son->son_size;i++){
         layout_t *child=son->sons[i];
@@ -393,7 +393,7 @@ void layout_set_animation(layout_t *layout,layout_animate_func animation){
     layout->animation_start=animation!=NULL?SDL_GetTicks():0;
 }
 
-static float aligned_position(align_axis_t mode,float origin,float extent,float child,float offset,float current){
+static float align_position(align_axis_t mode,float origin,float extent,float child,float offset,float current){
     switch(mode){
     case ALIGN_START: return origin+offset;
     case ALIGN_END: return origin+extent-child+offset;
@@ -404,7 +404,7 @@ static float aligned_position(align_axis_t mode,float origin,float extent,float 
     }
 }
 
-static float aligned_size(align_extent_t mode,float parent,float value,float current){
+static float align_extent(align_extent_t mode,float parent,float value,float current){
     switch(mode){
     case ALIGN_SCALE: return parent*value;
     case ALIGN_OFFSET: return parent+value;
@@ -419,10 +419,10 @@ static void layout_align(sublayout_t *l){
     sublayout_t *parent=l->parent;
     align_size_t size=l->align_size;
     align_pos_t pos=l->align_pos;
-    l->width=aligned_size(size.width,parent->width,size.width_offset,l->width);
-    l->height=aligned_size(size.height,parent->height,size.height_offset,l->height);
-    l->x=aligned_position(pos.horizon,parent->x,parent->width,l->width,pos.horizon_offset,l->x);
-    l->y=aligned_position(pos.vertical,parent->y,parent->height,l->height,pos.vertical_offset,l->y);
+    l->width=align_extent(size.width,parent->width,size.width_offset,l->width);
+    l->height=align_extent(size.height,parent->height,size.height_offset,l->height);
+    l->x=align_position(pos.horizon,parent->x,parent->width,l->width,pos.horizon_offset,l->x);
+    l->y=align_position(pos.vertical,parent->y,parent->height,l->height,pos.vertical_offset,l->y);
 }
 
 void layout_update(void *p){
@@ -436,9 +436,9 @@ void layout_update(void *p){
     }
 }
 
-layout_rect_t *create_layout_rect(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,unsigned color){
+layout_rect_t *layout_create_rect(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,unsigned color){
     layout_t *p=parent?parent:&root;
-    layout_rect_t *r=create_layout(sizeof(layout_rect_t),p,w,h,rect_draw,layout_update,NULL,NULL,align_pos,align_size);
+    layout_rect_t *r=layout_create(sizeof(layout_rect_t),p,w,h,layout_rect_draw,layout_update,NULL,NULL,align_pos,align_size);
     r->color=color;
     return r;
 }
@@ -446,7 +446,7 @@ layout_rect_t *create_layout_rect(void *parent,float w,float h,align_pos_t align
 
 /* label 的尺寸变化时，文字要按新的宽度重新换行、按新的高度裁剪。
  * 清掉旧缓存，下一次 draft_draw_text() 会用新限制重建。 */
-static void label_sync_text_limits(layout_label_t *label){
+static void layout_label_sync_limits(layout_label_t *label){
     if(label==NULL){
         return;
     }
@@ -458,23 +458,23 @@ static void label_sync_text_limits(layout_label_t *label){
     }
 }
 
-static void label_update(void *p){
+static void layout_label_update(void *p){
     layout_label_t *label=p;
     if(label==NULL){
         return;
     }
     layout_update(&label->l);
-    label_sync_text_limits(label);
+    layout_label_sync_limits(label);
 }
 
-void label_draw(void *p){
+void layout_label_draw(void *p){
     layout_label_t *label=p;
     if(label==NULL||renderer==NULL){
         return;
     }
 
     layout_align((sublayout_t *)label);
-    label_sync_text_limits(label);
+    layout_label_sync_limits(label);
     /* 首次显示或缩放后，先取得新文字尺寸，再由 draft 按 text_align 定位。 */
     if(!label->text.can_change&&label->text.cache==NULL){
         draft_text_rebuild_cache(&label->text);
@@ -482,7 +482,7 @@ void label_draw(void *p){
     draft_draw_text(&label->text);
 }
 
-static void label_clear(void *p){
+static void layout_label_clear(void *p){
     layout_label_t *label=p;
     if(label==NULL){
         return;
@@ -492,7 +492,7 @@ static void label_clear(void *p){
     label->text.context=NULL;
 }
 
-layout_label_t *create_layout_label(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,
+layout_label_t *layout_create_label(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,
     align_pos_t text_align,TTF_Font *font,const char *context,unsigned color){
     if(font==NULL||w<=0.0f||h<=0.0f){
         return NULL;
@@ -507,14 +507,14 @@ layout_label_t *create_layout_label(void *parent,float w,float h,align_pos_t ali
     memcpy(copy,text,length+1);
 
     layout_t *p=parent?parent:&root;
-    layout_label_t *label=create_layout(
+    layout_label_t *label=layout_create(
         sizeof(*label),
         p,
         w,
         h,
-        label_draw,
-        label_update,
-        label_clear,
+        layout_label_draw,
+        layout_label_update,
+        layout_label_clear,
         NULL,
         align_pos,align_size
     );
@@ -526,7 +526,7 @@ layout_label_t *create_layout_label(void *parent,float w,float h,align_pos_t ali
     draft_text_init(&label->text,text_align,ALIGN_SIZE_FIXED,font,copy,w,h,color);
     label->text.parent=(sublayout_t *)&label->l;
 
-    label_update(label);
+    layout_label_update(label);
     return label;
 }
 
@@ -1511,16 +1511,16 @@ typedef struct {
 
 typedef darray_t(icon_text_part_t) icon_text_parts_t;
 
-static int icon_text_name_start(char c){
+static int draft_icon_text_name_start(char c){
     return (c>='A'&&c<='Z')||(c>='a'&&c<='z')||c=='_';
 }
 
-static int icon_text_name_char(char c){
-    return icon_text_name_start(c)||(c>='0'&&c<='9');
+static int draft_icon_text_name_char(char c){
+    return draft_icon_text_name_start(c)||(c>='0'&&c<='9');
 }
 
 /* 文字段按单行处理：换行符替换成空格，绝不调用 Wrapped 版本 */
-static SDL_Surface *icon_text_render_segment(TTF_Font *font,const char *text,size_t length,SDL_Color color){
+static SDL_Surface *draft_icon_text_render_segment(TTF_Font *font,const char *text,size_t length,SDL_Color color){
     if(length==0){
         return NULL;
     }
@@ -1540,8 +1540,8 @@ static SDL_Surface *icon_text_render_segment(TTF_Font *font,const char *text,siz
     return draft_text_sharpen(surface);
 }
 
-static int icon_text_add_segment(icon_text_parts_t *parts,TTF_Font *font,const char *text,size_t length,SDL_Color color){
-    SDL_Surface *surface=icon_text_render_segment(font,text,length,color);
+static int draft_icon_text_add_segment(icon_text_parts_t *parts,TTF_Font *font,const char *text,size_t length,SDL_Color color){
+    SDL_Surface *surface=draft_icon_text_render_segment(font,text,length,color);
     if(surface==NULL){
         return 0;
     }
@@ -1560,7 +1560,7 @@ static int icon_text_add_segment(icon_text_parts_t *parts,TTF_Font *font,const c
     return 1;
 }
 
-static int icon_text_add_icon(icon_text_parts_t *parts,SDL_Texture *icon,int icon_height){
+static int draft_icon_text_add_icon(icon_text_parts_t *parts,SDL_Texture *icon,int icon_height){
     if(icon==NULL){
         return 1;   /* 没有可用图标时跳过这个占位符 */
     }
@@ -1587,7 +1587,7 @@ static int icon_text_add_icon(icon_text_parts_t *parts,SDL_Texture *icon,int ico
     return da_add(sizeof(part),parts,&part)==0?1:0;
 }
 
-static void icon_text_free_parts(icon_text_parts_t *parts){
+static void draft_icon_text_free_parts(icon_text_parts_t *parts){
     for(size_t i=0;i<parts->size;i++){
         if(parts->arr[i].surface!=NULL){
             SDL_DestroySurface(parts->arr[i].surface);
@@ -1638,8 +1638,8 @@ draft_texture_t *draft_create_icon_with_text(align_pos_t align_pos,align_size_t 
 
         /* 先把反斜杠之前的文字冲出来 */
         if(p>literal){
-            if(!icon_text_add_segment(&parts,font,literal,(size_t)(p-literal),text_color)){
-                icon_text_free_parts(&parts);
+            if(!draft_icon_text_add_segment(&parts,font,literal,(size_t)(p-literal),text_color)){
+                draft_icon_text_free_parts(&parts);
                 return NULL;
             }
         }
@@ -1653,8 +1653,8 @@ draft_texture_t *draft_create_icon_with_text(align_pos_t align_pos,align_size_t 
 
         if(p[1]=='\\'){
             /* 转义反斜杠：只保留一个 */
-            if(!icon_text_add_segment(&parts,font,p,1,text_color)){
-                icon_text_free_parts(&parts);
+            if(!draft_icon_text_add_segment(&parts,font,p,1,text_color)){
+                draft_icon_text_free_parts(&parts);
                 return NULL;
             }
             p+=2;
@@ -1662,10 +1662,10 @@ draft_texture_t *draft_create_icon_with_text(align_pos_t align_pos,align_size_t 
             continue;
         }
 
-        if(icon_text_name_start(p[1])){
+        if(draft_icon_text_name_start(p[1])){
             const char *name=p+1;
             const char *end=name+1;
-            while(icon_text_name_char(*end)){
+            while(draft_icon_text_name_char(*end)){
                 end++;
             }
             size_t length=(size_t)(end-name);
@@ -1673,20 +1673,20 @@ draft_texture_t *draft_create_icon_with_text(align_pos_t align_pos,align_size_t 
             char small[64];
             char *copy=(length<sizeof(small))?small:malloc(length+1);
             if(copy==NULL){
-                icon_text_free_parts(&parts);
+                draft_icon_text_free_parts(&parts);
                 return NULL;
             }
             memcpy(copy,name,length);
             copy[length]='\0';
 
-            SDL_Texture *icon=obtain_icon(copy,hl>0.0f?hl:(float)line_height/scale);
+            SDL_Texture *icon=theme_obtain_icon(copy,hl>0.0f?hl:(float)line_height/scale);
             if(copy!=small){
                 free(copy);
             }
 
             size_t before=parts.size;
-            if(!icon_text_add_icon(&parts,icon,icon_height)){
-                icon_text_free_parts(&parts);
+            if(!draft_icon_text_add_icon(&parts,icon,icon_height)){
+                draft_icon_text_free_parts(&parts);
                 return NULL;
             }
             if(parts.size>before){
@@ -1703,14 +1703,14 @@ draft_texture_t *draft_create_icon_with_text(align_pos_t align_pos,align_size_t 
     }
 
     if(p>literal){
-        if(!icon_text_add_segment(&parts,font,literal,(size_t)(p-literal),text_color)){
-            icon_text_free_parts(&parts);
+        if(!draft_icon_text_add_segment(&parts,font,literal,(size_t)(p-literal),text_color)){
+            draft_icon_text_free_parts(&parts);
             return NULL;
         }
     }
 
     if(parts.size==0){
-        icon_text_free_parts(&parts);
+        draft_icon_text_free_parts(&parts);
         return NULL;
     }
 
@@ -1719,7 +1719,7 @@ draft_texture_t *draft_create_icon_with_text(align_pos_t align_pos,align_size_t 
         natural_width+=(float)parts.arr[i].width;
     }
     if(natural_width<1.0f){
-        icon_text_free_parts(&parts);
+        draft_icon_text_free_parts(&parts);
         return NULL;
     }
 
@@ -1740,14 +1740,14 @@ draft_texture_t *draft_create_icon_with_text(align_pos_t align_pos,align_size_t 
         }
     }
     if(target_width<1||target_height<1){
-        icon_text_free_parts(&parts);
+        draft_icon_text_free_parts(&parts);
         return NULL;
     }
 
     SDL_Texture *canvas=SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGBA32,
                                           SDL_TEXTUREACCESS_TARGET,target_width,target_height);
     if(canvas==NULL){
-        icon_text_free_parts(&parts);
+        draft_icon_text_free_parts(&parts);
         return NULL;
     }
     /* 图标/文字以直通 alpha 绘制到透明目标上，目标内容因此是预乘 alpha；
@@ -1758,7 +1758,7 @@ draft_texture_t *draft_create_icon_with_text(align_pos_t align_pos,align_size_t 
     SDL_Texture *previous=SDL_GetRenderTarget(renderer);
     if(!SDL_SetRenderTarget(renderer,canvas)){
         SDL_DestroyTexture(canvas);
-        icon_text_free_parts(&parts);
+        draft_icon_text_free_parts(&parts);
         return NULL;
     }
 
@@ -1797,7 +1797,7 @@ draft_texture_t *draft_create_icon_with_text(align_pos_t align_pos,align_size_t 
     }
 
     SDL_SetRenderTarget(renderer,previous);
-    icon_text_free_parts(&parts);
+    draft_icon_text_free_parts(&parts);
 
     draft_texture_t *d=calloc(1,sizeof(*d));
     if(d==NULL){
@@ -2098,9 +2098,9 @@ bbox_rrect_t *bbox_create_rrect(align_pos_t align_pos,align_size_t align_size,fl
     return bbox;
 }
 
-layout_button_t *create_layout_button(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,button_callback_func callback,void *data,...){
+layout_button_t *layout_create_button(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,button_callback_func callback,void *data,...){
     layout_t *p=parent?parent:&root;
-    layout_button_t *l=create_layout(sizeof(layout_button_t),p,w,h,NULL,layout_update,button_clear,button_mouse,align_pos,align_size);
+    layout_button_t *l=layout_create(sizeof(layout_button_t),p,w,h,NULL,layout_update,layout_button_clear,layout_button_mouse,align_pos,align_size);
     if(l==NULL){
         return NULL;
     }
@@ -2137,7 +2137,7 @@ layout_button_t *create_layout_button(void *parent,float w,float h,align_pos_t a
     return l;
 }
 
-void button_clear(void *p){
+void layout_button_clear(void *p){
     layout_button_t *l=p;
     if(l->sublayout_resizable){
         for(size_t i=0;i<l->bboxes_size;i++){
@@ -2149,7 +2149,7 @@ void button_clear(void *p){
     }
 }
 
-static void button_update_status(layout_button_t *l,button_status_t status){
+static void layout_button_update_status(layout_button_t *l,button_status_t status){
     if(l->status==status){
         return;
     }
@@ -2167,7 +2167,7 @@ static void layout_update_ancestors(sublayout_t *sl){
     layout_align(sl);
 }
 
-void button_mouse(void *p){
+void layout_button_mouse(void *p){
     layout_button_t *l=p;
 
     layout_update_ancestors((sublayout_t *)&l->l);
@@ -2175,13 +2175,13 @@ void button_mouse(void *p){
     int hover=FALSE;
     for(size_t i=0;i<l->bboxes_size;i++){
         bbox_t *bbox=l->bboxes[i];
-        if(bbox!=NULL&&bbox->check(bbox,get_mouse_x(),get_mouse_y())){
+        if(bbox!=NULL&&bbox->check(bbox,sdlgui_get_mouse_x(),sdlgui_get_mouse_y())){
             hover=TRUE;
             break;
         }
     }
 
-    int pressed=get_mouse_left()!=0;
+    int pressed=sdlgui_get_mouse_left()!=0;
     int was_pressed=l->left_last_state!=0;
     int was_hover=l->hover_last!=0;
     int trigger=FALSE;
@@ -2206,11 +2206,11 @@ void button_mouse(void *p){
     l->hover_last=hover?1u:0u;
 
     if(trigger){
-        button_update_status(l,BUTTON_STATUS_TRIGGER);
+        layout_button_update_status(l,BUTTON_STATUS_TRIGGER);
     }else if(hover){
-        button_update_status(l,BUTTON_STATUS_HOVER);
+        layout_button_update_status(l,BUTTON_STATUS_HOVER);
     }else{
-        button_update_status(l,BUTTON_STATUS_OUT);
+        layout_button_update_status(l,BUTTON_STATUS_OUT);
     }
     /* 子布局的鼠标遍历由 layout_mouse() 统一继续，这里不递归 */
 }
@@ -2221,41 +2221,41 @@ void button_mouse(void *p){
 #define LIST_WHEEL_STEP 32.0f
 
 /* list 的子布局存放在自己的 sons 里，不进入 layout_t.sons，
- * 所以通用的 layout_update_sons()/layout_mouse()/draw_root() 不会遍历它们。
+ * 所以通用的 layout_update_sons()/layout_mouse()/layout_root_draw() 不会遍历它们。
  * 每个子布局的 parent 指向前一个子布局，第一个子布局的 parent 临时指向
  * list 自身；list 自己负责从当前起点开始按可见性更新/绘制/处理鼠标。 */
 
-static float list_item_extent(const layout_list_t *l,const layout_t *item){
+static float layout_list_item_extent(const layout_list_t *l,const layout_t *item){
     return l->direction?item->width:item->height;
 }
 
-static float list_view_extent(const layout_list_t *l){
+static float layout_list_view_extent(const layout_list_t *l){
     return l->direction?l->l.width:l->l.height;
 }
 
 /* 内容总长度包含前/后留白，滚动范围和滑块都按这个长度计算。 */
-static float list_content_extent(const layout_list_t *l){
+static float layout_list_content_extent(const layout_list_t *l){
     float total=l->front_offset+l->back_offset;
     for(size_t i=0;i<l->sons.size;i++){
-        total+=list_item_extent(l,l->sons.arr[i]);
+        total+=layout_list_item_extent(l,l->sons.arr[i]);
     }
     return total;
 }
 
-static float list_scroll_offset(const layout_list_t *l){
+static float layout_list_scroll_offset(const layout_list_t *l){
     float offset=l->start;
     if(l->i>l->sons.size){
         return offset;
     }
     for(size_t i=0;i<l->i;i++){
-        offset+=list_item_extent(l,l->sons.arr[i]);
+        offset+=layout_list_item_extent(l,l->sons.arr[i]);
     }
     return offset;
 }
 
 /* 把绝对滚动量换算回 (i,start)：i 是第一个可见子布局，
  * start 是它相对 list 起点已经滚过去的距离。 */
-static void list_set_scroll_offset(layout_list_t *l,float offset){
+static void layout_list_set_scroll_offset(layout_list_t *l,float offset){
     if(l->sons.size==0){
         l->i=0;
         l->start=0.0f;
@@ -2266,10 +2266,10 @@ static void list_set_scroll_offset(layout_list_t *l,float offset){
     }
 
     /* start 是相对当前 item 的滚动量；front_offset 由
-     * list_set_start_align() 负责把第 0 个 item 整体下移。 */
+     * layout_list_set_start_align() 负责把第 0 个 item 整体下移。 */
     size_t i=0;
     while(i+1<l->sons.size){
-        float extent=list_item_extent(l,l->sons.arr[i]);
+        float extent=layout_list_item_extent(l,l->sons.arr[i]);
         if(extent>0.0f&&offset>=extent){
             offset-=extent;
             i++;
@@ -2281,9 +2281,9 @@ static void list_set_scroll_offset(layout_list_t *l,float offset){
     l->start=offset;
 }
 
-static void list_refresh_slidable(layout_list_t *l){
-    float content=list_content_extent(l);
-    float view=list_view_extent(l);
+static void layout_list_refresh_slidable(layout_list_t *l){
+    float content=layout_list_content_extent(l);
+    float view=layout_list_view_extent(l);
     l->can_be_slided=(content>view+0.5f)?1:0;
     if(!l->can_be_slided){
         l->i=0;
@@ -2291,9 +2291,9 @@ static void list_refresh_slidable(layout_list_t *l){
     }
 }
 
-static void list_clamp_scroll(layout_list_t *l,float offset){
-    float content=list_content_extent(l);
-    float view=list_view_extent(l);
+static void layout_list_clamp_scroll(layout_list_t *l,float offset){
+    float content=layout_list_content_extent(l);
+    float view=layout_list_view_extent(l);
     float max_offset=content-view;
     if(max_offset<0.0f){
         max_offset=0.0f;
@@ -2303,17 +2303,17 @@ static void list_clamp_scroll(layout_list_t *l,float offset){
     }else if(offset>max_offset){
         offset=max_offset;
     }
-    list_set_scroll_offset(l,offset);
+    layout_list_set_scroll_offset(l,offset);
 }
 
-static int list_item_after_view(const layout_list_t *l,const layout_t *item){
+static int layout_list_item_after_view(const layout_list_t *l,const layout_t *item){
     if(l->direction){
         return item->x>=l->l.x+l->l.width;
     }
     return item->y>=l->l.y+l->l.height;
 }
 
-static int list_item_before_view(const layout_list_t *l,const layout_t *item){
+static int layout_list_item_before_view(const layout_list_t *l,const layout_t *item){
     if(l->direction){
         return item->x+item->width<=l->l.x;
     }
@@ -2321,18 +2321,18 @@ static int list_item_before_view(const layout_list_t *l,const layout_t *item){
 }
 
 /* 第一个子布局对齐到 list：沿延伸方向再减去 start。 */
-static void list_set_start_align(layout_list_t *l,layout_t *item){
+static void layout_list_set_start_align(layout_list_t *l,layout_t *item){
     float offset=l->front_offset-l->start;
     item->align_pos=ALIGN_POS(ALIGN_START,ALIGN_START,l->direction?offset:0,l->direction?0:offset);
 }
 
 /* 后续子布局对齐到前一个：横向排就放在右边，纵向排就放在下边。 */
-static void list_set_next_align(layout_list_t *l,layout_t *item){
+static void layout_list_set_next_align(layout_list_t *l,layout_t *item){
     item->align_pos=l->direction?ALIGN_POS(ALIGN_AFTER,ALIGN_START,0,0):
         ALIGN_POS(ALIGN_START,ALIGN_AFTER,0,0);
 }
 
-int list_add(layout_list_t *l,layout_t *item){
+int layout_list_add(layout_list_t *l,layout_t *item){
     if(l==NULL||item==NULL){
         return 0;
     }
@@ -2345,26 +2345,26 @@ int list_add(layout_list_t *l,layout_t *item){
     size_t index=l->sons.size-1;
     if(index==0){
         item->parent=(sublayout_t *)&l->l;
-        list_set_start_align(l,item);
+        layout_list_set_start_align(l,item);
     }else{
         item->parent=(sublayout_t *)l->sons.arr[index-1];
-        list_set_next_align(l,item);
+        layout_list_set_next_align(l,item);
     }
     return 1;
 }
 
-static int list_mouse_inside(const layout_list_t *l){
-    float x=get_mouse_x();
-    float y=get_mouse_y();
+static int layout_list_mouse_inside(const layout_list_t *l){
+    float x=sdlgui_get_mouse_x();
+    float y=sdlgui_get_mouse_y();
     return x>=l->l.x&&x<=l->l.x+l->l.width
         && y>=l->l.y&&y<=l->l.y+l->l.height;
 }
 
-static void list_handle_wheel(layout_list_t *l){
-    if(l->sons.size==0||!list_mouse_inside(l)){
+static void layout_list_handle_wheel(layout_list_t *l){
+    if(l->sons.size==0||!layout_list_mouse_inside(l)){
         return;
     }
-    list_refresh_slidable(l);
+    layout_list_refresh_slidable(l);
     if(!l->can_be_slided){
         return;
     }
@@ -2372,41 +2372,41 @@ static void list_handle_wheel(layout_list_t *l){
     float delta;
     if(l->direction){
         /* 触摸板横向滚动优先；普通滚轮竖向滚动也映射为横向。 */
-        delta=get_mouse_wheel_x()-get_mouse_wheel_y();
+        delta=sdlgui_get_mouse_wheel_x()-sdlgui_get_mouse_wheel_y();
     }else{
-        delta=-get_mouse_wheel_y();
+        delta=-sdlgui_get_mouse_wheel_y();
     }
     if(delta==0.0f){
         return;
     }
 
-    list_clamp_scroll(l,list_scroll_offset(l)+delta*LIST_WHEEL_STEP);
+    layout_list_clamp_scroll(l,layout_list_scroll_offset(l)+delta*LIST_WHEEL_STEP);
     sdlgui_consume_wheel();
 }
 
 /* 把从 i 开始的可见子布局排好。start 子布局的 parent 临时指向 list，
  * 后续子布局按 parent 链依次对齐；一旦某个子布局完全离开视口就停止。 */
-static void list_begin(layout_list_t *l){
+static void layout_list_begin(layout_list_t *l){
     layout_update(&l->l);
     if(l->sons.size==0){
         return;
     }
 
-    list_refresh_slidable(l);
+    layout_list_refresh_slidable(l);
     if(l->i>=l->sons.size){
         l->i=l->sons.size-1;
     }
-    list_clamp_scroll(l,list_scroll_offset(l));
+    layout_list_clamp_scroll(l,layout_list_scroll_offset(l));
 
     layout_t *prev=NULL;
     for(size_t i=l->i;i<l->sons.size;i++){
         layout_t *item=l->sons.arr[i];
         if(i==l->i){
             item->parent=(sublayout_t *)&l->l;
-            list_set_start_align(l,item);
+            layout_list_set_start_align(l,item);
         }else{
             item->parent=(sublayout_t *)prev;
-            list_set_next_align(l,item);
+            layout_list_set_next_align(l,item);
         }
 
         if(item->update!=NULL){
@@ -2417,7 +2417,7 @@ static void list_begin(layout_list_t *l){
         layout_update_sons((sublayout_t *)item);
         prev=item;
 
-        if(list_item_after_view(l,item)){
+        if(layout_list_item_after_view(l,item)){
             break;
         }
     }
@@ -2425,17 +2425,17 @@ static void list_begin(layout_list_t *l){
 
 /* start 子布局在正常链里的 parent 是前一个；操作结束后恢复，
  * 下次它作为后续子布局时仍能按链定位。 */
-static void list_end(layout_list_t *l){
+static void layout_list_end(layout_list_t *l){
     if(l->sons.size==0||l->i==0||l->i>=l->sons.size){
         return;
     }
     l->sons.arr[l->i]->parent=(sublayout_t *)l->sons.arr[l->i-1];
 }
 
-layout_list_t *create_layout_list(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,int direction,...){
+layout_list_t *layout_create_list(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,int direction,...){
     layout_t *parent_layout=parent?parent:&root;
-    layout_list_t *l=create_layout(
-        sizeof(layout_list_t),parent_layout,w,h,list_draw,list_update,list_clear,list_mouse,align_pos,align_size);
+    layout_list_t *l=layout_create(
+        sizeof(layout_list_t),parent_layout,w,h,layout_list_draw,layout_list_update,layout_list_clear,layout_list_mouse,align_pos,align_size);
     if(l==NULL){
         return NULL;
     }
@@ -2463,25 +2463,25 @@ layout_list_t *create_layout_list(void *parent,float w,float h,align_pos_t align
 
         if(index==0){
             layout->parent=(sublayout_t *)&l->l;
-            list_set_start_align(l,layout);
+            layout_list_set_start_align(l,layout);
         }else{
             layout->parent=(sublayout_t *)l->sons.arr[index-1];
-            list_set_next_align(l,layout);
+            layout_list_set_next_align(l,layout);
         }
     }
 
     va_end(arg);
-    list_refresh_slidable(l);
+    layout_list_refresh_slidable(l);
     return l;
 }
 
-void list_clear(void *p){
+void layout_list_clear(void *p){
     layout_list_t *l=p;
     if(l==NULL){
         return;
     }
     for(size_t i=0;i<l->sons.size;i++){
-        delete_layout(l->sons.arr[i]);
+        layout_delete(l->sons.arr[i]);
     }
     da_clear(&l->sons);
     l->i=0;
@@ -2489,41 +2489,41 @@ void list_clear(void *p){
     l->can_be_slided=0;
 }
 
-void list_slide(layout_list_t *l,float off){
+void layout_list_slide(layout_list_t *l,float off){
     if(l==NULL||!l->can_be_slided||off==0.0f){
         return;
     }
-    list_clamp_scroll(l,list_scroll_offset(l)+off);
+    layout_list_clamp_scroll(l,layout_list_scroll_offset(l)+off);
 }
 
-float list_get_slide(const layout_list_t *l){
+float layout_list_get_slide(const layout_list_t *l){
     if(l==NULL||!l->can_be_slided){
         return 0.0f;
     }
-    return list_scroll_offset(l);
+    return layout_list_scroll_offset(l);
 }
 
-float list_get_content_height(const layout_list_t *l){
-    return l!=NULL?list_content_extent(l):0.0f;
+float layout_list_get_content_height(const layout_list_t *l){
+    return l!=NULL?layout_list_content_extent(l):0.0f;
 }
 
-void list_set_slide(layout_list_t *l,float offset){
+void layout_list_set_slide(layout_list_t *l,float offset){
     if(l==NULL||!l->can_be_slided){
         return;
     }
-    list_clamp_scroll(l,offset);
+    layout_list_clamp_scroll(l,offset);
 }
 
-void list_update(void *p){
+void layout_list_update(void *p){
     layout_list_t *l=p;
     if(l==NULL){
         return;
     }
-    list_begin(l);
-    list_end(l);
+    layout_list_begin(l);
+    layout_list_end(l);
 }
 
-void list_draw(void *p){
+void layout_list_draw(void *p){
     layout_list_t *l=p;
     if(l==NULL||l->sons.size==0){
         return;
@@ -2531,16 +2531,16 @@ void list_draw(void *p){
 
     for(size_t i=l->i;i<l->sons.size;i++){
         layout_t *item=l->sons.arr[i];
-        if(list_item_after_view(l,item)){
+        if(layout_list_item_after_view(l,item)){
             break;
         }
-        if(!list_item_before_view(l,item)){
-            draw_sublayout((sublayout_t *)item);
+        if(!layout_list_item_before_view(l,item)){
+            layout_sublayout_draw((sublayout_t *)item);
         }
     }
 }
 
-void list_mouse(void *p){
+void layout_list_mouse(void *p){
     layout_list_t *l=p;
     if(l==NULL){
         return;
@@ -2548,24 +2548,24 @@ void list_mouse(void *p){
 
     layout_update_ancestors((sublayout_t *)&l->l);
 
-    int inside=list_mouse_inside(l);
+    int inside=layout_list_mouse_inside(l);
     if(inside){
-        list_handle_wheel(l);
+        layout_list_handle_wheel(l);
     }
 
-    list_begin(l);
+    layout_list_begin(l);
 
     for(size_t i=l->i;i<l->sons.size;i++){
         layout_t *item=l->sons.arr[i];
-        if(list_item_after_view(l,item)){
+        if(layout_list_item_after_view(l,item)){
             break;
         }
-        if(list_item_before_view(l,item)){
+        if(layout_list_item_before_view(l,item)){
             continue;
         }
         layout_mouse_dispatch(item,inside);
     }
-    list_end(l);
+    layout_list_end(l);
 
     /* 只有可滚动的 list 才消费滚轮；can_be_slided=0 时留给其他布局 */
     if(inside&&l->can_be_slided){
@@ -2577,7 +2577,7 @@ void list_mouse(void *p){
 
 #define TAB_WHEEL_STEP LIST_WHEEL_STEP
 
-static float tab_max_slide(const layout_tab_t *tab){
+static float layout_tab_max_slide(const layout_tab_t *tab){
     if(tab==NULL){
         return 0.0f;
     }
@@ -2588,7 +2588,7 @@ static float tab_max_slide(const layout_tab_t *tab){
 
 /* 把整页内容放到当前滚动位置，并按 align 更新它的子布局。
  * 子布局的 parent 是 to_draw，所以宽度按页面、竖向按整页内容计算。 */
-static void tab_position_children(layout_tab_t *tab){
+static void layout_tab_position_children(layout_tab_t *tab){
     layout_t *content=&tab->to_draw;
     float old_x=content->x;
     float old_y=content->y;
@@ -2624,7 +2624,7 @@ static void tab_position_children(layout_tab_t *tab){
 }
 
 /* 自动高度：子布局在整页坐标系里的最大下边界。 */
-static float tab_content_bottom(layout_tab_t *tab){
+static float layout_tab_content_bottom(layout_tab_t *tab){
     float bottom=0.0f;
     layout_t *content=&tab->to_draw;
     for(size_t i=0;i<content->son_size;i++){
@@ -2640,7 +2640,7 @@ static float tab_content_bottom(layout_tab_t *tab){
     return bottom;
 }
 
-void tab_update(void *p){
+void layout_tab_update(void *p){
     layout_tab_t *tab=p;
     if(tab==NULL){
         return;
@@ -2657,10 +2657,10 @@ void tab_update(void *p){
         content->height=1.0f;
     }
 
-    tab_position_children(tab);
+    layout_tab_position_children(tab);
 
     if(tab->auto_height){
-        float wanted=tab_content_bottom(tab);
+        float wanted=layout_tab_content_bottom(tab);
         if(wanted<tab->l.height){
             wanted=tab->l.height;
         }
@@ -2669,9 +2669,9 @@ void tab_update(void *p){
         }
         if(SDL_fabsf(wanted-content->height)>0.5f){
             content->height=wanted;
-            tab_position_children(tab);
+            layout_tab_position_children(tab);
 
-            float again=tab_content_bottom(tab);
+            float again=layout_tab_content_bottom(tab);
             if(again<tab->l.height){
                 again=tab->l.height;
             }
@@ -2680,12 +2680,12 @@ void tab_update(void *p){
             }
             if(SDL_fabsf(again-content->height)>0.5f){
                 content->height=again;
-                tab_position_children(tab);
+                layout_tab_position_children(tab);
             }
         }
     }
 
-    float max=tab_max_slide(tab);
+    float max=layout_tab_max_slide(tab);
     tab->can_be_slided=max>0.01f?1u:0u;
     if(!tab->can_be_slided){
         tab->now=0.0f;
@@ -2696,18 +2696,18 @@ void tab_update(void *p){
     }
 
     /* now 变化后重新把内容放到最终位置。 */
-    tab_position_children(tab);
+    layout_tab_position_children(tab);
 }
 
-void tab_draw(void *p){
+void layout_tab_draw(void *p){
     layout_tab_t *tab=p;
     if(tab==NULL){
         return;
     }
-    draw_sublayout((sublayout_t *)&tab->to_draw);
+    layout_sublayout_draw((sublayout_t *)&tab->to_draw);
 }
 
-void tab_clear(void *p){
+void layout_tab_clear(void *p){
     layout_tab_t *tab=p;
     if(tab==NULL){
         return;
@@ -2715,7 +2715,7 @@ void tab_clear(void *p){
 
     layout_t *content=&tab->to_draw;
     for(size_t i=0;i<content->son_size;i++){
-        delete_layout(content->sons[i]);
+        layout_delete(content->sons[i]);
     }
     free(content->sons);
     content->sons=NULL;
@@ -2725,42 +2725,42 @@ void tab_clear(void *p){
     tab->can_be_slided=0;
 }
 
-int tab_add(layout_tab_t *tab,layout_t *item){
+int layout_tab_add(layout_tab_t *tab,layout_t *item){
     if(tab==NULL||item==NULL){
         return 0;
     }
     return layout_attach(item,(layout_t *)&tab->to_draw)?1:0;
 }
 
-static int tab_mouse_inside(const layout_tab_t *tab){
-    float x=get_mouse_x();
-    float y=get_mouse_y();
+static int layout_tab_mouse_inside(const layout_tab_t *tab){
+    float x=sdlgui_get_mouse_x();
+    float y=sdlgui_get_mouse_y();
     return x>=tab->l.x&&x<=tab->l.x+tab->l.width
         &&y>=tab->l.y&&y<=tab->l.y+tab->l.height;
 }
 
-static void tab_handle_wheel(layout_tab_t *tab){
-    if(!tab_mouse_inside(tab)||!tab->can_be_slided){
+static void layout_tab_handle_wheel(layout_tab_t *tab){
+    if(!layout_tab_mouse_inside(tab)||!tab->can_be_slided){
         return;
     }
-    float delta=-get_mouse_wheel_y();
+    float delta=-sdlgui_get_mouse_wheel_y();
     if(delta==0.0f){
         return;
     }
-    tab_set_slide(tab,tab->now+delta*TAB_WHEEL_STEP);
+    layout_tab_set_slide(tab,tab->now+delta*TAB_WHEEL_STEP);
     sdlgui_consume_wheel();
 }
 
-void tab_mouse(void *p){
+void layout_tab_mouse(void *p){
     layout_tab_t *tab=p;
     if(tab==NULL){
         return;
     }
 
     layout_update_ancestors((sublayout_t *)&tab->l);
-    tab_update(tab);
+    layout_tab_update(tab);
 
-    int inside=tab_mouse_inside(tab);
+    int inside=layout_tab_mouse_inside(tab);
     layout_t *content=&tab->to_draw;
     for(size_t i=0;i<content->son_size;i++){
         layout_t *item=content->sons[i];
@@ -2776,15 +2776,15 @@ void tab_mouse(void *p){
 
     /* 子布局先处理滚轮；没人消费时再由 tab 自己滚动。 */
     if(inside&&tab->can_be_slided){
-        tab_handle_wheel(tab);
+        layout_tab_handle_wheel(tab);
     }
 }
 
-void tab_set_slide(layout_tab_t *tab,float offset){
+void layout_tab_set_slide(layout_tab_t *tab,float offset){
     if(tab==NULL||!tab->can_be_slided){
         return;
     }
-    float max=tab_max_slide(tab);
+    float max=layout_tab_max_slide(tab);
     if(offset<0.0f){
         offset=0.0f;
     }else if(offset>max){
@@ -2793,28 +2793,28 @@ void tab_set_slide(layout_tab_t *tab,float offset){
     tab->now=offset;
 }
 
-void tab_slide(layout_tab_t *tab,float off){
+void layout_tab_slide(layout_tab_t *tab,float off){
     if(tab==NULL||!tab->can_be_slided||off==0.0f){
         return;
     }
-    tab_set_slide(tab,tab->now+off);
+    layout_tab_set_slide(tab,tab->now+off);
 }
 
-float tab_get_slide(const layout_tab_t *tab){
+float layout_tab_get_slide(const layout_tab_t *tab){
     if(tab==NULL||!tab->can_be_slided){
         return 0.0f;
     }
     return tab->now;
 }
 
-float tab_get_content_height(const layout_tab_t *tab){
+float layout_tab_get_content_height(const layout_tab_t *tab){
     if(tab==NULL){
         return 0.0f;
     }
     return tab->front_offset+tab->to_draw.height+tab->back_offset;
 }
 
-void tab_set_content_height(layout_tab_t *tab,float height){
+void layout_tab_set_content_height(layout_tab_t *tab,float height){
     if(tab==NULL){
         return;
     }
@@ -2826,21 +2826,21 @@ void tab_set_content_height(layout_tab_t *tab,float height){
     }
 }
 
-layout_tab_t *create_layout_tab(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,double content_height,...){
+layout_tab_t *layout_create_tab(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,double content_height,...){
     if(w<=0.0f||h<=0.0f){
         return NULL;
     }
 
     layout_t *parent_layout=parent!=NULL?(layout_t *)parent:&root;
-    layout_tab_t *tab=(layout_tab_t *)create_layout(
+    layout_tab_t *tab=(layout_tab_t *)layout_create(
         sizeof(*tab),
         parent_layout,
         w,
         h,
-        tab_draw,
-        tab_update,
-        tab_clear,
-        tab_mouse,
+        layout_tab_draw,
+        layout_tab_update,
+        layout_tab_clear,
+        layout_tab_mouse,
         align_pos,align_size
     );
     if(tab==NULL){
@@ -2872,9 +2872,9 @@ layout_tab_t *create_layout_tab(void *parent,float w,float h,align_pos_t align_p
     va_start(arg,content_height);
     layout_t *child=NULL;
     while((child=va_arg(arg,layout_t *))!=NULL){
-        if(!tab_add(tab,child)){
+        if(!layout_tab_add(tab,child)){
             va_end(arg);
-            delete_layout((layout_t *)tab);
+            layout_delete((layout_t *)tab);
             return NULL;
         }
     }
@@ -2885,5 +2885,5 @@ layout_tab_t *create_layout_tab(void *parent,float w,float h,align_pos_t align_p
 
 
 void layout_quit(void){
-    delete_layout(&root);
+    layout_delete(&root);
 }

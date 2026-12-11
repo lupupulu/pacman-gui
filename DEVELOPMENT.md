@@ -205,7 +205,7 @@ build/         构建产物（已被 .gitignore 忽略）
 - 窗口创建时带 `SDL_WINDOW_HIGH_PIXEL_DENSITY`：macOS 的 Retina 显示器上，
   窗口尺寸按“点”算，drawable 是它的 2 倍像素。布局、鼠标坐标统一用窗口逻辑尺寸，
   `SDL_SetRenderLogicalPresentation(..., SDL_LOGICAL_PRESENTATION_STRETCH)` 负责把
-  逻辑坐标映射到物理像素；`obtain_font()` 内部再按 `sdlgui_get_scale()` 放大字号，
+  逻辑坐标映射到物理像素；`theme_obtain_font()` 内部再按 `sdlgui_get_scale()` 放大字号，
   所以文字不会在 Retina 上变小或发虚。
 - `SDL_GetWindowSize()` 返回逻辑尺寸，`SDL_GetWindowSizeInPixels()` 返回物理尺寸；
   hi-DPI 下两者不同，混用会让控件看起来缩水一半。
@@ -218,7 +218,7 @@ build/         构建产物（已被 .gitignore 忽略）
 也可以显式运行 `make font`。
 
 `sdlgui_init()` 先用内嵌字体预热第一个字号（20 pt），然后加载主题。
-配置里的 `fonts` 数组是逻辑族名，`obtain_font()` 把“族名 + 字号”当缓存键：
+配置里的 `fonts` 数组是逻辑族名，`theme_obtain_font()` 把“族名 + 字号”当缓存键：
 
 - macOS：CoreText 找到字体文件；`.ttc` 集合会读 `name` 表匹配 PostScript 名，
   从而打开正确的 face（例如 `Helvetica Neue:style=Bold` 会命中 `HelveticaNeue-Bold`）。
@@ -247,7 +247,7 @@ build/         构建产物（已被 .gitignore 忽略）
 
 - 配置根层可选 `icon_path`，相对 `config.toml` 所在目录；不写时默认
   `<配置目录>/icon`。只有不带目录的图标名会相对它解析。
-- `obtain_icon(file,size)` 取图标，`file` 可以是绝对路径、带目录的相对路径或
+- `theme_obtain_icon(file,size)` 取图标，`file` 可以是绝对路径、带目录的相对路径或
   图标名。带目录的路径直接使用，图标名没有扩展名时优先加载 `name.svg`，
   其次加载 `name.png`；纹理按请求的逻辑边长乘 UI 缩放后栅格化，缓存键是
   `(file,size)`。返回的纹理由主题缓存管理，主题切换或退出后失效。
@@ -313,7 +313,7 @@ static void on_switch(int on,void *data){
 }
 
 widget_switch_t *sw = widget_create_switch(
-    get_root_layout(),
+    layout_root_get_layout(),
     ALIGN_POS_CENTER,ALIGN_SIZE_FIXED,
     on_switch,
     NULL
@@ -332,7 +332,7 @@ int on = sw->on;
 开关悬停时不会额外高亮，只保留开/关两种轨道颜色。
 
 旋钮使用主题图标 `knob`（默认文件 `assets/default/icon/knob.svg`），
-通过 `obtain_icon("knob",knob_height)` 取得；按原图颜色绘制，不再按颜色字段
+通过 `theme_obtain_icon("knob",knob_height)` 取得；按原图颜色绘制，不再按颜色字段
 着色。图标默认铺满开关高度，因此圆形边缘与开关上下外沿对齐；主题没有提供该
 图标时回退到 lost 问号。
 
@@ -365,21 +365,21 @@ widget_switch_t *sw = widget_create_raw_switch(
 `widget_item_t` 是设置页常见的“左侧说明 + 右侧控件”行：
 
 ```c
-widget_item_t *s = create_item_switch(
-    get_root_layout(), row_align,
+widget_item_t *s = widget_create_item_switch(
+    layout_root_get_layout(), row_align,
     "\\settings Enable feature",
     on_switch, NULL
 );
 
-widget_item_t *b = create_item_with_button(
-    get_root_layout(), row_align,
+widget_item_t *b = widget_create_item_with_button(
+    layout_root_get_layout(), row_align,
     "\\package Open settings",
     "\\settings Open",
     on_button, NULL
 );
 
-widget_item_t *sel = create_item_selector(
-    get_root_layout(), row_align,
+widget_item_t *sel = widget_create_item_selector(
+    layout_root_get_layout(), row_align,
     "Theme",
     on_theme,
     NULL,
@@ -392,7 +392,7 @@ widget_item_t *sel = create_item_selector(
 - 按钮宽度取 `switch.width`
 - selector 每一项宽度取 `selector.item_width`
 - 行高度取 `item_height`
-- `create_raw_item()` 接受现成的文字 draft 和右侧控件，适合自定义行
+- `widget_create_raw_item()` 接受现成的文字 draft 和右侧控件，适合自定义行
 
 配置示例：
 
@@ -404,7 +404,7 @@ width = 32.0
 item_width = 72.0
 ```
 
-`create_raw_item()` 成功后接管文字 draft；右侧控件会被挂到行布局下。
+`widget_create_raw_item()` 成功后接管文字 draft；右侧控件会被挂到行布局下。
 
 ## 选择器控件
 
@@ -416,7 +416,7 @@ static void on_select(size_t now,size_t from,void *data){
 }
 
 widget_selector_t *selector = widget_create_selector(
-    get_root_layout(),
+    layout_root_get_layout(),
     ALIGN_POS_CENTER_X,ALIGN_SIZE_FIXED,
     140.0f,                              // 每项宽度
     on_select,
@@ -459,12 +459,12 @@ widget_selector_t *selector = widget_create_raw_selector(
 setter：
 
 ```c
-set_selector_item(selector, 1, "\\installed Installed");
-set_selector_item_width(selector, 180.0f);
+widget_selector_set_item(selector, 1, "\\installed Installed");
+widget_selector_set_item_width(selector, 180.0f);
 ```
 
-- `set_selector_item()` 会复制并替换第 i 项文字，重建该项文字纹理。
-- `set_selector_item_width()` 会重设所有项目的宽度、对齐和文字换行宽度。
+- `widget_selector_set_item()` 会复制并替换第 i 项文字，重建该项文字纹理。
+- `widget_selector_set_item_width()` 会重设所有项目的宽度、对齐和文字换行宽度。
 - `widget_create_selector()` / `_title()` 只负责从主题取字体、颜色和动画时长，
   然后调用 `widget_create_raw_selector()`。
 
@@ -472,18 +472,18 @@ set_selector_item_width(selector, 180.0f);
 
 滑块用于长列表的垂直滚动。滑块高度由“视口高度 / 内容总高度”比例决定，
 并受 `slider_least_height` 限制；拖动时回调收到**绝对滚动偏移**，可直接交给
-`list_set_slide()`：
+`layout_list_set_slide()`：
 
 ```c
 #include "widget.h"
 
 static void on_slide(float offset,void *data){
-    list_set_slide((layout_list_t *)data,offset);
+    layout_list_set_slide((layout_list_t *)data,offset);
 }
 
-layout_list_t *list = create_layout_list(...);
-widget_slider_t *slider = create_layout_slider(
-    get_root_layout(),
+layout_list_t *list = layout_create_list(...);
+widget_slider_t *slider = widget_create_slider(
+    layout_root_get_layout(),
     ALIGN_POS_RIGHT,ALIGN_SIZE_FILL_HEIGHT, // 父布局右侧
     ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
     list_content_height,                  // 内容总长度
@@ -493,15 +493,15 @@ widget_slider_t *slider = create_layout_slider(
 );
 
 // 滚轮/代码滚动列表后，把滑块位置同步过去
-widget_slider_set(slider,list_get_slide(list));
+widget_slider_set(slider,layout_list_get_slide(list));
 
 // 内容总长度未知时可以直接查询 list
-float content_height=list_get_content_height(list);
+float content_height=layout_list_get_content_height(list);
 ```
 
 - `front_offset` / `back_offset` 是列表内容的前/后留白：滚动为 0 时第一个
   item 从 `front_offset` 之后开始，滚到末尾时最后一个 item 在 `back_offset`
-  之前结束；`list_get_content_height()` 和滚动范围都包含这两段空间。
+  之前结束；`layout_list_get_content_height()` 和滚动范围都包含这两段空间。
 - 需要让内容从悬浮控件底下经过时，把列表铺满父布局，再用
   `front_offset` 给第一个 item 让位；父布局裁剪到整块区域，悬浮控件最后绘制。
 
@@ -515,13 +515,13 @@ float content_height=list_get_content_height(list);
 
 ## 可滚动 Tab 布局
 
-`create_layout_tab()` 创建一个整页内容可以上下滚动的页面布局（`layout_tab_t`）。
+`layout_create_tab()` 创建一个整页内容可以上下滚动的页面布局（`layout_tab_t`）。
 它和 `layout_list_t` 的区别是：list 负责一维排列子项；tab 的子布局是普通布局，
 按 align 相对**整页内容**（宽度等于页面宽度，高度等于整页高度）定位，适合设置页、
 详情页这类带任意子控件的可滚动页面。
 
 ```c
-layout_tab_t *page = create_layout_tab(
+layout_tab_t *page = layout_create_tab(
     parent,
     0.0f,
     0.0f,
@@ -540,8 +540,8 @@ page->back_offset = 24.0f;
 - `content_height` 固定整页高度；传 0/负数时自动取
   `max(视口高度, 子布局下边界)`。
 - 使用 `ALIGN_POS_FREE` 的子布局按整页相对坐标处理，会随内容一起滚动。
-- `tab_add()` 追加子布局；`tab_slide()` / `tab_set_slide()` / `tab_get_slide()`
-  负责滚动；`tab_get_content_height()` 返回含前后留白的总长度，可直接交给 slider。
+- `layout_tab_add()` 追加子布局；`layout_tab_slide()` / `layout_tab_set_slide()` / `layout_tab_get_slide()`
+  负责滚动；`layout_tab_get_content_height()` 返回含前后留白的总长度，可直接交给 slider。
 - 视口裁剪由 `l` 负责；完全在视口外的子布局不参与鼠标命中，滚轮优先由
   子布局消费，没人消费时 tab 自己滚动。
 - 自动高度适合按 y 堆叠的固定高度子布局；如果子布局的高度或垂直位置
@@ -561,20 +561,20 @@ page->back_offset = 24.0f;
 
 ## Label 布局
 
-`create_layout_label()` 在 `layout.c` 里提供了一个简单的文字标签布局：
+`layout_create_label()` 在 `layout.c` 里提供了一个简单的文字标签布局：
 
 ```c
-TTF_Font *font = obtain_font(get_font(TEXT_CONTEXT),
-                             get_text_size(TEXT_CONTEXT));
+TTF_Font *font = theme_obtain_font(theme_get_font(TEXT_CONTEXT),
+                             theme_get_text_size(TEXT_CONTEXT));
 
-layout_label_t *label = create_layout_label(
+layout_label_t *label = layout_create_label(
     parent,
     300.0f, 80.0f,                         // 标签宽高
     ALIGN_POS_CENTER,ALIGN_SIZE_FIXED, // 标签自身位置
     ALIGN_POS_CENTER,                 // 文字在标签内居中
     font,
     "标签文字",
-    get_text_color(TEXT_CONTEXT)
+    theme_get_text_color(TEXT_CONTEXT)
 );
 ```
 
@@ -585,7 +585,7 @@ layout_label_t *label = create_layout_label(
 
 ## Package 卡片
 
-`create_layout_package(package_t *package)` 创建一个高 104 的软件包卡片。
+`layout_create_package(package_t *package)` 创建一个高 104 的软件包卡片。
 卡片实现放在 `pacman.c` 里（原来的 `pacman_gui.c/.h` 已合并进去），
 `pacman.h` 只暴露这一个构造函数：
 
@@ -624,8 +624,8 @@ layout_label_t *label = create_layout_label(
 
 installed 页是一个容器，里面放 `layout_list_t`、右侧 `widget_slider_t`，
 顶部还有一行搜索框（`widget_create_search_input()`）和空结果提示；
-滑块通过 `list_get_content_height()` 获取内容总长度，并在页面更新时同步
-`list_get_slide()`。卡片宽度由所在的 `layout_list_t` 决定，内部标签和按钮会在
+滑块通过 `layout_list_get_content_height()` 获取内容总长度，并在页面更新时同步
+`layout_list_get_slide()`。卡片宽度由所在的 `layout_list_t` 决定，内部标签和按钮会在
 `package_update()` 中按卡片宽度重新定位。后端没有提供 maintainer/submitter 时，
 人员信息行会被省略。UI 初始化时列表为空；后台枚举每完成一个后端，
 `pacman_installed_progress()` 就递增一次。主循环发现进度变化后调用
@@ -875,12 +875,12 @@ static void on_tab(size_t now,size_t from,void *data){
 }
 
 static void tabs_size(float *w,float *h){
-    *w = get_root_w();
-    *h = get_root_h();
+    *w = layout_root_width();
+    *h = layout_root_height();
 }
 
 widget_selector_t *selector = widget_create_selector_title(
-    get_root_layout(), selector_align, 200.0f,
+    layout_root_get_layout(), selector_align, 200.0f,
     on_tab, NULL,                       // 用户 callback 留在 selector 上
     "\\package 软件包",
     "\\installed 已安装",
@@ -889,7 +889,7 @@ widget_selector_t *selector = widget_create_selector_title(
 );
 
 widget_tabs_t *tabs = widget_create_tabs(
-    get_root_layout(),
+    layout_root_get_layout(),
     ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
     tabs_size,
     selector
@@ -915,7 +915,7 @@ widget_set_tabs(tabs, pages, 3);
 
 ## 输入框布局
 
-`create_layout_input()` 负责输入框的交互和文字显示：
+`layout_create_input()` 负责输入框的交互和文字显示：
 
 - 鼠标进入布局时切换为 I-beam 文本光标
 - 鼠标离开时恢复默认光标
@@ -936,17 +936,17 @@ static void on_submit(const char *text,void *data){
     printf("submit: %s\n",text);
 }
 
-TTF_Font *font = obtain_font(get_font(TEXT_CONTEXT),
-                             get_text_size(TEXT_CONTEXT));
+TTF_Font *font = theme_obtain_font(theme_get_font(TEXT_CONTEXT),
+                             theme_get_text_size(TEXT_CONTEXT));
 
-layout_input_t *input = create_layout_input(
-    get_root_layout(),
+layout_input_t *input = layout_create_input(
+    layout_root_get_layout(),
     320.0f,                     // 宽
     44.0f,                      // 高
     ALIGN_POS_CENTER_X,ALIGN_SIZE_FIXED,
     "",                         // 初始文字
     font,
-    get_text_color(TEXT_CONTEXT),
+    theme_get_text_color(TEXT_CONTEXT),
     128,                        // 最大字节数，0=不限制
     on_submit,                  // 回车回调，可为 NULL
     NULL
@@ -1077,7 +1077,7 @@ widget_input_t *search = widget_create_search_input(
 ```c
 widget_input_set_text(search, "font");        // 改写内容，光标移到末尾
 widget_input_set_placeholder(search, "搜索");  // 替换占位文字
-widget_input_set_icon(search, obtain_icon("warning", 18.0f)); // 借用的纹理，控件不释放
+widget_input_set_icon(search, theme_obtain_icon("warning", 18.0f)); // 借用的纹理，控件不释放
 widget_input_set_clear(search, 1);            // 启用清除按钮
 widget_input_set_max_bytes(search, 96);       // 0 表示不限制
 widget_input_focus(search);                   // 直接聚焦
@@ -1194,9 +1194,9 @@ SDLGUI 会尝试选择 `light` 或 `dark`。对应切片存在时，系统配色
 
 按钮底色、开关颜色和滚动滑块颜色省略时使用对应的内置配色。
 
-调用方使用 `get_color("button.normal")` 读取当前切片，使用
-`get_theme_size("slider.width")` 和 `get_theme_time("slider.animation_time")` 读取共享设置。
-文字仍通过 `get_font()`、`get_text_size()` 和 `get_text_color()` 按级别读取。
+调用方使用 `theme_get_color("button.normal")` 读取当前切片，使用
+`theme_get_size("slider.width")` 和 `theme_get_time("slider.animation_time")` 读取共享设置。
+文字仍通过 `theme_get_font()`、`theme_get_text_size()` 和 `theme_get_text_color()` 按级别读取。
 主配置与各切片分别持有 confc 配置树和查找缓存。切换切片会使用目标切片的缓存，
 加载失败时保留当前主题，成功重载时清理旧缓存和配置树。
 旧版 `0.0.1` 主题仍可加载，沿用内联切片和原有的 `Bright`、`Dark` 系统配色名称。

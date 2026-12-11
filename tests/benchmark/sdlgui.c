@@ -6,20 +6,20 @@
 
 static int render_frame(void *scene,int offset){
     layout_list_t *list=scene;
-    SDL_Renderer *renderer=get_renderer();
-    list_set_slide(list,(float)offset);
+    SDL_Renderer *renderer=sdlgui_get_renderer();
+    layout_list_set_slide(list,(float)offset);
     if(!SDL_SetRenderDrawColor(renderer,255,255,255,255)||!SDL_RenderClear(renderer)){
         return 0;
     }
-    update_root();
-    draw_root();
+    layout_root_update();
+    layout_root_draw();
     return SDL_FlushRenderer(renderer);
 }
 
 static unsigned frame_pixel(void *scene,int y){
     (void)scene;
     SDL_Rect point={.x=BENCH_WIDTH/2,.y=y,.w=1,.h=1};
-    SDL_Surface *surface=SDL_RenderReadPixels(get_renderer(),&point);
+    SDL_Surface *surface=SDL_RenderReadPixels(sdlgui_get_renderer(),&point);
     if(surface==NULL){
         return 0;
     }
@@ -30,12 +30,12 @@ static unsigned frame_pixel(void *scene,int y){
 }
 
 static void clear_rows(void *scene){
-    list_clear(scene);
+    layout_list_clear(scene);
 }
 
 static int add_row(layout_list_t *list,TTF_Font *font,int index){
-    layout_rect_t *row=create_layout(sizeof(*row),NULL,BENCH_WIDTH,BENCH_ROW_HEIGHT,
-        rect_draw,layout_update,NULL,NULL,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
+    layout_rect_t *row=layout_create(sizeof(*row),NULL,BENCH_WIDTH,BENCH_ROW_HEIGHT,
+        layout_rect_draw,layout_update,NULL,NULL,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
     if(row==NULL){
         return 0;
     }
@@ -44,7 +44,7 @@ static int add_row(layout_list_t *list,TTF_Font *font,int index){
     char title[32];
     bench_row_title(title,sizeof(title),index);
     float label_width=BENCH_WIDTH-BENCH_BUTTON_WIDTH-3*BENCH_INSET;
-    layout_label_t *label=create_layout_label(
+    layout_label_t *label=layout_create_label(
         row,
         label_width,
         BENCH_ROW_HEIGHT,
@@ -70,8 +70,8 @@ static int add_row(layout_list_t *list,TTF_Font *font,int index){
         NULL,
         NULL
     );
-    if(label==NULL||button==NULL||!list_add(list,&row->l)){
-        delete_layout(&row->l);
+    if(label==NULL||button==NULL||!layout_list_add(list,&row->l)){
+        layout_delete(&row->l);
         return 0;
     }
     return 1;
@@ -87,8 +87,8 @@ int main(int argc,char **argv){
     SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER,"dummy",SDL_HINT_OVERRIDE);
     SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER,"software",SDL_HINT_OVERRIDE);
     sdlgui_init("SDLGUI benchmark",BENCH_WIDTH,BENCH_HEIGHT,NULL,NULL);
-    set_mouse_pos(-1.0f,-1.0f);
-    SDL_Renderer *renderer=get_renderer();
+    sdlgui_set_mouse_pos(-1.0f,-1.0f);
+    SDL_Renderer *renderer=sdlgui_get_renderer();
     SDL_Texture *canvas=SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGBA8888,
         SDL_TEXTUREACCESS_TARGET,BENCH_WIDTH,BENCH_HEIGHT);
     if(canvas==NULL||!SDL_SetRenderTarget(renderer,canvas)){
@@ -97,9 +97,9 @@ int main(int argc,char **argv){
         sdlgui_quit();
         return EXIT_FAILURE;
     }
-    TTF_Font *font=obtain_font("sans-serif",14.0f);
-    layout_list_t *list=create_layout_list(
-        get_root_layout(),BENCH_WIDTH,BENCH_HEIGHT,ALIGN_POS_FREE,ALIGN_SIZE_FIXED,0,NULL
+    TTF_Font *font=theme_obtain_font("sans-serif",14.0f);
+    layout_list_t *list=layout_create_list(
+        layout_root_get_layout(),BENCH_WIDTH,BENCH_HEIGHT,ALIGN_POS_FREE,ALIGN_SIZE_FIXED,0,NULL
     );
     int ready=font!=NULL&&list!=NULL&&render_frame(list,0);
     bench_result_t result={0};
@@ -111,7 +111,7 @@ int main(int argc,char **argv){
         ready=add_row(list,font,i);
     }
     if(ready){
-        update_root();
+        layout_root_update();
     }
     result.build_ms=bench_now_ms()-start;
     result.memory[BENCH_BUILT]=bench_memory();

@@ -132,8 +132,8 @@ struct layout_t{
 /* parent==NULL 时创建不挂接的孤儿布局；使用前需要 layout_attach()。
  * update/mouse 只处理该布局自身；子布局的遍历由 layout_update_sons()/layout_mouse()
  * 统一递归完成。容器布局没有自己的鼠标行为时 mouse 传 NULL。 */
-void *create_layout(size_t siz,layout_t *parent,float w,float h,layout_draw_func draw,layout_update_func update,layout_clear_func clear,layout_mouse_func mouse,align_pos_t align_pos,align_size_t align_size);
-void delete_layout(layout_t *l);
+void *layout_create(size_t siz,layout_t *parent,float w,float h,layout_draw_func draw,layout_update_func update,layout_clear_func clear,layout_mouse_func mouse,align_pos_t align_pos,align_size_t align_size);
+void layout_delete(layout_t *l);
 
 int layout_attach(layout_t *child,layout_t *parent);
 void layout_detach(layout_t *child);
@@ -149,8 +149,8 @@ typedef struct {
     layout_t l;
     unsigned color;
 }layout_rect_t; // 测试用矩形布局
-void rect_draw(void *l);
-layout_rect_t *create_layout_rect(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,unsigned color);
+void layout_rect_draw(void *l);
+layout_rect_t *layout_create_rect(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,unsigned color);
 
 
 
@@ -263,8 +263,8 @@ typedef struct {
 /* 在 label 内显示一段会按 w 换行、按 h 裁剪的文字。
  * text_align 使用位置对齐，未指定的轴从标签左侧或顶部开始。
  * context 会被复制；字体和颜色沿用 draft_create_text() 的语义。 */
-void label_draw(void *l);
-layout_label_t *create_layout_label(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,
+void layout_label_draw(void *l);
+layout_label_t *layout_create_label(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,
     align_pos_t text_align,TTF_Font *font,const char *context,unsigned color);
 
 
@@ -338,11 +338,11 @@ typedef struct {
     void *data;
 }layout_button_t;
 
-/* 可变参数是若干 bbox 指针，以 NULL 结尾；所有权交给按钮，button_clear() 会释放。 */
-layout_button_t *create_layout_button(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,button_callback_func callback,void *data,...);
+/* 可变参数是若干 bbox 指针，以 NULL 结尾；所有权交给按钮，layout_button_clear() 会释放。 */
+layout_button_t *layout_create_button(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,button_callback_func callback,void *data,...);
 
-void button_clear(void *l);
-void button_mouse(void *l);
+void layout_button_clear(void *l);
+void layout_button_mouse(void *l);
 
 
 
@@ -372,25 +372,25 @@ typedef struct {
 }layout_list_t;
 
 /* create 时传入的子布局会从原 parent 摘下并交给 list 管理；
- * list_clear() 负责释放它们。direction=0 竖向排列，非 0 横向排列。 */
-layout_list_t *create_layout_list(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,int direction,...);
+ * layout_list_clear() 负责释放它们。direction=0 竖向排列，非 0 横向排列。 */
+layout_list_t *layout_create_list(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,int direction,...);
 
 /* 向 list 追加一个已经创建的布局；成功后布局归 list 所有。 */
-int list_add(layout_list_t *l,layout_t *item);
+int layout_list_add(layout_list_t *l,layout_t *item);
 
-void list_draw(void *l);
-void list_update(void *l);
-void list_clear(void *l);
-void list_mouse(void *l);
+void layout_list_draw(void *l);
+void layout_list_update(void *l);
+void layout_list_clear(void *l);
+void layout_list_mouse(void *l);
 
 /* 按逻辑像素滑动列表：off>0 向内容末尾（下/右）移动。
  * can_be_slided=0 时不生效；越界会夹到有效范围。 */
-void list_slide(layout_list_t *l,float off);
+void layout_list_slide(layout_list_t *l,float off);
 /* 读取/设置列表的绝对滚动偏移，供滑块控件同步。 */
-float list_get_slide(const layout_list_t *l);
+float layout_list_get_slide(const layout_list_t *l);
 /* 内容在滚动方向上的总长度；没有子布局时返回 0。 */
-float list_get_content_height(const layout_list_t *l);
-void list_set_slide(layout_list_t *l,float offset);
+float layout_list_get_content_height(const layout_list_t *l);
+void layout_list_set_slide(layout_list_t *l,float offset);
 
 
 
@@ -415,37 +415,37 @@ typedef struct {
 
 /* content_height>0 时固定整页高度；<=0 时按子布局自动计算（至少为视口高度）。
  * 变参是若干 layout_t*，以 NULL 结尾；子布局归 tab 所有。 */
-layout_tab_t *create_layout_tab(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,double content_height,...);
+layout_tab_t *layout_create_tab(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,double content_height,...);
 
 /* 追加一个页面子布局；它的 align 相对整页（to_draw）计算。成功后归 tab 所有。 */
-int tab_add(layout_tab_t *tab,layout_t *item);
+int layout_tab_add(layout_tab_t *tab,layout_t *item);
 
-void tab_draw(void *l);
-void tab_update(void *l);
-void tab_clear(void *l);
-void tab_mouse(void *l);
+void layout_tab_draw(void *l);
+void layout_tab_update(void *l);
+void layout_tab_clear(void *l);
+void layout_tab_mouse(void *l);
 
 /* 按逻辑像素滚动：off>0 向内容末尾（下）移动。 */
-void tab_slide(layout_tab_t *tab,float off);
-float tab_get_slide(const layout_tab_t *tab);
+void layout_tab_slide(layout_tab_t *tab,float off);
+float layout_tab_get_slide(const layout_tab_t *tab);
 /* 整页总长度（含 front/back 留白），可直接交给滑块。 */
-float tab_get_content_height(const layout_tab_t *tab);
-void tab_set_slide(layout_tab_t *tab,float offset);
+float layout_tab_get_content_height(const layout_tab_t *tab);
+void layout_tab_set_slide(layout_tab_t *tab,float offset);
 /* height>0 固定整页高度；height<=0 恢复自动高度。 */
-void tab_set_content_height(layout_tab_t *tab,float height);
+void layout_tab_set_content_height(layout_tab_t *tab,float height);
 
 
 
 
 
-/* 根布局：update_root 读取窗口逻辑尺寸，更新整棵布局树。 */
-void resize_root(int w,int h);
-void update_root(void);
-void draw_root(void);
-const layout_t *get_root(void);
-layout_t *get_root_layout(void);
-float get_root_w(void);
-float get_root_h(void);
+/* 根布局：layout_root_update 读取窗口逻辑尺寸，更新整棵布局树。 */
+void layout_root_resize(int w,int h);
+void layout_root_update(void);
+void layout_root_draw(void);
+const layout_t *layout_root_get(void);
+layout_t *layout_root_get_layout(void);
+float layout_root_width(void);
+float layout_root_height(void);
 /* 释放根布局的所有子布局；sdlgui_quit() 调用。 */
 void layout_quit(void);
 

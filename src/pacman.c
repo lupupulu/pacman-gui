@@ -1030,14 +1030,14 @@ static void package_draw(void *p){
         return;
     }
 
-    rect_draw(&card->rect);
+    layout_rect_draw(&card->rect);
 
-    SDL_Renderer *renderer=get_renderer();
+    SDL_Renderer *renderer=sdlgui_get_renderer();
     if(renderer==NULL){
         return;
     }
 
-    unsigned color=get_color("color.3");
+    unsigned color=theme_get_color("color.3");
     SDL_SetRenderDrawColor(renderer,
         (Uint8)((color>>24)&0xFF),
         (Uint8)((color>>16)&0xFF),
@@ -1092,7 +1092,7 @@ static void package_update(void *p){
         package_set_box(&card->license->l,left,details_y+22.0f,info_width,20.0f);
     }
 
-    float button_height=get_theme_size("button.height");
+    float button_height=theme_get_size("button.height");
     float primary_x=card->rect.l.x+width-PACKAGE_MARGIN-PACKAGE_PRIMARY_WIDTH;
     if(card->primary!=NULL){
         float button_y=card->rect.l.y+(height-button_height)/2.0f;
@@ -1118,7 +1118,7 @@ static void package_update(void *p){
 
 static layout_label_t *package_label(layout_t *card,TTF_Font *font,
     const char *text,unsigned color){
-    layout_label_t *label=create_layout_label(
+    layout_label_t *label=layout_create_label(
         card,
         120.0f,
         18.0f,
@@ -1210,12 +1210,12 @@ static void package_remove_click(int status,void *data){
     }
 }
 
-layout_rect_t *create_layout_package(package_t *package){
+layout_rect_t *layout_create_package(package_t *package){
     if(package==NULL){
         return NULL;
     }
 
-    layout_package_t *card=create_layout(
+    layout_package_t *card=layout_create(
         sizeof(*card),
         NULL,
         0.0f,
@@ -1231,12 +1231,12 @@ layout_rect_t *create_layout_package(package_t *package){
     }
 
     card->package=package;
-    card->rect.color=get_color("color.1");
+    card->rect.color=theme_get_color("color.1");
 
-    TTF_Font *subtitle=obtain_font(get_font(TEXT_SUBTITLE),get_text_size(TEXT_SUBTITLE));
-    TTF_Font *context=obtain_font(get_font(TEXT_CONTEXT),get_text_size(TEXT_CONTEXT));
+    TTF_Font *subtitle=theme_obtain_font(theme_get_font(TEXT_SUBTITLE),theme_get_text_size(TEXT_SUBTITLE));
+    TTF_Font *context=theme_obtain_font(theme_get_font(TEXT_CONTEXT),theme_get_text_size(TEXT_CONTEXT));
     if(subtitle==NULL||context==NULL){
-        delete_layout((layout_t *)card);
+        layout_delete((layout_t *)card);
         return NULL;
     }
 
@@ -1262,12 +1262,12 @@ layout_rect_t *create_layout_package(package_t *package){
             maintainer_used+=(size_t)written;
         }
     }
-    card->name=package_label((layout_t *)card,subtitle,name,get_text_color(TEXT_TITLE));
+    card->name=package_label((layout_t *)card,subtitle,name,theme_get_text_color(TEXT_TITLE));
 
     char source_text[256];
     snprintf(source_text,sizeof(source_text),_("Source: %s"),
         pacman_package_source_name(package));
-    card->source=create_layout_label(
+    card->source=layout_create_label(
         (layout_t *)card,
         PACKAGE_SOURCE_WIDTH,
         22.0f,
@@ -1275,7 +1275,7 @@ layout_rect_t *create_layout_package(package_t *package){
         ALIGN_POS_RIGHT,
         context,
         source_text,
-        get_text_color(TEXT_SUBTITLE)
+        theme_get_text_color(TEXT_SUBTITLE)
     );
 
     char version_text[512];
@@ -1286,7 +1286,7 @@ layout_rect_t *create_layout_package(package_t *package){
     }else{
         snprintf(version_text,sizeof(version_text),_("Version: %s"),version);
     }
-    card->version=package_label((layout_t *)card,context,version_text,get_text_color(TEXT_SUBTITLE));
+    card->version=package_label((layout_t *)card,context,version_text,theme_get_text_color(TEXT_SUBTITLE));
 
     int has_maintainer=maintainer[0]!='\0';
     int has_submitter=submitter!=NULL&&submitter[0]!='\0';
@@ -1304,9 +1304,9 @@ layout_rect_t *create_layout_package(package_t *package){
                      "%s%s",used>0?"    ":"",submitter_text);
         }
         card->people=package_label((layout_t *)card,context,people_text,
-            get_text_color(TEXT_SUBTITLE));
+            theme_get_text_color(TEXT_SUBTITLE));
         if(card->people==NULL){
-            delete_layout((layout_t *)card);
+            layout_delete((layout_t *)card);
             return NULL;
         }
     }
@@ -1341,12 +1341,12 @@ layout_rect_t *create_layout_package(package_t *package){
             first=0;
         }
         card->license=package_label((layout_t *)card,context,license_text,
-            get_text_color(TEXT_CONTEXT));
+            theme_get_text_color(TEXT_CONTEXT));
     }
 
     if(card->name==NULL||card->version==NULL||card->source==NULL||
        (has_license&&card->license==NULL)){
-        delete_layout((layout_t *)card);
+        layout_delete((layout_t *)card);
         return NULL;
     }
 

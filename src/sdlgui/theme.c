@@ -156,8 +156,8 @@ extern const int pacman_lost_icon_h;
 static SDL_Texture *builtin_lost_texture=NULL;
 
 static void theme_free(theme_t *th);
-static void release_font_cache(void);
-static void release_icon_cache(void);
+static void theme_release_font_cache(void);
+static void theme_release_icon_cache(void);
 static int theme_create_builtin_lost(void);
 
 /* 复制字符串；源为 NULL 时返回 NULL */
@@ -220,19 +220,19 @@ static char *theme_dirname(const char *path){
 }
 
 /* 按指定像素尺寸打开内嵌字体，失败返回 NULL */
-static TTF_Font *create_embedded_font(float ptsize){
+static TTF_Font *theme_create_embedded_font(float ptsize){
     if(!TTF_WasInit()){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("create_embedded_font: TTF is not initialized"));
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("theme_create_embedded_font: TTF is not initialized"));
         return NULL;
     }
     SDL_IOStream *io=SDL_IOFromConstMem(pacman_pixel_ttf,pacman_pixel_ttf_len);
     if(io==NULL){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("create_embedded_font: SDL_IOFromConstMem failed: %s"),SDL_GetError());
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("theme_create_embedded_font: SDL_IOFromConstMem failed: %s"),SDL_GetError());
         return NULL;
     }
     TTF_Font *font=TTF_OpenFontIO(io,true,ptsize);
     if(font==NULL){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("create_embedded_font: TTF_OpenFontIO(%.0f) failed: %s"),ptsize,SDL_GetError());
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("theme_create_embedded_font: TTF_OpenFontIO(%.0f) failed: %s"),ptsize,SDL_GetError());
     }else{
         TTF_SetFontHinting(font,TTF_HINTING_MONO);
     }
@@ -240,10 +240,10 @@ static TTF_Font *create_embedded_font(float ptsize){
 }
 
 
-/* 预热默认主题要用的内嵌字体；实际加载统一走 obtain_font() */
+/* 预热默认主题要用的内嵌字体；实际加载统一走 theme_obtain_font() */
 int theme_load_default_font(void){
-    float ptsize=get_text_size(TEXT_TITLE);
-    if(obtain_font(NULL,ptsize)==NULL){
+    float ptsize=theme_get_text_size(TEXT_TITLE);
+    if(theme_obtain_font(NULL,ptsize)==NULL){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("Failed to obtain the embedded default font at %.0f pt"),ptsize);
         return 0;
     }
@@ -254,7 +254,7 @@ int theme_load_default_font(void){
 /* 统一的主题初始化：字体 + 内置占位图标。
  * 调用前 renderer 必须已经创建。 */
 int theme_init(void){
-    release_icon_cache();
+    theme_release_icon_cache();
     theme_free(&theme);
 
     if(!theme_load_default_font()){
@@ -264,7 +264,7 @@ int theme_init(void){
     /* 内建主题也把所有字号预热，卡片首次出现时不再现场加载字体。 */
     for(size_t i=0;i<sizeof(builtin_text_size)/sizeof(builtin_text_size[0]);i++){
         for(size_t j=0;j<sizeof(builtin_font_names)/sizeof(builtin_font_names[0]);j++){
-            obtain_font(builtin_font_names[j],(float)builtin_text_size[i]);
+            theme_obtain_font(builtin_font_names[j],(float)builtin_text_size[i]);
         }
     }
 
@@ -447,7 +447,7 @@ static int theme_load_fonts(theme_t *th){
     size_t size_count=th->text_sizes!=NULL?th->text_sizes->size:
         sizeof(builtin_text_size)/sizeof(builtin_text_size[0]);
     for(size_t i=0;i<count;i++){
-        const char *family=fonts!=NULL?confc_take_string(fonts->items[i]):get_font((theme_text_t)i);
+        const char *family=fonts!=NULL?confc_take_string(fonts->items[i]):theme_get_font((theme_text_t)i);
         if(family==NULL||family[0]=='\0'){
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                          _("theme_set: fonts[%zu] must be a non-empty string"),i);
@@ -462,7 +462,7 @@ static int theme_load_fonts(theme_t *th){
         if(fonts!=NULL){
             /* 预热各档字号，避免创建第一张软件包卡片时临时加载字体。 */
             for(size_t j=0;j<size_count;j++){
-                if(obtain_font(family,theme_text_size(th,j))==NULL){
+                if(theme_obtain_font(family,theme_text_size(th,j))==NULL){
                     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                                  _("theme_set: failed to obtain font %s"),family);
                     return 0;
@@ -616,7 +616,7 @@ void theme_set(const char *path,const char *file){
     }
 
     free(dir);
-    release_icon_cache();
+    theme_release_icon_cache();
     theme_free(&theme);
     theme=tmp;
     sdlgui_i18n_init();
@@ -691,7 +691,7 @@ unsigned theme_color_or(const char *key,unsigned fallback){
             if(theme.legacy&&theme_read_color(theme_find(&slice->config,"divider_color"),&color)){
                 return color;
             }
-            return get_color("color.1");
+            return theme_get_color("color.1");
         }
         if(rule->legacy_index>=0&&(theme.legacy||strncmp(key,"color.",6)==0)&&
             theme_read_array_color(slice,"color",(size_t)rule->legacy_index,&color)){
@@ -702,11 +702,11 @@ unsigned theme_color_or(const char *key,unsigned fallback){
     return fallback;
 }
 
-unsigned get_color(const char *key){
+unsigned theme_get_color(const char *key){
     return theme_color_or(key,0);
 }
 
-unsigned get_text_color(theme_text_t index){
+unsigned theme_get_text_color(theme_text_t index){
     theme_slice_t *slice=theme_current_slice();
     unsigned color;
     if(theme_read_array_color(slice,theme.legacy?"text_color":"text",(size_t)index,&color)){
@@ -740,7 +740,7 @@ static double theme_get_number(const char *key){
     return rule!=NULL?rule->fallback:0.0;
 }
 
-float get_theme_size(const char *key){
+float theme_get_size(const char *key){
     double value=theme_get_number(key);
     if(key!=NULL&&strcmp(key,"button.height")==0){
         double item_height=theme_get_number("item_height");
@@ -751,19 +751,19 @@ float get_theme_size(const char *key){
     return value>=-(double)FLT_MAX&&value<=(double)FLT_MAX?(float)value:0.0f;
 }
 
-unsigned long get_theme_time(const char *key){
+unsigned long theme_get_time(const char *key){
     double value=theme_get_number(key);
     return value>=1.0&&value<(double)ULONG_MAX?(unsigned long)value:0;
 }
 
-const char *get_font(theme_text_t index){
+const char *theme_get_font(theme_text_t index){
     if(theme.fonts!=NULL){
         return theme.fonts[theme_index((size_t)index,theme.font_size)];
     }
     return builtin_font_names[theme_index((size_t)index,sizeof(builtin_font_names)/sizeof(builtin_font_names[0]))];
 }
 
-float get_text_size(theme_text_t index){
+float theme_get_text_size(theme_text_t index){
     return theme_text_size(&theme,(size_t)index);
 }
 
@@ -773,7 +773,7 @@ static void theme_tint_icon(SDL_Texture *texture){
     if(texture==NULL){
         return;
     }
-    unsigned color=get_text_color(TEXT_CONTEXT);
+    unsigned color=theme_get_text_color(TEXT_CONTEXT);
     SDL_SetTextureColorMod(texture,
                            (Uint8)((color>>24)&0xFF),
                            (Uint8)((color>>16)&0xFF),
@@ -782,24 +782,24 @@ static void theme_tint_icon(SDL_Texture *texture){
 }
 
 void theme_quit(void){
-    release_icon_cache();
+    theme_release_icon_cache();
     theme_free(&theme);
     if(builtin_lost_texture!=NULL){
         SDL_DestroyTexture(builtin_lost_texture);
         builtin_lost_texture=NULL;
     }
-    release_font_cache();
+    theme_release_font_cache();
 }
 
 
-static TTF_Font *open_font_file(const char *name,const char *path,int index,float ptsize){
+static TTF_Font *theme_open_font_file(const char *name,const char *path,int index,float ptsize){
     if(path==NULL){
         return NULL;
     }
 
     SDL_PropertiesID props=SDL_CreateProperties();
     if(props==0){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("create_font: failed to create font properties: %s"),SDL_GetError());
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("theme_create_font: failed to create font properties: %s"),SDL_GetError());
         return NULL;
     }
 
@@ -809,22 +809,22 @@ static TTF_Font *open_font_file(const char *name,const char *path,int index,floa
        SDL_SetNumberProperty(props,TTF_PROP_FONT_CREATE_FACE_NUMBER,(Sint64)index)){
         font=TTF_OpenFontWithProperties(props);
     }else{
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("create_font: failed to set font properties: %s"),SDL_GetError());
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("theme_create_font: failed to set font properties: %s"),SDL_GetError());
     }
     SDL_DestroyProperties(props);
 
     if(font==NULL){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("create_font: failed to open font %s (index %d): %s"),path,index,SDL_GetError());
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("theme_create_font: failed to open font %s (index %d): %s"),path,index,SDL_GetError());
     }else{
         TTF_SetFontHinting(font,TTF_HINTING_MONO);
-        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,_("create_font: %s -> %s (index %d, %.0f px)"),name,path,index,ptsize);
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,_("theme_create_font: %s -> %s (index %d, %.0f px)"),name,path,index,ptsize);
     }
     return font;
 }
 
 /* 通过平台字体后端解析字体名，返回新字体以及解析出的路径/index（路径由调用方释放）。
  * ptsize 是物理像素尺寸（调用方已经乘过 UI 缩放）。 */
-static TTF_Font *create_font(const char *name,float ptsize,char **path_out,int *index_out){
+static TTF_Font *theme_create_font(const char *name,float ptsize,char **path_out,int *index_out){
     if(path_out!=NULL){
         *path_out=NULL;
     }
@@ -832,11 +832,11 @@ static TTF_Font *create_font(const char *name,float ptsize,char **path_out,int *
         *index_out=0;
     }
     if(name==NULL||name[0]=='\0'){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("create_font: font name must not be empty"));
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("theme_create_font: font name must not be empty"));
         return NULL;
     }
     if(!TTF_WasInit()){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("create_font: TTF is not initialized"));
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("theme_create_font: TTF is not initialized"));
         return NULL;
     }
 
@@ -844,11 +844,11 @@ static TTF_Font *create_font(const char *name,float ptsize,char **path_out,int *
     int index=0;
     char *path=sdlgui_font_lookup(name,&index);
     if(path==NULL){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("create_font: could not find font %s"),name);
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("theme_create_font: could not find font %s"),name);
         return NULL;
     }
 
-    TTF_Font *font=open_font_file(name,path,index,ptsize);
+    TTF_Font *font=theme_open_font_file(name,path,index,ptsize);
     if(font==NULL){
         free(path);
         return NULL;
@@ -877,7 +877,7 @@ typedef struct {
 static darray_t(font_pair) font_cache;
 
 /* NULL 字体名排在最前，其余按字符串比较 */
-static int font_cache_name_cmp(const char *a,const char *b){
+static int theme_font_cache_name_cmp(const char *a,const char *b){
     if(a==NULL){
         return b==NULL?0:-1;
     }
@@ -887,8 +887,8 @@ static int font_cache_name_cmp(const char *a,const char *b){
     return strcmp(a,b);
 }
 
-static int font_pair_cmp(const font_pair *a,const font_pair *b){
-    int name_cmp=font_cache_name_cmp(a->name,b->name);
+static int theme_font_pair_cmp(const font_pair *a,const font_pair *b){
+    int name_cmp=theme_font_cache_name_cmp(a->name,b->name);
     if(name_cmp!=0){
         return name_cmp;
     }
@@ -902,12 +902,12 @@ static int font_pair_cmp(const font_pair *a,const font_pair *b){
 }
 
 /* 缓存按 (name, ptsize) 升序排列，返回第一个不小于 key 的位置 */
-static size_t font_cache_lower_bound(const font_pair *key){
+static size_t theme_font_cache_lower_bound(const font_pair *key){
     size_t lo=0;
     size_t hi=font_cache.size;
     while(lo<hi){
         size_t mid=lo+(hi-lo)/2;
-        if(font_pair_cmp(&font_cache.arr[mid],key)<0){
+        if(theme_font_pair_cmp(&font_cache.arr[mid],key)<0){
             lo=mid+1;
         }else{
             hi=mid;
@@ -917,20 +917,20 @@ static size_t font_cache_lower_bound(const font_pair *key){
 }
 
 /* 精确查找 (name, ptsize) */
-static font_pair *font_cache_find(const char *name,float ptsize){
+static font_pair *theme_font_cache_find(const char *name,float ptsize){
     font_pair key={.name=(char *)name,.ptsize=ptsize};
-    size_t i=font_cache_lower_bound(&key);
-    if(i<font_cache.size&&font_pair_cmp(&font_cache.arr[i],&key)==0){
+    size_t i=theme_font_cache_lower_bound(&key);
+    if(i<font_cache.size&&theme_font_pair_cmp(&font_cache.arr[i],&key)==0){
         return &font_cache.arr[i];
     }
     return NULL;
 }
 
 /* 查找同名且已经记录文件路径的项，用于换字号时跳过字体查找 */
-static font_pair *font_cache_find_named(const char *name){
+static font_pair *theme_font_cache_find_named(const char *name){
     font_pair key={.name=(char *)name,.ptsize=0.0f};
-    size_t i=font_cache_lower_bound(&key);
-    while(i<font_cache.size&&font_cache_name_cmp(font_cache.arr[i].name,name)==0){
+    size_t i=theme_font_cache_lower_bound(&key);
+    while(i<font_cache.size&&theme_font_cache_name_cmp(font_cache.arr[i].name,name)==0){
         if(font_cache.arr[i].path!=NULL){
             return &font_cache.arr[i];
         }
@@ -940,14 +940,14 @@ static font_pair *font_cache_find_named(const char *name){
 }
 
 /* 二分插入，保持缓存按 (name, ptsize) 有序 */
-static int font_cache_insert(font_pair *entry){
+static int theme_font_cache_insert(font_pair *entry){
     font_pair key={.name=entry->name,.ptsize=entry->ptsize};
-    size_t pos=font_cache_lower_bound(&key);
+    size_t pos=theme_font_cache_lower_bound(&key);
     return da_add_loc(sizeof(*entry),&font_cache,entry,pos);
 }
 
 /* 关闭缓存里的所有字体；必须在 TTF_Quit() 之前调用 */
-static void release_font_cache(void){
+static void theme_release_font_cache(void){
     for(size_t i=0;i<font_cache.size;i++){
         if(font_cache.arr[i].font!=NULL){
             TTF_CloseFont(font_cache.arr[i].font);
@@ -958,16 +958,16 @@ static void release_font_cache(void){
     da_clear(&font_cache);
 }
 
-TTF_Font *obtain_font(const char *name,float ptsize){
+TTF_Font *theme_obtain_font(const char *name,float ptsize){
     if(name!=NULL&&name[0]=='\0'){
         name=NULL;
     }
     if(!isfinite(ptsize)||ptsize<=0.0f){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("obtain_font: invalid point size %.1f"),(double)ptsize);
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("theme_obtain_font: invalid point size %.1f"),(double)ptsize);
         return NULL;
     }
 
-    font_pair *hit=font_cache_find(name,ptsize);
+    font_pair *hit=theme_font_cache_find(name,ptsize);
     if(hit!=NULL){
         return hit->font;
     }
@@ -980,14 +980,14 @@ TTF_Font *obtain_font(const char *name,float ptsize){
     int index=0;
 
     /* 同名不同字号：已有文件路径就直接按路径打开，不再查字体后端 */
-    font_pair *named=(name!=NULL)?font_cache_find_named(name):NULL;
+    font_pair *named=(name!=NULL)?theme_font_cache_find_named(name):NULL;
     if(named!=NULL){
-        font=open_font_file(name,named->path,named->index,pixel_size);
+        font=theme_open_font_file(name,named->path,named->index,pixel_size);
         if(font!=NULL){
             path=theme_dup_string(named->path);
             index=named->index;
             if(path==NULL){
-                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("obtain_font: failed to copy font path"));
+                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("theme_obtain_font: failed to copy font path"));
                 TTF_CloseFont(font);
                 return NULL;
             }
@@ -996,18 +996,18 @@ TTF_Font *obtain_font(const char *name,float ptsize){
 
     /* 没有记录过路径时才走字体后端 */
     if(font==NULL&&name!=NULL&&named==NULL){
-        font=create_font(name,pixel_size,&path,&index);
+        font=theme_create_font(name,pixel_size,&path,&index);
     }
 
     if(font==NULL){
-        font=create_embedded_font(pixel_size);
+        font=theme_create_embedded_font(pixel_size);
         if(font==NULL){
             free(path);
             return NULL;
         }
         if(name!=NULL){
             SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                        _("obtain_font: font %s not found; using the embedded font"),name);
+                        _("theme_obtain_font: font %s not found; using the embedded font"),name);
         }
         free(path);
         path=NULL;
@@ -1016,7 +1016,7 @@ TTF_Font *obtain_font(const char *name,float ptsize){
 
     char *name_copy=theme_dup_string(name);
     if(name!=NULL&&name_copy==NULL){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("obtain_font: failed to copy font name"));
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("theme_obtain_font: failed to copy font name"));
         free(path);
         TTF_CloseFont(font);
         return NULL;
@@ -1029,8 +1029,8 @@ TTF_Font *obtain_font(const char *name,float ptsize){
         .index=index,
         .font=font
     };
-    if(font_cache_insert(&entry)!=0){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("obtain_font: failed to grow the font cache"));
+    if(theme_font_cache_insert(&entry)!=0){
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("theme_obtain_font: failed to grow the font cache"));
         free(entry.name);
         free(entry.path);
         TTF_CloseFont(entry.font);
@@ -1064,9 +1064,9 @@ static SDL_Texture *theme_texture_from_surface(SDL_Surface *surface){
         return NULL;
     }
 
-    SDL_Renderer *icon_renderer=get_renderer();
+    SDL_Renderer *icon_renderer=sdlgui_get_renderer();
     if(icon_renderer==NULL){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("obtain_icon: renderer is not available"));
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("theme_obtain_icon: renderer is not available"));
         SDL_DestroySurface(surface);
         return NULL;
     }
@@ -1075,7 +1075,7 @@ static SDL_Texture *theme_texture_from_surface(SDL_Surface *surface){
     SDL_DestroySurface(surface);
     if(texture==NULL){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     _("obtain_icon: SDL_CreateTextureFromSurface failed: %s"),SDL_GetError());
+                     _("theme_obtain_icon: SDL_CreateTextureFromSurface failed: %s"),SDL_GetError());
         return NULL;
     }
     /* SVG/PNG 主题图标会缩放到不同控件尺寸，线性采样避免最近邻闪烁。 */
@@ -1108,7 +1108,7 @@ typedef struct {
 
 static darray_t(icon_pair_t) icon_cache;
 
-static int icon_pair_cmp(const icon_pair_t *a,const icon_pair_t *b){
+static int theme_icon_pair_cmp(const icon_pair_t *a,const icon_pair_t *b){
     int file_cmp=strcmp(a->file,b->file);
     if(file_cmp!=0){
         return file_cmp;
@@ -1123,12 +1123,12 @@ static int icon_pair_cmp(const icon_pair_t *a,const icon_pair_t *b){
 }
 
 /* 缓存按 (file, size) 升序排列，返回第一个不小于 key 的位置 */
-static size_t icon_cache_lower_bound(const icon_pair_t *key){
+static size_t theme_icon_cache_lower_bound(const icon_pair_t *key){
     size_t lo=0;
     size_t hi=icon_cache.size;
     while(lo<hi){
         size_t mid=lo+(hi-lo)/2;
-        if(icon_pair_cmp(&icon_cache.arr[mid],key)<0){
+        if(theme_icon_pair_cmp(&icon_cache.arr[mid],key)<0){
             lo=mid+1;
         }else{
             hi=mid;
@@ -1137,21 +1137,21 @@ static size_t icon_cache_lower_bound(const icon_pair_t *key){
     return lo;
 }
 
-static icon_pair_t *icon_cache_find(const char *file,float size){
+static icon_pair_t *theme_icon_cache_find(const char *file,float size){
     icon_pair_t key={.file=(char *)file,.size=size};
-    size_t pos=icon_cache_lower_bound(&key);
-    if(pos<icon_cache.size&&icon_pair_cmp(&icon_cache.arr[pos],&key)==0){
+    size_t pos=theme_icon_cache_lower_bound(&key);
+    if(pos<icon_cache.size&&theme_icon_pair_cmp(&icon_cache.arr[pos],&key)==0){
         return &icon_cache.arr[pos];
     }
     return NULL;
 }
 
-static int icon_cache_insert(icon_pair_t *entry){
+static int theme_icon_cache_insert(icon_pair_t *entry){
     icon_pair_t key={.file=entry->file,.size=entry->size};
-    return da_add_loc(sizeof(*entry),&icon_cache,entry,icon_cache_lower_bound(&key));
+    return da_add_loc(sizeof(*entry),&icon_cache,entry,theme_icon_cache_lower_bound(&key));
 }
 
-static void release_icon_cache(void){
+static void theme_release_icon_cache(void){
     for(size_t i=0;i<icon_cache.size;i++){
         icon_pair_t *entry=&icon_cache.arr[i];
         if(entry->owns_texture&&entry->texture!=NULL){
@@ -1189,14 +1189,14 @@ static SDL_Surface *theme_load_icon_surface(const char *file,int size){
         SDL_IOStream *io=SDL_IOFromFile(file,"rb");
         if(io==NULL){
             SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
-                         _("obtain_icon: cannot open %s: %s"),file,SDL_GetError());
+                         _("theme_obtain_icon: cannot open %s: %s"),file,SDL_GetError());
             return NULL;
         }
         SDL_Surface *surface=IMG_LoadSizedSVG_IO(io,size,size);
         SDL_CloseIO(io);
         if(surface==NULL){
             SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
-                         _("obtain_icon: cannot load %s: %s"),file,SDL_GetError());
+                         _("theme_obtain_icon: cannot load %s: %s"),file,SDL_GetError());
         }
         return surface;
     }
@@ -1204,7 +1204,7 @@ static SDL_Surface *theme_load_icon_surface(const char *file,int size){
     SDL_Surface *surface=IMG_Load(file);
     if(surface==NULL){
         SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
-                     _("obtain_icon: cannot load %s: %s"),file,SDL_GetError());
+                     _("theme_obtain_icon: cannot load %s: %s"),file,SDL_GetError());
         return NULL;
     }
     if(surface->w==size&&surface->h==size){
@@ -1276,16 +1276,16 @@ static void theme_tint_obtained_icon(const char *file,const char *path,SDL_Textu
     }
 }
 
-SDL_Texture *obtain_icon(const char *file,float size){
+SDL_Texture *theme_obtain_icon(const char *file,float size){
     if(file==NULL||file[0]=='\0'){
         file="lost";
     }
     if(!isfinite(size)||size<=0.0f){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("obtain_icon: invalid icon size %.1f"),(double)size);
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("theme_obtain_icon: invalid icon size %.1f"),(double)size);
         return NULL;
     }
 
-    icon_pair_t *hit=icon_cache_find(file,size);
+    icon_pair_t *hit=theme_icon_cache_find(file,size);
     if(hit!=NULL){
         theme_tint_obtained_icon(file,hit->path,hit->texture);
         return hit->texture;
@@ -1308,13 +1308,13 @@ SDL_Texture *obtain_icon(const char *file,float size){
         texture=builtin_lost_texture;
         if(!theme_icon_file_is_knob(file)){
             SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                        _("obtain_icon: icon %s not found; using the embedded lost icon"),file);
+                        _("theme_obtain_icon: icon %s not found; using the embedded lost icon"),file);
         }
     }
 
     char *file_copy=theme_dup_string(file);
     if(file_copy==NULL){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("obtain_icon: failed to copy icon file"));
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("theme_obtain_icon: failed to copy icon file"));
         free(path);
         if(owns_texture){
             SDL_DestroyTexture(texture);
@@ -1329,8 +1329,8 @@ SDL_Texture *obtain_icon(const char *file,float size){
         .texture=texture,
         .owns_texture=owns_texture
     };
-    if(icon_cache_insert(&entry)!=0){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("obtain_icon: failed to grow the icon cache"));
+    if(theme_icon_cache_insert(&entry)!=0){
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("theme_obtain_icon: failed to grow the icon cache"));
         free(entry.file);
         free(entry.path);
         if(entry.owns_texture){

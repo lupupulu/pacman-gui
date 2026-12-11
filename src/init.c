@@ -44,8 +44,8 @@
 #define PACKAGES_SEARCH_DELAY 350
 
 /* 通过 pacman.c 的统一包视图生成列表。 */
-static layout_list_t *create_package_list(layout_t *parent){
-    layout_list_t *list=create_layout_list(
+static layout_list_t *package_list_create(layout_t *parent){
+    layout_list_t *list=layout_create_list(
         parent,
         0.0f,
         0.0f,
@@ -94,24 +94,24 @@ static void page_update_view(layout_rect_t *rect,widget_input_t *search,
     if(slider!=NULL&&list!=NULL){
         slider->l.align_pos=ALIGN_POS_FREE;
         slider->l.align_size=ALIGN_SIZE_FIXED;
-        slider->l.x=rect->l.x+rect->l.width-get_theme_size("slider.width")-3.0f;
+        slider->l.x=rect->l.x+rect->l.width-theme_get_size("slider.width")-3.0f;
         slider->l.y=list->l.y+4.0f;
-        slider->l.width=get_theme_size("slider.width");
+        slider->l.width=theme_get_size("slider.width");
         slider->l.height=SDL_max(0.0f,list->l.height-8.0f);
     }
 }
 
 static void fill_box(float x,float y,float width,float height,unsigned color){
     layout_rect_t box={.l={.x=x,.y=y,.width=width,.height=height},.color=color};
-    rect_draw(&box);
+    layout_rect_draw(&box);
 }
 
 static void page_draw(layout_rect_t *rect,float height){
     /* KDE 的页面标题区与内容同底色，只用一条细分隔线。 */
-    rect->color=get_color("color.1");
-    rect_draw(rect);
-    fill_box(rect->l.x,rect->l.y,rect->l.width,height,get_color("button.normal"));
-    fill_box(rect->l.x,rect->l.y+height-1.0f,rect->l.width,1.0f,get_color("color.3"));
+    rect->color=theme_get_color("color.1");
+    layout_rect_draw(rect);
+    fill_box(rect->l.x,rect->l.y,rect->l.width,height,theme_get_color("button.normal"));
+    fill_box(rect->l.x,rect->l.y+height-1.0f,rect->l.width,1.0f,theme_get_color("color.3"));
 }
 
 static void settings_page_draw(void *p){
@@ -121,10 +121,10 @@ static void settings_page_draw(void *p){
 
 static layout_label_t *page_label(layout_t *parent,const char *text,float y,
     theme_text_t level){
-    return create_layout_label(parent,1.0f,28.0f,
+    return layout_create_label(parent,1.0f,28.0f,
         ALIGN_POS(ALIGN_CENTER,ALIGN_START,0.0f,y),ALIGN_SIZE(ALIGN_OFFSET,ALIGN_FIXED,-PAGE_MARGIN*2.0f,0),
-        ALIGN_POS_LEFT,obtain_font(get_font(level),get_text_size(level)),
-        text,get_text_color(level));
+        ALIGN_POS_LEFT,theme_obtain_font(theme_get_font(level),theme_get_text_size(level)),
+        text,theme_get_text_color(level));
 }
 
 /* ---- packages 页：搜索可安装包 ---- */
@@ -215,8 +215,8 @@ static void packages_page_reset_results(packages_page_t *page){
         return;
     }
     if(page->list!=NULL){
-        list_clear(page->list);
-        list_set_slide(page->list,0.0f);
+        layout_list_clear(page->list);
+        layout_list_set_slide(page->list,0.0f);
     }
     free(page->results);
     page->results=NULL;
@@ -238,11 +238,11 @@ static void packages_page_rebuild_results(packages_page_t *page){
         return;
     }
 
-    float slide=list_get_slide(page->list);
+    float slide=layout_list_get_slide(page->list);
     if(slide>0.5f&&page->results_count>0){
         page->restore_slide=slide;
     }
-    list_clear(page->list);
+    layout_list_clear(page->list);
     free(page->results);
     page->results=NULL;
     page->results_count=0;
@@ -300,10 +300,10 @@ static void packages_page_scan(packages_page_t *page){
         packages_page_mark_installed(package);
         budget--;
 
-        layout_rect_t *card=create_layout_package(package);
-        if(card==NULL||!list_add(page->list,(layout_t *)card)){
+        layout_rect_t *card=layout_create_package(package);
+        if(card==NULL||!layout_list_add(page->list,(layout_t *)card)){
             if(card!=NULL){
-                delete_layout((layout_t *)card);
+                layout_delete((layout_t *)card);
             }
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                          _("Failed to create package card %zu"),index);
@@ -371,7 +371,7 @@ static void packages_page_update(void *p){
     if(page->restore_slide>0.0f&&page->list!=NULL&&
        page->scan_index>=page->results_count){
         if(page->list->can_be_slided){
-            list_set_slide(page->list,page->restore_slide);
+            layout_list_set_slide(page->list,page->restore_slide);
         }
         page->restore_slide=0.0f;
     }
@@ -401,8 +401,8 @@ static void packages_page_update(void *p){
     }
 
     if(page->list!=NULL&&page->slider!=NULL){
-        page->slider->all_height=list_get_content_height(page->list);
-        widget_slider_set(page->slider,list_get_slide(page->list));
+        page->slider->all_height=layout_list_get_content_height(page->list);
+        widget_slider_set(page->slider,layout_list_get_slide(page->list));
     }
 }
 
@@ -441,19 +441,19 @@ static void packages_page_search_submit(const char *text,void *data){
 }
 
 static void packages_page_slide(float offset,void *data){
-    list_set_slide((layout_list_t *)data,offset);
+    layout_list_set_slide((layout_list_t *)data,offset);
 }
 
 static layout_label_t *packages_page_hint(layout_t *parent,const char *text){
-    layout_label_t *label=create_layout_label(
+    layout_label_t *label=layout_create_label(
         parent,
         1.0f,
         32.0f,
         ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
         ALIGN_POS_CENTER,
-        obtain_font(get_font(TEXT_SUBTITLE),get_text_size(TEXT_SUBTITLE)),
+        theme_obtain_font(theme_get_font(TEXT_SUBTITLE),theme_get_text_size(TEXT_SUBTITLE)),
         text,
-        get_text_color(TEXT_SUBTITLE)
+        theme_get_text_color(TEXT_SUBTITLE)
     );
     if(label!=NULL){
         label->l.enable=0;
@@ -470,8 +470,8 @@ static void packages_page_clear(void *p){
     }
 }
 
-static packages_page_t *create_packages_page(void){
-    packages_page_t *page=create_layout(
+static packages_page_t *packages_page_create(void){
+    packages_page_t *page=layout_create(
         sizeof(*page),
         NULL,
         0.0f,
@@ -486,15 +486,15 @@ static packages_page_t *create_packages_page(void){
         return NULL;
     }
 
-    page->rect.color=get_color("color.1");
+    page->rect.color=theme_get_color("color.1");
 
-    page->list=create_package_list((layout_t *)&page->rect.l);
+    page->list=package_list_create((layout_t *)&page->rect.l);
     if(page->list==NULL){
-        delete_layout((layout_t *)page);
+        layout_delete((layout_t *)page);
         return NULL;
     }
 
-    page->slider=create_layout_slider(
+    page->slider=widget_create_slider(
         (layout_t *)&page->rect.l,
         ALIGN_POS_RIGHT,ALIGN_SIZE_FILL_HEIGHT,
         ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
@@ -504,7 +504,7 @@ static packages_page_t *create_packages_page(void){
         page->list
     );
     if(page->slider==NULL){
-        delete_layout((layout_t *)page);
+        layout_delete((layout_t *)page);
         return NULL;
     }
 
@@ -519,7 +519,7 @@ static packages_page_t *create_packages_page(void){
         page
     );
     if(page->search==NULL){
-        delete_layout((layout_t *)page);
+        layout_delete((layout_t *)page);
         return NULL;
     }
     widget_input_set_max_bytes(page->search,sizeof(page->keyword)-1);
@@ -531,7 +531,7 @@ static packages_page_t *create_packages_page(void){
     page->empty_hint=packages_page_hint((layout_t *)&page->rect.l,
         _("No matching packages"));
     if(page->intro_hint==NULL||page->searching_hint==NULL||page->empty_hint==NULL){
-        delete_layout((layout_t *)page);
+        layout_delete((layout_t *)page);
         return NULL;
     }
 
@@ -647,10 +647,10 @@ static void installed_page_add_card(installed_page_t *page,size_t index){
         return;
     }
 
-    layout_rect_t *card=create_layout_package(package);
-    if(card==NULL||!list_add(page->list,(layout_t *)card)){
+    layout_rect_t *card=layout_create_package(package);
+    if(card==NULL||!layout_list_add(page->list,(layout_t *)card)){
         if(card!=NULL){
-            delete_layout((layout_t *)card);
+            layout_delete((layout_t *)card);
         }
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("Failed to create package card %zu"),index);
     }
@@ -719,7 +719,7 @@ static void installed_page_update(void *p){
     if(page->filter_dirty){
         page->filter_dirty=0;
         if(page->list!=NULL){
-            list_clear(page->list);
+            layout_list_clear(page->list);
         }
         page->scan_index=0;
         page->scan_running=1;
@@ -732,14 +732,14 @@ static void installed_page_update(void *p){
     /* 包操作完成后整表重建：卡片是逐帧补进来的，等内容重新长到足够高再
      * 恢复原来的滚动位置，避免更新一个包就跳回列表顶部。 */
     if(page->restore_slide>0.0f&&page->list!=NULL){
-        float content=list_get_content_height(page->list);
+        float content=layout_list_get_content_height(page->list);
         float max_offset=content-page->list->l.height;
         if(max_offset<0.0f){
             max_offset=0.0f;
         }
         int done=page->scan_index>=page->snapshot_count;
         if(page->list->can_be_slided&&(max_offset+0.5f>=page->restore_slide||done)){
-            list_set_slide(page->list,page->restore_slide);
+            layout_list_set_slide(page->list,page->restore_slide);
             page->restore_slide=0.0f;
         }else if(done&&!page->list->can_be_slided){
             page->restore_slide=0.0f;
@@ -759,8 +759,8 @@ static void installed_page_update(void *p){
     }
 
     if(page->list!=NULL&&page->slider!=NULL){
-        page->slider->all_height=list_get_content_height(page->list);
-        widget_slider_set(page->slider,list_get_slide(page->list));
+        page->slider->all_height=layout_list_get_content_height(page->list);
+        widget_slider_set(page->slider,layout_list_get_slide(page->list));
     }
 }
 
@@ -783,7 +783,7 @@ static void installed_page_search_change(const char *text,void *data){
 }
 
 static void installed_page_slide(float offset,void *data){
-    list_set_slide((layout_list_t *)data,offset);
+    layout_list_set_slide((layout_list_t *)data,offset);
 }
 
 static void installed_page_clear(void *p){
@@ -795,8 +795,8 @@ static void installed_page_clear(void *p){
     }
 }
 
-static installed_page_t *create_installed_page(void){
-    installed_page_t *page=create_layout(
+static installed_page_t *installed_page_create(void){
+    installed_page_t *page=layout_create(
         sizeof(*page),
         NULL,
         0.0f,
@@ -811,25 +811,25 @@ static installed_page_t *create_installed_page(void){
         return NULL;
     }
 
-    page->rect.color=get_color("color.1");
+    page->rect.color=theme_get_color("color.1");
 
-    page->list=create_package_list((layout_t *)&page->rect.l);
+    page->list=package_list_create((layout_t *)&page->rect.l);
     if(page->list==NULL){
-        delete_layout((layout_t *)page);
+        layout_delete((layout_t *)page);
         return NULL;
     }
 
-    page->slider=create_layout_slider(
+    page->slider=widget_create_slider(
         (layout_t *)&page->rect.l,
         ALIGN_POS_RIGHT,ALIGN_SIZE_FILL_HEIGHT,
         ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
-        list_get_content_height(page->list),
+        layout_list_get_content_height(page->list),
         0,
         installed_page_slide,
         page->list
     );
     if(page->slider==NULL){
-        delete_layout((layout_t *)page);
+        layout_delete((layout_t *)page);
         return NULL;
     }
 
@@ -845,23 +845,23 @@ static installed_page_t *create_installed_page(void){
         NULL
     );
     if(page->search==NULL){
-        delete_layout((layout_t *)page);
+        layout_delete((layout_t *)page);
         return NULL;
     }
     widget_input_set_max_bytes(page->search,sizeof(page->filter)-1);
 
-    page->empty_hint=create_layout_label(
+    page->empty_hint=layout_create_label(
         (layout_t *)&page->rect.l,
         1.0f,
         32.0f,
         ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
         ALIGN_POS_CENTER,
-        obtain_font(get_font(TEXT_SUBTITLE),get_text_size(TEXT_SUBTITLE)),
+        theme_obtain_font(theme_get_font(TEXT_SUBTITLE),theme_get_text_size(TEXT_SUBTITLE)),
         _("No matching packages"),
-        get_text_color(TEXT_SUBTITLE)
+        theme_get_text_color(TEXT_SUBTITLE)
     );
     if(page->empty_hint==NULL){
-        delete_layout((layout_t *)page);
+        layout_delete((layout_t *)page);
         return NULL;
     }
     page->empty_hint->l.enable=0;
@@ -883,11 +883,11 @@ int init_ui_begin_refresh_packages(void){
 
     /* 重建会清空列表；先记下当前滚动位置，等卡片重新长回来再由
      * installed_page_update() 恢复（首次加载时位置为 0，不受影响）。 */
-    float slide=list_get_slide(page->list);
+    float slide=layout_list_get_slide(page->list);
     if(slide>0.5f){
         page->restore_slide=slide;
     }
-    list_clear(page->list);
+    layout_list_clear(page->list);
     free(page->snapshot);
     page->snapshot=NULL;
     page->snapshot_count=0;
@@ -935,23 +935,23 @@ static void page_apply_header(layout_list_t *list){
 }
 
 int init_ui(void){
-    update_root();
+    layout_root_update();
     const widget_sidebar_item_t navigation[]={
         {.text=_("Explore"),.icon="package"},
         {.text=_("Installed"),.icon="installed"},
         {.text=_("Settings"),.icon="settings"}
     };
     size_t count=sizeof(navigation)/sizeof(navigation[0]);
-    widget_sidebar_t *sidebar=widget_create_sidebar(get_root_layout(),ALIGN_POS_CENTER,ALIGN_SIZE_FILL,
+    widget_sidebar_t *sidebar=widget_create_sidebar(layout_root_get_layout(),ALIGN_POS_CENTER,ALIGN_SIZE_FILL,
         400.0f,_("Software"),navigation,count);
     if(sidebar==NULL){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("Failed to create main tabs"));
         return 0;
     }
 
-    packages_page_t *packages_page=create_packages_page();
-    installed_page_t *installed_page=create_installed_page();
-    layout_rect_t *settings_page=create_layout(sizeof(*settings_page),NULL,0.0f,0.0f,
+    packages_page_t *packages_page=packages_page_create();
+    installed_page_t *installed_page=installed_page_create();
+    layout_rect_t *settings_page=layout_create(sizeof(*settings_page),NULL,0.0f,0.0f,
         settings_page_draw,layout_update,NULL,NULL,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
     layout_t *pages[]={
         (layout_t *)packages_page,
@@ -983,17 +983,17 @@ int init_ui(void){
     main_sidebar=sidebar;
     packages_page_view=packages_page;
     installed_page_view=installed_page;
-    update_root();
+    layout_root_update();
     return 1;
 
 fail:
     for(size_t i=0;i<count;i++){
         if(pages[i]!=NULL&&pages[i]->parent==NULL){
-            delete_layout(pages[i]);
+            layout_delete(pages[i]);
         }
     }
     layout_detach(&sidebar->l);
-    delete_layout(&sidebar->l);
+    layout_delete(&sidebar->l);
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("Failed to create main tabs"));
     return 0;
 }

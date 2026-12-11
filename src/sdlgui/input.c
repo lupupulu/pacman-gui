@@ -41,8 +41,8 @@ static int input_contains_mouse(const layout_t *l){
     if(l==NULL){
         return 0;
     }
-    float x=get_mouse_x();
-    float y=get_mouse_y();
+    float x=sdlgui_get_mouse_x();
+    float y=sdlgui_get_mouse_y();
     return x>=l->x&&x<=l->x+l->width&&y>=l->y&&y<=l->y+l->height;
 }
 
@@ -66,9 +66,9 @@ static unsigned input_color_gradient(unsigned target,unsigned origin,Uint64 time
 }
 
 static float input_theme_height(void){
-    float height=get_theme_size("item_height");
+    float height=theme_get_size("item_height");
     if(height<=0.0f){
-        height=get_theme_size("button.height");
+        height=theme_get_size("button.height");
     }
     if(height<=0.0f){
         height=32.0f;
@@ -559,7 +559,7 @@ static int input_layout_insert(layout_input_t *input,const char *text){
  * SDL3 的 SDL_SetTextInputArea() 会交给平台输入法使用；
  * rect 是窗口逻辑坐标，cursor 是相对 rect.x 的偏移。 */
 static void input_sync_ime_area(layout_input_t *input){
-    SDL_Window *w=get_window();
+    SDL_Window *w=sdlgui_get_window();
     if(input==NULL||!input->focused||w==NULL){
         return;
     }
@@ -607,8 +607,8 @@ void layout_input_focus(layout_input_t *input){
     focused_input=input;
     input->focused=1;
 
-    if(get_window()!=NULL){
-        SDL_StartTextInput(get_window());
+    if(sdlgui_get_window()!=NULL){
+        SDL_StartTextInput(sdlgui_get_window());
         input_sync_ime_area(input);
     }
 }
@@ -621,9 +621,9 @@ void layout_input_blur(void){
     focused_input->focused=0;
     focused_input=NULL;
 
-    if(get_window()!=NULL){
-        SDL_SetTextInputArea(get_window(),NULL,0);
-        SDL_StopTextInput(get_window());
+    if(sdlgui_get_window()!=NULL){
+        SDL_SetTextInputArea(sdlgui_get_window(),NULL,0);
+        SDL_StopTextInput(sdlgui_get_window());
     }
 }
 
@@ -906,7 +906,7 @@ static void input_mouse(void *p){
     }
 
     int inside=input_contains_mouse(&input->l);
-    int left=get_mouse_left();
+    int left=sdlgui_get_mouse_left();
 
     if(inside){
         if(input_hover!=input){
@@ -923,7 +923,7 @@ static void input_mouse(void *p){
         }
 
         if(input->text_width>input->l.width&&input->l.width>0.0f){
-            float wheel=get_mouse_wheel_x();
+            float wheel=sdlgui_get_mouse_wheel_x();
             if(wheel!=0.0f){
                 input->text_scroll+=wheel*INPUT_SCROLL_STEP;
                 input_clamp_scroll(input);
@@ -965,14 +965,14 @@ static void input_draw(void *p){
     draft_draw_text(input->text_draft);
 }
 
-layout_input_t *create_layout_input(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,
+layout_input_t *layout_create_input(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,
     const char *text,TTF_Font *font,unsigned color,size_t max_bytes,
     input_callback_func callback,void *data){
     if(w<=0.0f||h<=0.0f||font==NULL){
         return NULL;
     }
 
-    layout_input_t *input=(layout_input_t *)create_layout(
+    layout_input_t *input=(layout_input_t *)layout_create(
         sizeof(*input),
         parent,
         w,
@@ -989,7 +989,7 @@ layout_input_t *create_layout_input(void *parent,float w,float h,align_pos_t ali
 
     input->buffer=malloc(sizeof(*input->buffer));
     if(input->buffer==NULL){
-        delete_layout((layout_t *)input);
+        layout_delete((layout_t *)input);
         return NULL;
     }
     /* 只借用 CDS 的行编辑函数：关掉终端回显和终端模式切换 */
@@ -1012,14 +1012,14 @@ layout_input_t *create_layout_input(void *parent,float w,float h,align_pos_t ali
     const char *initial=text!=NULL?text:"";
     size_t length=input_limit_prefix(initial,strlen(initial),max_bytes);
     if(!input_replace_text(input,initial,length)){
-        delete_layout((layout_t *)input);
+        layout_delete((layout_t *)input);
         return NULL;
     }
     input->buffer->pos=length;
 
     input->text_draft=draft_create_text(ALIGN_POS_FREE,ALIGN_SIZE_FIXED,font,(char *)input_text(input),0.0f,0.0f,color);
     if(input->text_draft==NULL){
-        delete_layout((layout_t *)input);
+        layout_delete((layout_t *)input);
         return NULL;
     }
     input->text_draft->parent=(sublayout_t *)&input->l;
@@ -1064,7 +1064,7 @@ static char *input_widget_strdup(const char *text){
 }
 
 static void input_widget_draw_color(unsigned color){
-    SDL_Renderer *r=get_renderer();
+    SDL_Renderer *r=sdlgui_get_renderer();
     if(r==NULL){
         return;
     }
@@ -1138,7 +1138,7 @@ static void input_icon_paint(SDL_Surface *surface,int size,
 /* 生成内置图标：× 或放大镜。纹理按物理像素生成，绘制时缩放到逻辑尺寸，
  * 这样高分屏上不需要依赖字体字形或主题资源里的图片。 */
 static SDL_Texture *input_icon_create(int kind,float size){
-    SDL_Renderer *r=get_renderer();
+    SDL_Renderer *r=sdlgui_get_renderer();
     if(r==NULL||size<=0.0f){
         return NULL;
     }
@@ -1228,12 +1228,12 @@ static void input_widget_draw_selection(widget_input_t *widget){
         .h=height
     };
     input_widget_draw_color(widget->selection_color);
-    SDL_RenderFillRect(get_renderer(),&rect);
+    SDL_RenderFillRect(sdlgui_get_renderer(),&rect);
 }
 
 static void input_widget_draw(void *p){
     widget_input_t *widget=p;
-    if(widget==NULL||widget->box==NULL||get_renderer()==NULL){
+    if(widget==NULL||widget->box==NULL||sdlgui_get_renderer()==NULL){
         return;
     }
 
@@ -1281,7 +1281,7 @@ static void input_placeholder_draw(void *p){
 static void input_overlay_draw(void *p){
     layout_t *l=p;
     widget_input_t *widget=l!=NULL?(widget_input_t *)l->parent:NULL;
-    if(widget==NULL||widget->input==NULL||get_renderer()==NULL){
+    if(widget==NULL||widget->input==NULL||sdlgui_get_renderer()==NULL){
         return;
     }
 
@@ -1347,7 +1347,7 @@ static void input_overlay_draw(void *p){
         .h=height
     };
     input_widget_draw_color(widget->caret_color);
-    SDL_RenderFillRect(get_renderer(),&caret);
+    SDL_RenderFillRect(sdlgui_get_renderer(),&caret);
 }
 
 /* 光标与背景分别计时，输入时只重置光标的亮灭周期。 */
@@ -1394,7 +1394,7 @@ static void input_widget_update(void *p){
         return;
     }
 
-    int hover=input_widget_contains(&widget->l,get_mouse_x(),get_mouse_y());
+    int hover=input_widget_contains(&widget->l,sdlgui_get_mouse_x(),sdlgui_get_mouse_y());
     int focused=input->focused?1:0;
 
     /* 键盘/粘贴在 sdlgui.c 里直接改 layout_input；这里统一检测并转发 change 回调。 */
@@ -1491,16 +1491,16 @@ static void input_widget_mouse(void *p){
     }
 
     layout_t *l=&widget->l;
-    int pressed=get_mouse_left()?1:0;
-    int inside=input_widget_contains(l,get_mouse_x(),get_mouse_y());
+    int pressed=sdlgui_get_mouse_left()?1:0;
+    int inside=input_widget_contains(l,sdlgui_get_mouse_x(),sdlgui_get_mouse_y());
 
     float center_x=l->x+l->width-widget->padding-widget->clear_size/2.0f;
     float center_y=l->y+l->height/2.0f;
     float hit=widget->clear_size/2.0f+4.0f;
     int clear_hit=0;
     if(widget->clear_visible){
-        float mouse_x=get_mouse_x();
-        float mouse_y=get_mouse_y();
+        float mouse_x=sdlgui_get_mouse_x();
+        float mouse_y=sdlgui_get_mouse_y();
         clear_hit=mouse_x>=center_x-hit&&mouse_x<=center_x+hit&&
                  mouse_y>=center_y-hit&&mouse_y<=center_y+hit;
     }
@@ -1525,7 +1525,7 @@ static void input_widget_mouse(void *p){
 
     /* 文字区：按下定位光标并记下选区起点，拖拽扩展；双击选词 */
     if(pressed&&inside&&!clear_hit){
-        float mouse_x=get_mouse_x();
+        float mouse_x=sdlgui_get_mouse_x();
         layout_input_focus(widget->input);
         if(!widget->last_left){
             unsigned long now=(unsigned long)SDL_GetTicks();
@@ -1559,7 +1559,7 @@ static void input_widget_clear(void *p){
         return;
     }
 
-    /* 子布局已经先于本函数被 delete_layout() 删除，这里只清自己的资源 */
+    /* 子布局已经先于本函数被 layout_delete() 删除，这里只清自己的资源 */
     widget->input=NULL;
     widget->placeholder_box=NULL;
     widget->overlay=NULL;
@@ -1785,7 +1785,7 @@ widget_input_t *widget_create_raw_input(void *parent,float w,float h,float r,ali
         return NULL;
     }
 
-    widget_input_t *widget=(widget_input_t *)create_layout(
+    widget_input_t *widget=(widget_input_t *)layout_create(
         sizeof(*widget),
         parent,
         w,
@@ -1846,7 +1846,7 @@ widget_input_t *widget_create_raw_input(void *parent,float w,float h,float r,ali
 
     widget->last_text=input_widget_strdup(text!=NULL?text:"");
     if(widget->last_text==NULL){
-        delete_layout((layout_t *)widget);
+        layout_delete((layout_t *)widget);
         return NULL;
     }
     widget->last_length=strlen(widget->last_text);
@@ -1855,15 +1855,15 @@ widget_input_t *widget_create_raw_input(void *parent,float w,float h,float r,ali
 
     widget->box=draft_create_rrect(ALIGN_POS_FREE,ALIGN_SIZE_FIXED,w,h,widget->corner_radius,color,border_color);
     widget->clear_bg=draft_create_rrect(ALIGN_POS_FREE,ALIGN_SIZE_FIXED,1.0f,1.0f,1.0f,0,0);
-    widget->placeholder_box=create_layout(sizeof(layout_t),(layout_t *)widget,
+    widget->placeholder_box=layout_create(sizeof(layout_t),(layout_t *)widget,
         1.0f,1.0f,input_placeholder_draw,layout_update,NULL,NULL,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
-    widget->input=create_layout_input(widget,1.0f,1.0f,ALIGN_POS_FREE,ALIGN_SIZE_FIXED,text,font,text_color,0,
+    widget->input=layout_create_input(widget,1.0f,1.0f,ALIGN_POS_FREE,ALIGN_SIZE_FIXED,text,font,text_color,0,
         input_widget_submit,widget);
-    widget->overlay=create_layout(sizeof(layout_t),(layout_t *)widget,
+    widget->overlay=layout_create(sizeof(layout_t),(layout_t *)widget,
         1.0f,1.0f,input_overlay_draw,layout_update,NULL,NULL,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
     if(widget->box==NULL||widget->clear_bg==NULL||
        widget->placeholder_box==NULL||widget->input==NULL||widget->overlay==NULL){
-        delete_layout((layout_t *)widget);
+        layout_delete((layout_t *)widget);
         return NULL;
     }
 
@@ -1876,7 +1876,7 @@ widget_input_t *widget_create_input(void *parent,float width,align_pos_t align_p
     input_change_func change_callback,void *change_data,
     input_callback_func submit_callback,void *submit_data){
     if(width<=0.0f){
-        layout_t *p=parent!=NULL?(layout_t *)parent:get_root_layout();
+        layout_t *p=parent!=NULL?(layout_t *)parent:layout_root_get_layout();
         width=p!=NULL?p->width:0.0f;
     }
     if(width<=0.0f){
@@ -1884,36 +1884,36 @@ widget_input_t *widget_create_input(void *parent,float width,align_pos_t align_p
     }
 
     float height=input_theme_height();
-    TTF_Font *font=obtain_font(get_font(TEXT_CONTEXT),get_text_size(TEXT_CONTEXT));
+    TTF_Font *font=theme_obtain_font(theme_get_font(TEXT_CONTEXT),theme_get_text_size(TEXT_CONTEXT));
     if(font==NULL){
         return NULL;
     }
 
     /* 搜索框比工具栏底色更深一点，悬停稍亮，聚焦只换强调色边框。 */
-    unsigned text_color=get_text_color(TEXT_CONTEXT);
+    unsigned text_color=theme_get_text_color(TEXT_CONTEXT);
     unsigned placeholder_color=(text_color&0xFFFFFF00u)|0xAAu;
-    unsigned field_color=get_color("color.1");
-    unsigned hover_color=input_color_gradient(get_color("button.normal"),
+    unsigned field_color=theme_get_color("color.1");
+    unsigned hover_color=input_color_gradient(theme_get_color("button.normal"),
         field_color,1,4);
 
     widget_input_t *widget=widget_create_raw_input(
         parent,
         width,
         height,
-        get_theme_size("button.rrect"),
+        theme_get_size("button.rrect"),
         align_pos,align_size,
         font,
         "",
         field_color,
         hover_color,
         field_color,
-        theme_color_or("button.border",get_color("color.3")),
-        theme_color_or("input.focus_border",get_color("button.highlight")),
+        theme_color_or("button.border",theme_get_color("color.3")),
+        theme_color_or("input.focus_border",theme_get_color("button.highlight")),
         text_color,
         placeholder_color,
         text_color,
         placeholder_color,
-        get_theme_time("button.animation_time"),
+        theme_get_time("button.animation_time"),
         INPUT_DEFAULT_BLINK,
         change_callback,
         change_data,
@@ -1951,7 +1951,7 @@ widget_input_t *widget_create_search_input(void *parent,float width,align_pos_t 
 
 
 void layout_input_root_mouse(void){
-    int left=get_mouse_left();
+    int left=sdlgui_get_mouse_left();
     if(left&&!input_last_left&&focused_input!=NULL&&
        !input_contains_mouse(&focused_input->l)){
         layout_input_blur();
