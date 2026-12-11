@@ -147,6 +147,11 @@ widget_selector_t *widget_create_selector(void *parent,align_pos_t align_pos,ali
 widget_selector_t *widget_create_selector_title(void *parent,align_pos_t align_pos,align_size_t align_size,float item_width,
     selector_callback_func callback,void *data,...);
 
+/* 竖向滑动选择器，每行一项。切换时长读取 slider.vertical.animation_time。 */
+widget_selector_t *widget_create_slider_vertical(void *parent,align_pos_t align_pos,align_size_t align_size,
+    float item_width,float item_height,TTF_Font *font,const char *const *items,size_t count,
+    selector_callback_func callback,void *data);
+
 /* 设置/重设第 i 项文字（会重建该项文字纹理）和项目宽度。 */
 void widget_selector_set_item(widget_selector_t *selector,size_t i,const char *text);
 void widget_selector_set_item_width(widget_selector_t *selector,float width);
@@ -203,6 +208,7 @@ typedef struct {
 typedef struct widget_sidebar_t {
     layout_t l;
     widget_tabs_t *tabs;  /* 侧栏拥有的页面容器 */
+    layout_t *controls;  /* 可选的导航下方控件区，挂接到侧栏并由侧栏管理几何 */
     /* 内部绘制与交互状态 */
     draft_text_t *brand;
     widget_sidebar_entry_t *items;

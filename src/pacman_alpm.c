@@ -44,7 +44,7 @@ static alpm_handle_t *alpm_handle=NULL;
  * 枚举前重建 handle，避免删除后还从缓存里读到旧包。递归 resync 期间
  * 不能重开 handle，否则外层遍历的 alpm_pkg_t 会失效。 */
 static int alpm_listing_depth=0;
-/* pacman -Qm 的缓存，用于查询未出现在 installed 页的依赖包是否来自 AUR。 */
+/* pacman -Qm 的缓存，用于查询本地包是否来自 AUR。 */
 static char **alpm_foreign_names=NULL;
 static size_t alpm_foreign_name_count=0;
 static int alpm_foreign_unknown=0;
@@ -144,17 +144,14 @@ static int alpm_reopen(void){
 }
 
 /* 读取一个 alpm 包并交给全局注册表，字段所有权同时转交 pkg_add()。
- * 只列出用户显式安装的包；作为依赖自动安装的包不进入 UI。 */
+ * 安装原因与名称一起保留，供两页共用的筛选器查询。 */
 static int alpm_append(alpm_pkg_t *source){
-    if(alpm_pkg_get_reason(source)!=ALPM_PKG_REASON_EXPLICIT){
-        return 1;
-    }
-
     package_t pkg;
     memset(&pkg,0,sizeof(pkg));
 
     pkg.from=alpm_self();
     pkg.meta_data="local";
+    pkg.reason=alpm_pkg_get_reason(source)==ALPM_PKG_REASON_DEPEND?PKG_REASON_DEPENDENCY:PKG_REASON_EXPLICIT;
     pkg.name=alpm_strdup(alpm_pkg_get_name(source));
     pkg.version=alpm_strdup(alpm_pkg_get_version(source));
     pkg.description=alpm_strdup(alpm_pkg_get_desc(source));
@@ -809,14 +806,12 @@ static int alpm_run_package_action(package_t *pkg,int action){
     size_t operation_count=0;
     if(action==0){
         /* 显式安装动作不使用 --needed：目标已经作为依赖安装过时，
-         * pacman -S 会重装；--asexplicit 保证它进入 installed 页。
-         * 否则依赖包重装后 reason 仍是 depend，无法出现在显式列表里。 */
+         * pacman -S 会重装，--asexplicit 将安装原因标为显式安装。 */
         operation[operation_count++]="-S";
         operation[operation_count++]="--asexplicit";
         operation[operation_count++]="--noconfirm";
     }else if(action==1){
-        /* 已安装包的 update/reinstall 也按显式处理：从搜索页对依赖包
-         * 执行 reinstall 后，installed 页能看到它。 */
+        /* 用户手动更新或重装时沿用显式安装语义。 */
         operation[operation_count++]="-S";
         operation[operation_count++]="--asexplicit";
         operation[operation_count++]="--noconfirm";
@@ -934,7 +929,7 @@ static int alpm_is_foreign_name(const char *name){
     return 0;
 }
 
-/* 供 packages 页识别作为依赖安装、未出现在显式 installed 列表里的包。 */
+/* 供 packages 页识别本地包及其安装原因。 */
 static int alpm_query_installed(package_t *pkg){
     if(pkg==NULL||pkg->name==NULL||!alpm_open()){
         return 0;
@@ -960,6 +955,7 @@ static int alpm_query_installed(package_t *pkg){
     pkg->new_version=NULL;
     pkg->update_available=0;
     pkg->stat=PKG_STAT_INSTALLED;
+    pkg->reason=alpm_pkg_get_reason(source)==ALPM_PKG_REASON_DEPEND?PKG_REASON_DEPENDENCY:PKG_REASON_EXPLICIT;
     pkg->foreign=alpm_is_foreign_name(pkg->name)?1u:0u;
     return 1;
 }

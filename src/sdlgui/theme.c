@@ -139,6 +139,7 @@ static const theme_number_rule_t theme_number_rules[]={
     {.key="slider.width",.legacy_key="slider_width",.fallback=6.0,.kind=THEME_SIZE},
     {.key="slider.least_height",.legacy_key="slider_least_height",.fallback=32.0,.kind=THEME_NONNEGATIVE_SIZE},
     {.key="slider.animation_time",.legacy_key="slider_animation_time",.fallback=200.0,.kind=THEME_TIME},
+    {.key="slider.vertical.animation_time",.legacy_key=NULL,.fallback=0.0,.kind=THEME_TIME},
     {.key="slider.rrect",.legacy_key="rect_round_corner",.fallback=-1.0,.kind=THEME_RADIUS}
 };
 
@@ -372,7 +373,7 @@ static int theme_check_sizes(theme_t *th){
         }
         double value;
         if(!theme_read_number(node,&value)||
-            (rule->kind==THEME_TIME&&(value<1.0||value>=(double)ULONG_MAX))||
+            (rule->kind==THEME_TIME&&value!=0.0&&(value<1.0||value>=(double)ULONG_MAX))||
             (rule->kind!=THEME_TIME&&(value<-(double)FLT_MAX||value>(double)FLT_MAX))||
             (rule->kind==THEME_SIZE&&(float)value<=0.0f)||
             (rule->kind==THEME_NONNEGATIVE_SIZE&&value<0.0)){

@@ -455,11 +455,17 @@ void widget_switch_set(widget_switch_t *sw,int on){
 typedef struct {
     layout_t l;
     draft_texture_t *text;
+    draft_text_t line;
 }selector_label_t;
 
 static void selector_label_draw(void *p){
     selector_label_t *label=p;
-    if(label!=NULL&&label->text!=NULL){
+    if(label==NULL){
+        return;
+    }
+    if(label->line.context!=NULL){
+        draft_draw_text(&label->line);
+    }else if(label->text!=NULL){
         draft_draw_texture(label->text);
     }
 }
@@ -469,6 +475,7 @@ static void selector_label_clear(void *p){
     if(label==NULL){
         return;
     }
+    draft_text_clear(&label->line);
     if(label->text!=NULL){
         draft_texture_clear(label->text);
         free(label->text);
@@ -530,21 +537,31 @@ static void selector_label_apply(widget_selector_t *selector,selector_label_t *l
         return;
     }
 
-    if(label->text!=NULL){
-        draft_texture_clear(label->text);
-        free(label->text);
-        label->text=NULL;
-    }
-
+    selector_label_clear(label);
     const char *text=selector->items!=NULL?selector->items[index]:NULL;
     if(text==NULL){
         text="";
     }
+    if(selector->vertical&&strchr(text,'\\')==NULL){
+        label->line=(draft_text_t){
+            .parent=(sublayout_t *)&label->l,
+            .align_pos=ALIGN_POS(ALIGN_START,ALIGN_CENTER,12.0f,0),
+            .align_size=ALIGN_SIZE_FIXED,
+            .center_ink=1,
+            .font=selector->font,
+            .context=(char *)text,
+            .width_limit=SDL_max(1.0f,selector->item_width-24.0f),
+            .height_limit=selector->item_height,
+            .color=selector->text_color
+        };
+        return;
+    }
+    label->line.context=NULL;
     label->text=draft_create_icon_with_text(
-        ALIGN_POS(selector->vertical?ALIGN_START:ALIGN_CENTER,ALIGN_CENTER,selector->vertical?12.0f:0.0f,0),ALIGN_SIZE_FIXED,
+        selector->vertical?ALIGN_POS(ALIGN_START,ALIGN_CENTER,12.0f,0):ALIGN_POS_CENTER,ALIGN_SIZE_FIXED,
         selector->font,
         (char *)text,
-        selector->item_width-(selector->vertical?24.0f:0.0f),
+        SDL_max(1.0f,selector->item_width-(selector->vertical?24.0f:0.0f)),
         selector->item_height*0.55f,
         selector->text_color
     );
@@ -630,7 +647,12 @@ static void selector_select(widget_selector_t *selector,size_t index){
         selector->thumb->x-selector->l.l.x;
     selector->to_x=index*(selector->vertical?selector->item_height:selector->item_width);
     selector->now_button=index;
-    layout_set_animation(&selector->l.l,selector_animation);
+    if(selector->animation_time!=0){
+        layout_set_animation(&selector->l.l,selector_animation);
+    }else{
+        layout_set_animation(&selector->l.l,NULL);
+        selector_update(selector);
+    }
 
     if(selector->callback!=NULL){
         selector->callback(selector->now_button,from,selector->data);
@@ -661,16 +683,17 @@ static void selector_mouse(void *p){
     selector->last_left=pressed?1u:0u;
 }
 
-widget_selector_t *widget_create_raw_selector(void *parent,align_pos_t align_pos,align_size_t align_size,float item_width,
+static widget_selector_t *selector_create(void *parent,align_pos_t align_pos,align_size_t align_size,float item_width,
     float height,float r,TTF_Font *font,const char *const *items,size_t count,
     unsigned track_color,unsigned selected_color,unsigned text_color,
-    unsigned long animation_time,
+    unsigned long animation_time,int vertical,
     selector_callback_func callback,void *data){
     if(item_width<=0.0f||height<=0.0f||font==NULL||count==0){
         return NULL;
     }
 
-    float width=item_width*(float)count;
+    float width=vertical?item_width:item_width*(float)count;
+    float track_height=vertical?height*(float)count:height;
     if(width<=0.0f){
         return NULL;
     }
@@ -679,7 +702,7 @@ widget_selector_t *widget_create_raw_selector(void *parent,align_pos_t align_pos
         sizeof(*selector),
         parent,
         width,
-        height,
+        track_height,
         selector_draw,
         selector_update,
         selector_clear,
@@ -691,6 +714,7 @@ widget_selector_t *widget_create_raw_selector(void *parent,align_pos_t align_pos
     }
 
     selector->now_button=0;
+    selector->vertical=vertical?1u:0u;
     selector->controllable=1;
     selector->callback=callback;
     selector->data=data;
@@ -725,7 +749,7 @@ widget_selector_t *widget_create_raw_selector(void *parent,align_pos_t align_pos
         }
     }
 
-    selector->track=draft_create_rrect(ALIGN_POS_FREE,ALIGN_SIZE_FIXED,width,height,r,track_color,0);
+    selector->track=draft_create_rrect(ALIGN_POS_FREE,ALIGN_SIZE_FIXED,width,track_height,r,track_color,0);
     selector->thumb=draft_create_rrect(ALIGN_POS_FREE,ALIGN_SIZE_FIXED,item_width,height,r,selected_color,0);
     if(selector->track==NULL||selector->thumb==NULL){
         layout_detach(&selector->l.l);
@@ -745,7 +769,8 @@ widget_selector_t *widget_create_raw_selector(void *parent,align_pos_t align_pos
             layout_update,
             selector_label_clear,
             NULL,
-            ALIGN_POS(ALIGN_START,ALIGN_CENTER,item_width*i,0.0f),ALIGN_SIZE_FILL_HEIGHT
+            vertical?ALIGN_POS(ALIGN_START,ALIGN_START,0,height*i):ALIGN_POS(ALIGN_START,ALIGN_CENTER,item_width*i,0),
+            vertical?ALIGN_SIZE_FIXED:ALIGN_SIZE_FILL_HEIGHT
         );
         if(label==NULL){
             layout_detach(&selector->l.l);
@@ -757,6 +782,25 @@ widget_selector_t *widget_create_raw_selector(void *parent,align_pos_t align_pos
 
     selector_update(selector);
     return selector;
+}
+
+widget_selector_t *widget_create_raw_selector(void *parent,align_pos_t align_pos,align_size_t align_size,float item_width,
+    float height,float r,TTF_Font *font,const char *const *items,size_t count,
+    unsigned track_color,unsigned selected_color,unsigned text_color,
+    unsigned long animation_time,selector_callback_func callback,void *data){
+    return selector_create(parent,align_pos,align_size,item_width,height,r,font,items,count,
+        track_color,selected_color,text_color,animation_time,0,callback,data);
+}
+
+widget_selector_t *widget_create_slider_vertical(void *parent,align_pos_t align_pos,align_size_t align_size,
+    float item_width,float item_height,TTF_Font *font,const char *const *items,size_t count,
+    selector_callback_func callback,void *data){
+    return selector_create(
+        parent,align_pos,align_size,item_width,item_height,theme_get_size("selector.rrect"),font,items,count,
+        theme_color_or("selector.track",theme_get_color("switch.off")),
+        theme_color_or("selector.selected",theme_get_color("switch.on")),theme_get_text_color(TEXT_CONTEXT),
+        theme_get_time("slider.vertical.animation_time"),1,callback,data
+    );
 }
 
 void widget_selector_set_item(widget_selector_t *selector,size_t i,const char *text){
@@ -807,7 +851,9 @@ void widget_selector_set_item_width(widget_selector_t *selector,float width){
         index++;
     }
 
-    layout_set_animation(&selector->l.l,NULL);
+    if(!selector->vertical){
+        layout_set_animation(&selector->l.l,NULL);
+    }
     selector_update(selector);
     layout_update_sons((sublayout_t *)selector);
 }
@@ -817,6 +863,7 @@ void widget_selector_set_vertical(widget_selector_t *selector,int vertical){
         return;
     }
     selector->vertical=vertical?1u:0u;
+    layout_set_animation(&selector->l.l,NULL);
     widget_selector_set_item_width(selector,selector->item_width);
 }
 
@@ -1355,6 +1402,16 @@ static void sidebar_apply_width(widget_sidebar_t *view){
     pane->y=view->l.y;
     pane->width=sidebar_snap_pixel(view->l.x+view->l.width)-pane->x;
     pane->height=view->l.height;
+
+    if(view->controls!=NULL){
+        layout_t *controls=view->controls;
+        float top=SIDEBAR_ROW_TOP+view->count*SIDEBAR_ROW_STEP+SIDEBAR_INSET;
+        controls->x=view->l.x+SIDEBAR_INSET;
+        controls->y=view->l.y+top;
+        controls->width=view->sidebar_width-2.0f*SIDEBAR_INSET;
+        controls->height=SDL_max(0.0f,view->l.height-top);
+        controls->enable=!view->compact&&!view->animating;
+    }
 }
 
 static void sidebar_animation(void *p,Uint64 elapsed){
@@ -1631,7 +1688,7 @@ int widget_sidebar_handle_event(widget_sidebar_t *view,const SDL_Event *event){
         }
         SDL_FPoint point={.x=event->button.x,.y=event->button.y};
         size_t target=sidebar_hit(view,point);
-        if(event->type==SDL_EVENT_MOUSE_BUTTON_DOWN&&sidebar_contains(view,point)){
+        if(event->type==SDL_EVENT_MOUSE_BUTTON_DOWN&&target!=SIDEBAR_NONE){
             sdlgui_set_mouse_pos(point.x,point.y);
             layout_input_blur();
             view->owns_press=1;

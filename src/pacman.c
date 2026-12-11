@@ -306,7 +306,7 @@ package_t **pacman_package_snapshot(size_t *count){
 
 /* 按 from+name 在已安装注册表里查找；找不到返回 NULL。
  * 供 packages 页把搜索结果标记成“已安装”。 */
-package_t *pacman_installed_find(const pacman_t *from,const char *name){
+package_t *pacman_installed_find_kind(const pacman_t *from,const char *name,const char *meta){
     if(name==NULL){
         return NULL;
     }
@@ -320,13 +320,17 @@ package_t *pacman_installed_find(const pacman_t *from,const char *name){
         if(!pkg_str_equal(item->name,name)){
             break;
         }
-        if(item->from==from){
+        if(item->from==from&&(meta==NULL||pkg_str_equal(item->meta_data,meta))){
             found=item;
             break;
         }
     }
     pthread_mutex_unlock(&registry_lock);
     return found;
+}
+
+package_t *pacman_installed_find(const pacman_t *from,const char *name){
+    return pacman_installed_find_kind(from,name,NULL);
 }
 
 /* ---- 后端注册表 ---- */
@@ -621,16 +625,8 @@ pacman_t *pacman_backend_find(char *name){
  * 与已安装注册表分开：这里存后端搜索出来的“可安装”包，stat 通常为
  * PKG_STAT_NULL。搜索在后台线程写，每个检查点排序并推进 progress；
  * 主线程通过 pacman_available_snapshot() 取稳定快照。 */
-/* 搜索页一次最多建这么多卡片。AUR 的模糊搜索可能返回上千条，
- * 全部建卡会持续占用主线程；保留相关性最高的结果即可。 */
-#define PKG_AVAILABLE_LIMIT 300
-
 static package_array_t pkg_available;
-/* 被相关性截断的包不能立刻 free：UI 可能还持有上一份快照里的指针。
- * 先放到 retired 数组，等下一次清空搜索/退出时统一释放。 */
-static package_array_t pkg_available_retired;
 static int pkg_available_ready=0;
-static int pkg_available_retired_ready=0;
 static char available_keyword[128];
 static SDL_AtomicInt search_progress;
 static SDL_AtomicInt search_done;
@@ -652,14 +648,6 @@ void pacman_available_clear(void){
         }
         da_clear(&pkg_available);
         pkg_available_ready=0;
-    }
-    if(pkg_available_retired_ready){
-        for(size_t i=0;i<pkg_available_retired.size;i++){
-            pkg_free_fields(pkg_available_retired.arr[i]);
-            free(pkg_available_retired.arr[i]);
-        }
-        da_clear(&pkg_available_retired);
-        pkg_available_retired_ready=0;
     }
     pthread_mutex_unlock(&registry_lock);
 }
@@ -729,8 +717,10 @@ static int pkg_available_compare(const void *left,const void *right){
     if(name_cmp!=0){
         return name_cmp;
     }
-    if(a->foreign!=b->foreign){
-        return a->foreign?1:-1;
+    int aur_a=pkg_str_equal(a->meta_data,"aur");
+    int aur_b=pkg_str_equal(b->meta_data,"aur");
+    if(aur_a!=aur_b){
+        return aur_a-aur_b;
     }
     const char *from_a=a->from!=NULL&&a->from->name!=NULL?a->from->name:"";
     const char *from_b=b->from!=NULL&&b->from->name!=NULL?b->from->name:"";
@@ -746,23 +736,6 @@ static void pkg_available_sort_locked(void){
     if(pkg_available.size>1){
         qsort(pkg_available.arr,pkg_available.size,sizeof(*pkg_available.arr),
               pkg_available_compare);
-    }
-    if(pkg_available.size>PKG_AVAILABLE_LIMIT){
-        if(!pkg_available_retired_ready){
-            da_init(&pkg_available_retired);
-            pkg_available_retired_ready=1;
-        }
-        for(size_t i=PKG_AVAILABLE_LIMIT;i<pkg_available.size;i++){
-            package_t *extra=pkg_available.arr[i];
-            if(da_add(sizeof(*pkg_available_retired.arr),
-                      &pkg_available_retired,&extra)!=0){
-                /* 极端情况下不能腾出空间，但也不能 free：旧 UI 快照可能
-                 * 仍然引用它。数组已在这里用不到，留给退出时清理。 */
-                continue;
-            }
-        }
-        /* 保留已经分配的容量，只缩小逻辑长度，避免额外 realloc 失败。 */
-        pkg_available.size=PKG_AVAILABLE_LIMIT;
     }
 }
 

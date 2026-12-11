@@ -1024,6 +1024,7 @@ void draft_text_clear(void *p){
     }
     d->cache_width=0.0f;
     d->cache_height=0.0f;
+    d->cache_top=0.0f;
 }
 
 /* can_enter=0：把换行压成空格，整段按单行处理 */
@@ -1076,7 +1077,7 @@ static SDL_Surface *draft_text_render_segment(draft_text_t *d,const char *text,s
         return NULL;
     }
     SDL_Surface *surface=NULL;
-    if(d->width_limit>0.0f){
+    if(d->width_limit>0.0f&&!d->center_ink){
         /* 宽度限制是逻辑坐标，换行宽度要换算成物理像素 */
         int wrap=(int)(d->width_limit*sdlgui_get_scale()+0.5f);
         if(wrap<1){
@@ -1153,6 +1154,54 @@ static int draft_text_measure_size(draft_text_t *d,float *out_width,float *out_h
     return 1;
 }
 
+static int draft_text_row_visible(SDL_Surface *surface,int y,int width){
+    for(int x=0;x<width;x++){
+        Uint8 alpha=0;
+        if(SDL_ReadSurfacePixel(surface,x,y,NULL,NULL,NULL,&alpha)&&alpha!=0){
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int draft_text_cache_surface(draft_text_t *d,SDL_Surface *surface){
+    float scale=sdlgui_get_scale();
+    int max_width=surface->w;
+    int top=0;
+    int bottom=surface->h;
+    if(d->center_ink){
+        if(d->width_limit>0.0f&&d->width_limit*scale<max_width){
+            max_width=SDL_max(1,(int)SDL_ceilf(d->width_limit*scale));
+        }
+        /* 字体行框上下的透明留白可能不对称，居中时只度量可见行。 */
+        while(top<bottom&&!draft_text_row_visible(surface,top,max_width)){
+            top++;
+        }
+        while(bottom>top&&!draft_text_row_visible(surface,bottom-1,max_width)){
+            bottom--;
+        }
+    }
+
+    SDL_Texture *cache=SDL_CreateTextureFromSurface(renderer,surface);
+    if(cache==NULL){
+        return 0;
+    }
+    SDL_SetTextureScaleMode(cache,SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureBlendMode(cache,SDL_BLENDMODE_BLEND);
+
+    d->cache=cache;
+    d->cache_width=(float)max_width;     /* 物理像素 */
+    d->cache_height=(float)(bottom-top);
+    d->cache_top=(float)top;
+
+    d->width=(float)max_width/scale;     /* 逻辑坐标 */
+    d->height=d->cache_height/scale;
+    if(d->height_limit>0.0f&&d->height>d->height_limit){
+        d->height=d->height_limit;
+    }
+    return 1;
+}
+
 /* can_change=0：把整段文本合成为一张纹理，之后只做 blit。
  * 合成表面用物理像素，d->width/height 存逻辑尺寸。 */
 int draft_text_rebuild_cache(draft_text_t *d){
@@ -1164,12 +1213,22 @@ int draft_text_rebuild_cache(draft_text_t *d){
     SDL_Color color=draft_color(d->color);
     const char *context=d->context;
     char *single_line=NULL;
-    if(!d->can_enter){
+    if(!d->can_enter||d->center_ink){
         single_line=draft_text_single_line(context);
         if(single_line==NULL){
             return 0;
         }
         context=single_line;
+    }
+    if(d->center_ink){
+        SDL_Surface *surface=draft_text_render_segment(d,context,strlen(context),color);
+        free(single_line);
+        if(surface==NULL){
+            return 0;
+        }
+        int cached=draft_text_cache_surface(d,surface);
+        SDL_DestroySurface(surface);
+        return cached;
     }
 
     /* 第一遍：算总宽高（物理像素） */
@@ -1235,26 +1294,10 @@ int draft_text_rebuild_cache(draft_text_t *d){
         start=end+1;
     }
 
-    SDL_Texture *cache=SDL_CreateTextureFromSurface(renderer,composite);
+    int cached=draft_text_cache_surface(d,composite);
     SDL_DestroySurface(composite);
     free(single_line);
-    if(cache==NULL){
-        return 0;
-    }
-    SDL_SetTextureScaleMode(cache,SDL_SCALEMODE_NEAREST);
-    SDL_SetTextureBlendMode(cache,SDL_BLENDMODE_BLEND);
-
-    float scale=sdlgui_get_scale();
-    d->cache=cache;
-    d->cache_width=(float)max_width;     /* 物理像素 */
-    d->cache_height=(float)total_height;
-
-    d->width=(float)max_width/scale;     /* 逻辑坐标 */
-    d->height=(float)total_height/scale;
-    if(d->height_limit>0.0f&&d->height>d->height_limit){
-        d->height=d->height_limit;
-    }
-    return 1;
+    return cached;
 }
 
 /* can_change!=0：每帧重新画，不保留缓存 */
@@ -1376,7 +1419,7 @@ void draft_draw_text(void *p){
     if(src_height>d->cache_height){
         src_height=d->cache_height;
     }
-    SDL_FRect src={.x=0,.y=0,.w=d->cache_width,.h=src_height};
+    SDL_FRect src={.x=0,.y=d->cache_top,.w=d->cache_width,.h=src_height};
     SDL_FRect dst={.x=draft_snap_pixel(d->x),.y=draft_snap_pixel(d->y),.w=width,.h=height};
     SDL_RenderTexture(renderer,d->cache,&src,&dst);
 }

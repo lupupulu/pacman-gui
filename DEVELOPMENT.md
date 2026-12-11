@@ -467,6 +467,8 @@ widget_selector_set_item_width(selector, 180.0f);
 - `widget_selector_set_item_width()` 会重设所有项目的宽度、对齐和文字换行宽度。
 - `widget_create_selector()` / `_title()` 只负责从主题取字体、颜色和动画时长，
   然后调用 `widget_create_raw_selector()`。
+- `widget_create_slider_vertical()` 将选项竖向排列。选中滑块按
+  `slider.vertical.animation_time` 指定的时长移动，默认 0 ms，立即切换。
 
 ## 滑块控件
 
@@ -655,16 +657,13 @@ Homebrew 或其他后端全部结束；后续后端完成时再取新快照重�
   列出它的结果，不必等所有后端都搜完，所以结果很多时界面也不卡
 - 相关性顺序：包名完全匹配 > 包名前缀匹配 > 包名子串匹配 > 来源/描述命中；
   同分时按名称、官方包优先、后端名的顺序稳定排列
-- 每次 commit 后只保留相关性最高的 `PKG_AVAILABLE_LIMIT`（300）条：
-  AUR 模糊搜索可能返回上千条，全部建卡会持续占用主线程；保留结果已经
-  足够浏览和操作。被截断的包先放进 retired 数组，等下一次清空搜索时再
-  释放，避免 UI 上一份快照里的指针失效
+- 搜索注册表保留全部候选项；侧栏筛选来源和安装原因后，页面按相关性最多创建 300 张卡片。
+  调整筛选使用已有的快照，保留输入框中的关键词。
 - 结果里已经安装过的包会被标记为 `PKG_STAT_INSTALLED` 并补上本地版本号，
   有更新时同步 `update_available/new_version`，卡片显示 update/delete 或
   reinstall/delete 按钮
-- 显式已安装列表不包含作为依赖安装的包；搜索结果会再通过后端的
-  `query_installed()` 查本地数据库，所以 `gnu-free-fonts` 这类依赖包也会正确
-  显示为 reinstall/delete，而不会显示成可以 install
+- 已安装快照同时包含显式安装与依赖安装的包。两页共享来源与安装原因条件，
+  未安装或安装原因未知的结果在“全部软件包”下显示。
 - 已安装列表装载完成前（`pacman_installed_ready()` 为 0）不会读取
   `pkg_installed` 的完整状态；搜索完成后如果 loader 还没结束，主线程会在
   loader 完成后刷新一次 packages 页，补上已安装标记
@@ -748,8 +747,7 @@ for(size_t i=0;i<count;i++){
 - `init()` 用 `alpm_initialize("/","/var/lib/pacman/",&err)` 打开数据库；
 - `list_installed()` 通过 `alpm_get_localdb()` / `alpm_db_get_pkgcache()`
   遍历已安装包，并用 `pkg_add()` 加入全局数组；
-- 只保留 `alpm_pkg_get_reason()` 为 `ALPM_PKG_REASON_EXPLICIT` 的包，
-  作为依赖自动安装的包不显示；
+- 通过 `alpm_pkg_get_reason()` 记录显式安装或依赖安装，按包名搜索覆盖两者；
 - 填入名称、版本、描述、许可证、packager、安装大小；
 - `stat = PKG_STAT_INSTALLED`，`from` 指向 `pacman_alpm()` 返回的后端。
 
@@ -773,8 +771,7 @@ for(size_t i=0;i<count;i++){
   `pacman -S --asexplicit`、`pacman -S --asexplicit`、`pacman -R`
   （均带 `--noconfirm`）。显式安装不使用 `--needed`：如果目标已经作为依赖
   安装，`pacman -S` 会重装，而 `--asexplicit` 保证安装原因变为 explicit，
-  操作完成后能同步进入 installed 页；`gnu-free-fonts` 这类依赖包因此不会再
-  出现“点击安装后 installed 里没有”的情况。
+  刷新后可在“显式安装”条件下找到该包。
   普通用户下优先用 `pkexec` 触发 polkit；没有 pkexec 时退回
   `sudo -n`，没有提权工具就报错。命令通过 argv 传给 `execvp`，不经过 shell。
   动作不捕获 pacman 的 stdout/stderr，只看退出码：pacman hook 可能 fork 出
@@ -833,7 +830,7 @@ Makefile 在构建时检查 `PATH`、`HOMEBREW_PREFIX`、`/opt/homebrew`、
   `/home/linuxbrew/.linuxbrew/bin/brew` 和 `PATH`；
 - 找到 brew 才会注册后端，`init()` 只检查 brew 是否可用，
   `list_installed()` 调用 `brew list --versions --formula` 和
-  `brew list --versions --cask`，再通过 `pkg_add()` 加入全局数组；
+  `brew list --versions --cask`，从安装收据读取安装原因，再通过 `pkg_add()` 加入全局数组；
 - 每个包创建一条 `package_t`，`stat` 统一设为 `PKG_STAT_INSTALLED`，
   `from` 指向 Homebrew 后端，`meta_data` 标记 `formula` 或 `cask`；
 - `check_updates()` 清空本后端的更新标记后运行
@@ -1173,6 +1170,7 @@ SDLGUI 会尝试选择 `light` 或 `dark`。对应切片存在时，系统配色
 | `selector.item_width` | 设置行选择器的每项宽度，单位为 px。 |
 | `sidebar.width`、`sidebar.animation_time` | 主窗口侧栏首次展开的宽度和展开/紧凑切换时长，宽度单位为 px、时长单位为 ms。宽度默认 192 px，可拖动调整；默认主题时长 500 ms，未配置时回退 180 ms，0 表示立即切换。 |
 | `slider.width`、`slider.least_height` | 滑块厚度和最小长度，单位为 px。 |
+| `slider.vertical.animation_time` | 竖向选择器切换时滑块移动的时长，单位为 ms，默认 0。 |
 | `button.animation_time`、`switch.animation_time`、`sidebar.animation_time`、`slider.animation_time` | 按钮渐变、开关与选择器滑动、侧栏展开/紧凑、滑块淡出的时长，单位为 ms。 |
 | `button.rrect`、`switch.rrect`、`selector.rrect`、`slider.rrect` | 控件圆角半径，单位为 px。0 为直角，负值取短边的一半。输入框沿用按钮圆角。 |
 

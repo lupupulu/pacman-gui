@@ -192,6 +192,7 @@ typedef struct {
 
     unsigned can_enter:1; // 允许多行显示
     unsigned can_change:1; // 显示内容可以发生变化
+    unsigned center_ink:1; /* 缓存单行文字时按可见字形的高度对齐，按 width_limit 裁剪。 */
 
     TTF_Font *font;    // 行高由 TTF_GetFontHeight(font) 在绘制时读取
     char *context;    // 借用调用方的字符串，create 不复制也不负责释放
@@ -206,6 +207,7 @@ typedef struct {
     SDL_Texture *cache;   // can_change=0 时的整段缓存纹理
     float cache_width;
     float cache_height;
+    float cache_top;
 }draft_text_t;
 
 /* wl/hl 是最大宽高限制，0 表示不限制；width/height 在 create 或 draw 时

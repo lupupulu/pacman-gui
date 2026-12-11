@@ -39,6 +39,7 @@
 /* 每帧最多创建的卡片数，以及建卡时间预算；搜索输入、后台枚举时都
  * 保持界面可响应。达到任一上限就回到事件循环。 */
 #define PAGE_CARDS_PER_FRAME 12
+#define EXPLORE_CARD_LIMIT 300
 #define PAGE_CARD_BUDGET_NS 4000000ull
 /* 停止输入多久后才发起后端搜索，避免每敲一个字符都起一个 brew 进程 */
 #define PACKAGES_SEARCH_DELAY 350
@@ -127,6 +128,26 @@ static layout_label_t *page_label(layout_t *parent,const char *text,float y,
         text,theme_get_text_color(level));
 }
 
+typedef struct {
+    layout_t l;
+    widget_selector_t *source;
+    widget_selector_t *reason;
+}package_filters_t;
+
+static package_filters_t *filters=NULL;
+
+static int package_filter_matches(const package_t *package){
+    if(filters==NULL){
+        return 1;
+    }
+    size_t source=filters->source->now_button;
+    if(source!=0&&strcmp(filters->source->items[source],pacman_package_source_name(package))!=0){
+        return 0;
+    }
+    size_t reason=filters->reason->now_button;
+    return reason==0||(package->stat==PKG_STAT_INSTALLED&&package->reason==(pkg_reason_t)reason);
+}
+
 /* ---- packages 页：搜索可安装包 ---- */
 
 typedef struct {
@@ -146,6 +167,7 @@ typedef struct {
     unsigned long change_time;  /* 最近一次输入时间，用于防抖 */
     int last_progress;          /* 已经消费的搜索进度 */
 
+    unsigned filter_dirty:1;
     unsigned keyword_dirty:1;
     unsigned scan_running:1;
     unsigned searching:1;       /* 后台搜索线程在跑 */
@@ -173,14 +195,16 @@ static void packages_page_mark_installed(package_t *package){
         return;
     }
 
-    package_t *installed=pacman_installed_find(package->from,package->name);
+    /* 同名 formula 和 cask 是两个安装条目，ALPM 的本地条目统一标记为 local。 */
+    const char *kind=package->meta_data;
+    if(kind!=NULL&&strcmp(kind,"aur")==0){
+        kind=NULL;
+    }
+    package_t *installed=pacman_installed_find_kind(package->from,package->name,kind);
     if(installed==NULL){
-        /* 依赖包不在 installed 页的显式列表里，但仍然算已安装。 */
-        if(pacman_query_installed(package)){
-            return;
-        }
         /* 之前标记成已安装、但已经被删掉的搜索结果恢复为可安装。
          * AUR 搜索结果靠 meta_data 记住来源，不能退回 pacman。 */
+        package->reason=PKG_REASON_UNKNOWN;
         package->stat=PKG_STAT_NULL;
         package->foreign=(package->meta_data!=NULL&&
             strcmp(package->meta_data,"aur")==0)?1u:0u;
@@ -192,6 +216,7 @@ static void packages_page_mark_installed(package_t *package){
 
     package->stat=PKG_STAT_INSTALLED;
     package->foreign=installed->foreign;
+    package->reason=installed->reason;
     char *version=page_strdup(installed->version);
     if(version!=NULL){
         free(package->version);
@@ -266,7 +291,8 @@ static void packages_page_sync_hints(packages_page_t *page){
 
     int empty=page->list==NULL||page->list->sons.size==0;
     int has_keyword=page->keyword[0]!='\0';
-    int busy=page->searching||page->scan_running||page->keyword_dirty;
+    int busy=page->searching||page->scan_running||page->keyword_dirty||
+        (filters!=NULL&&filters->reason->now_button!=0&&!pacman_installed_ready());
     /* 清空关键词时不需要等后端，直接回到输入提示。 */
     int show_intro=!has_keyword&&empty;
     int show_searching=has_keyword&&busy&&empty;
@@ -298,6 +324,9 @@ static void packages_page_scan(packages_page_t *page){
             continue;
         }
         packages_page_mark_installed(package);
+        if(!package_filter_matches(package)){
+            continue;
+        }
         budget--;
 
         layout_rect_t *card=layout_create_package(package);
@@ -307,6 +336,10 @@ static void packages_page_scan(packages_page_t *page){
             }
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                          _("Failed to create package card %zu"),index);
+        }
+        if(page->list->sons.size>=EXPLORE_CARD_LIMIT){
+            page->scan_index=page->results_count;
+            break;
         }
     }
 
@@ -365,6 +398,14 @@ static void packages_page_update(void *p){
         }
     }
 
+    if(page->filter_dirty){
+        page->filter_dirty=0;
+        layout_list_clear(page->list);
+        layout_list_set_slide(page->list,0.0f);
+        page->restore_slide=0.0f;
+        page->scan_index=0;
+        page->scan_running=page->results_count>0;
+    }
     packages_page_scan(page);
     packages_page_sync_hints(page);
 
@@ -498,8 +539,7 @@ static packages_page_t *packages_page_create(void){
         (layout_t *)&page->rect.l,
         ALIGN_POS_RIGHT,ALIGN_SIZE_FILL_HEIGHT,
         ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
-        0.0f,
-        0,
+        0.0f,0,
         packages_page_slide,
         page->list
     );
@@ -585,13 +625,17 @@ static void packages_page_stop(packages_page_t *page){
     }
 }
 
-/* 包操作完成后刷新搜索结果的已安装标记（搜索线程在跑时跳过）。 */
+/* 枚举结束或包操作完成后，即使下一批搜索还没返回，也要重新筛选已发布的结果。 */
 int init_ui_refresh_available_packages(void){
     packages_page_t *page=packages_page_view;
-    if(page==NULL||page->list==NULL||page->searching||page->keyword_dirty){
+    if(page==NULL||page->list==NULL||page->keyword_dirty){
         return 0;
     }
-    packages_page_rebuild_results(page);
+    if(page->searching){
+        page->filter_dirty=1;
+    }else{
+        packages_page_rebuild_results(page);
+    }
     return 1;
 }
 
@@ -676,7 +720,7 @@ static void installed_page_scan(installed_page_t *page){
           SDL_GetTicksNS()-started<PAGE_CARD_BUDGET_NS){
         size_t index=page->scan_index++;
         package_t *package=page->snapshot!=NULL?page->snapshot[index]:NULL;
-        if(package==NULL||!package_name_matches(package,page->filter)){
+        if(package==NULL||!package_name_matches(package,page->filter)||!package_filter_matches(package)){
             continue;
         }
         budget--;
@@ -693,9 +737,10 @@ static void installed_page_sync_empty(installed_page_t *page){
         return;
     }
 
-    int filtering=page->filter[0]!='\0';
+    int filtering=page->filter[0]!='\0'||
+        (filters!=NULL&&(filters->source->now_button!=0||filters->reason->now_button!=0));
     int empty=page->list==NULL||page->list->sons.size==0;
-    page->empty_hint->l.enable=(filtering&&empty&&!page->scan_running)?1:0;
+    page->empty_hint->l.enable=filtering&&empty&&!page->scan_running&&pacman_installed_ready();
 }
 
 static void installed_page_draw(void *p){
@@ -720,6 +765,7 @@ static void installed_page_update(void *p){
         page->filter_dirty=0;
         if(page->list!=NULL){
             layout_list_clear(page->list);
+            layout_list_set_slide(page->list,0.0f);
         }
         page->scan_index=0;
         page->scan_running=1;
@@ -823,8 +869,7 @@ static installed_page_t *installed_page_create(void){
         (layout_t *)&page->rect.l,
         ALIGN_POS_RIGHT,ALIGN_SIZE_FILL_HEIGHT,
         ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
-        layout_list_get_content_height(page->list),
-        0,
+        layout_list_get_content_height(page->list),0,
         installed_page_slide,
         page->list
     );
@@ -867,6 +912,85 @@ static installed_page_t *installed_page_create(void){
     page->empty_hint->l.enable=0;
 
     return page;
+}
+
+static void package_filter_changed(size_t now,size_t from,void *data){
+    (void)now;
+    (void)from;
+    (void)data;
+    packages_page_view->filter_dirty=1;
+    installed_page_view->filter_dirty=1;
+}
+
+static void package_filters_update(void *p){
+    package_filters_t *panel=p;
+    widget_sidebar_t *sidebar=(widget_sidebar_t *)panel->l.parent;
+    int visible=sidebar->tabs->now_page<2;
+    for(size_t i=0;i<panel->l.son_size;i++){
+        panel->l.sons[i]->enable=visible;
+    }
+    if(visible&&panel->source->item_width!=panel->l.width){
+        widget_selector_set_item_width(panel->source,panel->l.width);
+        widget_selector_set_item_width(panel->reason,panel->l.width);
+    }
+}
+
+static widget_selector_t *package_filter_group(layout_t *panel,TTF_Font *font,float y,
+    const char *title,const char *const *items,size_t count){
+    layout_label_t *heading=layout_create_label(
+        panel,1.0f,22.0f,ALIGN_POS(ALIGN_START,ALIGN_START,0,y),
+        ALIGN_SIZE_FILL_WIDTH,ALIGN_POS_LEFT,font,title,theme_get_text_color(TEXT_SUBTITLE)
+    );
+    if(heading==NULL){
+        return NULL;
+    }
+    heading->text.center_ink=1;
+    draft_text_clear(&heading->text);
+    return widget_create_slider_vertical(
+        panel,ALIGN_POS(ALIGN_START,ALIGN_START,0,y+22.0f),ALIGN_SIZE_FIXED,
+        panel->width,24.0f,font,items,count,package_filter_changed,NULL
+    );
+}
+
+static package_filters_t *package_filters_create(widget_sidebar_t *sidebar){
+    TTF_Font *font=theme_obtain_font(theme_get_font(TEXT_CONTEXT),theme_get_text_size(TEXT_CONTEXT));
+    size_t backends=pacman_backend_count();
+    const char **sources=calloc(backends+2,sizeof(*sources));
+    if(sources==NULL||font==NULL){
+        free(sources);
+        return NULL;
+    }
+    size_t count=0;
+    sources[count++]=_("All sources");
+    for(size_t i=0;i<backends;i++){
+        const char *name=pacman_backend_at(i)->name;
+        if(strcmp(name,"alpm")==0){
+            sources[count++]="pacman";
+            sources[count++]="aur";
+        }else{
+            sources[count++]=name;
+        }
+    }
+
+    package_filters_t *panel=layout_create(sizeof(*panel),&sidebar->l,132.0f,1.0f,
+        NULL,package_filters_update,NULL,NULL,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
+    if(panel!=NULL){
+        const char *reasons[]={
+            [PKG_REASON_UNKNOWN]=_("All packages"),
+            [PKG_REASON_EXPLICIT]=_("Explicit installs"),
+            [PKG_REASON_DEPENDENCY]=_("Dependencies")
+        };
+        panel->source=package_filter_group(&panel->l,font,0.0f,_("Package source"),sources,count);
+        panel->reason=package_filter_group(&panel->l,font,28.0f+24.0f*(float)count,
+            _("Installation reason"),reasons,sizeof(reasons)/sizeof(reasons[0]));
+        if(panel->source==NULL||panel->reason==NULL){
+            layout_detach(&panel->l);
+            layout_delete(&panel->l);
+            panel=NULL;
+        }
+    }
+    free(sources);
+    return panel;
 }
 
 static widget_sidebar_t *main_sidebar=NULL;
@@ -920,6 +1044,7 @@ void init_ui_stop_threads(void){
 }
 
 void init_ui_quit(void){
+    filters=NULL;
     main_sidebar=NULL;
     packages_page_view=NULL;
     installed_page_view=NULL;
@@ -980,6 +1105,11 @@ int init_ui(void){
         }
     }
 
+    filters=package_filters_create(sidebar);
+    if(filters==NULL){
+        goto fail;
+    }
+    sidebar->controls=&filters->l;
     main_sidebar=sidebar;
     packages_page_view=packages_page;
     installed_page_view=installed_page;

@@ -27,6 +27,7 @@
 #include <limits.h>
 #include <ctype.h>
 #include "pacman_homebrew.h"
+#include "CDS/confc.h"
 
 static pacman_t homebrew_backend;
 static pacman_t *homebrew_self(void);
@@ -44,10 +45,11 @@ static char *homebrew_strdup(const char *text){
 }
 
 /* 读取一个 brew 条目并交给全局注册表，字段所有权同时转交 pkg_add()。 */
-static int homebrew_append(const char *name,const char *version,const char *meta){
+static int homebrew_append(const char *name,const char *version,const char *meta,pkg_reason_t reason){
     package_t pkg;
     memset(&pkg,0,sizeof(pkg));
 
+    pkg.reason=reason;
     pkg.from=homebrew_self();
     pkg.meta_data=(char *)meta;
     pkg.name=homebrew_strdup(name);
@@ -112,6 +114,28 @@ int pacman_homebrew_available(void){
     return homebrew_binary()!=NULL;
 }
 
+/* formula 和 cask 的安装收据分别在版本目录和 .metadata 目录下。 */
+static pkg_reason_t homebrew_reason(const char *root,const char *name,const char *dir){
+    char receipt[PATH_MAX];
+    if(root==NULL||root[0]=='\0'||snprintf(receipt,sizeof(receipt),"%s/%s/%s/INSTALL_RECEIPT.json",
+        root,name,dir)>=(int)sizeof(receipt)||access(receipt,R_OK)!=0){
+        return PKG_REASON_UNKNOWN;
+    }
+    json_t doc=json_load(receipt);
+    confc_type_t *requested=confc_find(doc.root,"installed_on_request");
+    pkg_reason_t reason=PKG_REASON_UNKNOWN;
+    if(requested!=NULL&&*requested==CONFC_BOOLEAN){
+        reason=confc_take_boolean(requested)?PKG_REASON_EXPLICIT:PKG_REASON_DEPENDENCY;
+    }else{
+        confc_type_t *dep=confc_find(doc.root,"installed_as_dependency");
+        if(confc_take_boolean(dep)==1){
+            reason=PKG_REASON_DEPENDENCY;
+        }
+    }
+    confc_unload(&doc);
+    return reason;
+}
+
 /* 读取 `brew list --versions --formula/--cask` 的文本输出。
  * 每行格式：name version [version ...]，取最后一个版本。 */
 static int homebrew_list(const char *flag,const char *meta){
@@ -121,10 +145,23 @@ static int homebrew_list(const char *flag,const char *meta){
     }
 
     char command[PATH_MAX+64];
+    int cask=strcmp(meta,"cask")==0;
+    const char *args[]={binary,cask?"--caskroom":"--cellar",NULL};
+    char *root=NULL;
+    SDL_Process *process=SDL_CreateProcess(args,true);
+    if(process!=NULL){
+        int status=0;
+        root=SDL_ReadProcess(process,NULL,&status);
+        SDL_DestroyProcess(process);
+        if(root!=NULL){
+            root[status==0?strcspn(root,"\r\n"):0]='\0';
+        }
+    }
     snprintf(command,sizeof(command),"\"%s\" list --versions %s",binary,flag);
 
     FILE *pipe=popen(command,"r");
     if(pipe==NULL){
+        SDL_free(root);
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "homebrew: failed to run %s",command);
         return 0;
@@ -177,7 +214,9 @@ static int homebrew_list(const char *flag,const char *meta){
         }
         version=last;
 
-        if(name[0]!='\0'&&!homebrew_append(name,version,meta)){
+        const char *token=strrchr(name,'/');
+        pkg_reason_t reason=homebrew_reason(root,token!=NULL?token+1:name,cask?".metadata":version);
+        if(name[0]!='\0'&&!homebrew_append(name,version,meta,reason)){
             ok=0;
             break;
         }
@@ -187,6 +226,7 @@ static int homebrew_list(const char *flag,const char *meta){
     if(status!=0){
         ok=0;
     }
+    SDL_free(root);
     return ok;
 }
 
@@ -475,7 +515,7 @@ static int homebrew_query_installed(package_t *pkg){
     if(pkg==NULL||pkg->name==NULL){
         return 0;
     }
-    package_t *installed=pacman_installed_find(homebrew_self(),pkg->name);
+    package_t *installed=pacman_installed_find_kind(homebrew_self(),pkg->name,pkg->meta_data);
     if(installed==NULL){
         return 0;
     }
@@ -489,6 +529,7 @@ static int homebrew_query_installed(package_t *pkg){
     free(pkg->new_version);
     pkg->new_version=NULL;
     pkg->update_available=0;
+    pkg->reason=installed->reason;
     pkg->stat=PKG_STAT_INSTALLED;
     pkg->foreign=0;
     return 1;

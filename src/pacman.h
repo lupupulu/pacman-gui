@@ -33,6 +33,12 @@ typedef enum{
     PKG_STAT_UNINSTALLING
 }pkg_stat_t;
 
+typedef enum{
+    PKG_REASON_UNKNOWN,
+    PKG_REASON_EXPLICIT,
+    PKG_REASON_DEPENDENCY
+}pkg_reason_t;
+
 typedef struct pacman_t pacman_t;
 
 typedef struct {
@@ -57,6 +63,7 @@ typedef struct {
     char *detail;
 
     pkg_stat_t stat;
+    pkg_reason_t reason;
 
     double progress;
     unsigned long size; // 占用大小，未知时填(unsigned long)-1
@@ -91,8 +98,7 @@ struct pacman_t {
      * 更新结果写入 package_t.update_available/new_version。 */
     int (*check_updates)(void);
 
-    /* 枚举需要显示的已安装包并通过 pkg_add() 加入全局 pkg_installed。
-     * 例如 alpm 只列出显式安装的包，自动依赖会被过滤掉。 */
+    /* 枚举全部已安装包，连同安装原因一起交给 pkg_add()。 */
     void (*list_installed)(void);
 
     /* 按关键字搜索可安装包，并通过 pkg_available_add() 加入 packages 栏目。
@@ -100,7 +106,7 @@ struct pacman_t {
      * shell 命令。搜索通常由后台线程调用，返回时结果即已写入注册表。 */
     void (*search)(const char *keyword);
 
-    /* 查询任意已安装包（包括作为依赖安装、未出现在 installed 页的包）。
+    /* 查询任意已安装包（包括依赖包）。
      * 命中时填充 stat/version/foreign，并清空 update 字段；返回 1。 */
     int (*query_installed)(package_t *pkg);
 
@@ -147,6 +153,8 @@ package_t *pacman_package_at(size_t index);
 package_t **pacman_package_snapshot(size_t *count);
 /* 按 from 后端指针+name 在已安装注册表里查找；找不到返回 NULL。 */
 package_t *pacman_installed_find(const pacman_t *from,const char *name);
+/* 指定 meta 时同时匹配软件包类型，如 Homebrew 的 formula/cask。 */
+package_t *pacman_installed_find_kind(const pacman_t *from,const char *name,const char *meta);
 
 /* packages 栏目的可安装包视图：后端搜索结果，每个检查点按相关性排序。
  * 搜索在后台线程写入，读取请用 pacman_available_snapshot() 取稳定快照。 */

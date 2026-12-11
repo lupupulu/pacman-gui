@@ -41,3 +41,6 @@ animation_time = 200
 width = 6.0
 least_height = 32.0
 rrect = -1
+
+[slider.vertical]
+animation_time = 0

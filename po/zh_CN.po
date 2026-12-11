@@ -125,3 +125,27 @@ msgstr "软件源"
 #: src/init.c
 msgid "Managed by your package manager configuration."
 msgstr "由软件包管理器的配置管理。"
+
+#: src/init.c
+msgid "Package source"
+msgstr "软件包来源"
+
+#: src/init.c
+msgid "All sources"
+msgstr "全部来源"
+
+#: src/init.c
+msgid "Installation reason"
+msgstr "安装原因"
+
+#: src/init.c
+msgid "All packages"
+msgstr "全部软件包"
+
+#: src/init.c
+msgid "Explicit installs"
+msgstr "显式安装"
+
+#: src/init.c
+msgid "Dependencies"
+msgstr "作为依赖安装"
