@@ -1,0 +1,54 @@
+#undef NDEBUG
+#include <assert.h>
+#include <string.h>
+#include "pacman.h"
+
+static void check_readonly(const char *backend,const char *name){
+    pacman_t *from=pacman_backend_find((char *)backend);
+    assert(from&&!from->official&&!from->install_package&&!from->update_package&&!from->uninstall_package);
+    package_t *pkg=pacman_installed_find(from,name);
+    assert(pkg&&pkg->stat==PKG_STAT_INSTALLED);
+    assert(!pacman_action_start(pkg,PACMAN_ACTION_UNINSTALL));
+}
+
+static void run_action(package_t *pkg,pacman_action_t action){
+    assert(pacman_action_start(pkg,action));
+    Uint64 start=SDL_GetTicks();
+    while(!pacman_action_poll()){
+        assert(SDL_GetTicks()-start<5000);
+        SDL_Delay(1);
+    }
+}
+
+int main(void){
+    assert(SDL_Init(0));
+    assert(pacman_init_all()==3);
+    pacman_list_installed_all();
+    check_readonly("wine","Wine 示例");
+    check_readonly("waydroid","org.example.Mobile");
+    assert(!pacman_installed_find(pacman_backend_find("wine"),"Hidden"));
+
+    pacman_t *flatpak=pacman_backend_find("flatpak");
+    assert(flatpak);
+    package_t *user=pacman_installed_find_variant(flatpak,"App","org.example.App","user/demo/x86_64/stable");
+    package_t *system=pacman_installed_find_variant(flatpak,"App","org.example.App","system/demo/x86_64/stable");
+    assert(user&&system&&user!=system);
+    assert(user->update_available&&!system->update_available);
+    assert(user->new_version&&strcmp(user->new_version,"2.0")==0);
+    pacman_search_all("New Tool");
+    assert(pacman_available_count()==1);
+    package_t *result=pacman_available_at(0);
+    assert(strcmp(result->name,"New")==0);
+    assert(strcmp(result->meta_data,"org.example.New")==0);
+    run_action(result,PACMAN_ACTION_INSTALL);
+    run_action(user,PACMAN_ACTION_UPDATE);
+    run_action(system,PACMAN_ACTION_UNINSTALL);
+    pacman_search_all("App");
+    assert(pacman_available_count()==2);
+    assert(strcmp(pacman_available_at(0)->name,"App")==0);
+    assert(strcmp(pacman_available_at(1)->name,"App")==0);
+    assert(strcmp(pacman_available_at(0)->meta_data,pacman_available_at(1)->meta_data)!=0);
+    pacman_quit_all();
+    SDL_Quit();
+    return 0;
+}

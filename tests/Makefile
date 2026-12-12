@@ -3,12 +3,12 @@ ifndef PACMAN_TEST_RULES
 PROJECT_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
 .DEFAULT_GOAL := test
 
-.PHONY: test test-input test-message benchmark benchmark-build
-test test-input test-message benchmark benchmark-build:
+.PHONY: test test-input test-message test-backends benchmark benchmark-build
+test test-input test-message test-backends benchmark benchmark-build:
 	$(MAKE) -C "$(PROJECT_ROOT)" $@
 else
 
-.PHONY: test test-input test-message benchmark benchmark-build
+.PHONY: test test-input test-message test-backends benchmark benchmark-build
 
 # 测试复用应用使用的 SDLGUI 对象、编译参数和嵌入资源。
 TEST_SDLGUI_OBJS := $(filter build/obj/sdlgui/% build/obj/CDS/%,$(OBJS)) $(FONT_OBJ) $(LOST_ICON_OBJ)
@@ -34,7 +34,7 @@ build/obj/message_test.o: tests/message_test.c
 
 build/obj/message_pacman.o: src/pacman.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -UHAVE_LIBALPM -UHAVE_HOMEBREW -c $< -o $@
+	$(CC) $(CFLAGS) -UHAVE_LIBALPM -UHAVE_HOMEBREW -DPACMAN_NO_LINUX_BACKENDS -c $< -o $@
 
 build/message-test: build/obj/message_test.o build/obj/message_pacman.o $(TEST_SDLGUI_OBJS)
 	$(CC) $^ -o $@ $(LDFLAGS) $(LDLIBS)
@@ -43,6 +43,25 @@ test-message: build/message-test
 	./$<
 
 -include build/obj/message_test.d build/obj/message_pacman.d
+
+ifeq ($(shell uname -s),Linux)
+build/obj/backend_pacman.o: src/pacman.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -UHAVE_LIBALPM -UHAVE_HOMEBREW -c $< -o $@
+
+build/obj/backends_test.o: tests/backends_test.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+build/backends-test: build/obj/backends_test.o build/obj/backend_pacman.o build/obj/pacman_linux.o build/obj/pacman_flatpak.o $(TEST_SDLGUI_OBJS)
+	$(CC) $^ -o $@ $(LDFLAGS) $(LDLIBS)
+
+test-backends: build/backends-test
+	$(PYTHON) tests/backends_test.py
+
+test: test-backends
+-include build/obj/backend_pacman.d build/obj/backends_test.d
+endif
 
 # 性能基准的 GTK/Qt 依赖仅在显式构建相应程序时检查。
 BENCH_DIR := tests/benchmark

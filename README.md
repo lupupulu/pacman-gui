@@ -7,6 +7,8 @@ pacman-gui 是一个使用 C99 和 SDL3 编写的 Arch Linux 包管理器图形�
 - **包管理**
   - 通过 libalpm 读取本地已安装包，已安装页可按包名搜索显式安装和作为依赖安装的包。
   - 通过 `pacman -Ss` 搜索官方同步仓库；Homebrew 环境下也会搜索 formula/cask。
+  - Linux 上检测到 `flatpak` 时，可搜索、安装、更新和卸载应用。卡片标明用户级或系统级范围、仓库、架构和分支。搜索优先使用本地仓库缓存。
+  - 在“已安装”页按来源选择 `wine` 或 `waydroid`，可只读查看 Wine 卸载注册表中的程序和 Waydroid 包名。Wine 使用 `WINEPREFIX`，默认读取 `~/.wine`。Waydroid 包含 Android 系统组件，无法读取包清单时仅展示导出的桌面入口。
   - 检测到 `yay`/`paru`/`pikaur` 时同时搜索 AUR，AUR 包显示 `aur` 来源，
     并可通过 helper 安装、重装、更新和删除（`PACMAN_GUI_AUR_HELPER` 可覆盖）。
   - 通过 `pacman -Qu` 和 helper 的 `-Qu --aur` 检查更新，卡片版本显示为

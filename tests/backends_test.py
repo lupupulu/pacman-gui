@@ -1,0 +1,43 @@
+"""用隔离的 PATH、Wine 前缀和 Android 清单验证后端，不调用真实包管理器。"""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    flatpak = root / "flatpak"
+    flatpak.write_text(r"""#!/bin/sh
+case "$1" in
+    list) printf 'org.example.App/x86_64/stable\tdemo\t1.0\n' ;;
+    remotes) printf 'demo\nignored\tno-enumerate\n' ;;
+    remote-ls)
+        case "$*" in
+            *ignored*) exit 1 ;;
+            *--system*) exit 0 ;;
+        esac
+        printf 'app/org.example.App/x86_64/stable\tdemo\t2.0\tExisting\n'
+        printf 'app/net.other.App/x86_64/stable\tdemo\t1.0\tOther\n'
+        printf 'app/org.example.New/x86_64/beta\tdemo\t\tNew Tool\n' ;;
+    *) printf '%s\n' "$*" >> "$HOME/actions" ;;
+esac
+""")
+    flatpak.chmod(0o755)
+    (root / "user.reg").write_text(r"""
+[Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Hidden]
+"DisplayName"="Hidden"
+"SystemComponent"=dword:00000001
+[Software\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Example]
+"DisplayVersion"="1.0"
+"DisplayName"="Wine \x793a\x4f8b"
+""")
+    packages = root / "waydroid/data/system/packages.list"
+    packages.parent.mkdir(parents=True)
+    packages.write_text("org.example.Mobile 10100 0\n")
+    env = dict(os.environ, HOME=tmp, WINEPREFIX=tmp, XDG_DATA_HOME=tmp, PATH=tmp)
+    subprocess.run(["./build/backends-test"], env=env, check=True, timeout=15)
+    assert (root / "actions").read_text().splitlines() == [
+        "install --user --app --noninteractive -- demo app/org.example.New/x86_64/beta",
+        "update --user --app --noninteractive -- app/org.example.App/x86_64/stable",
+        "uninstall --system --app --noninteractive -- app/org.example.App/x86_64/stable",
+    ]

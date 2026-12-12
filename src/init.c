@@ -132,6 +132,7 @@ typedef struct {
     layout_t l;
     widget_selector_t *source;
     widget_selector_t *reason;
+    layout_label_t *reason_heading;
 }package_filters_t;
 
 static package_filters_t *filters=NULL;
@@ -200,7 +201,7 @@ static void packages_page_mark_installed(package_t *package){
     if(kind!=NULL&&strcmp(kind,"aur")==0){
         kind=NULL;
     }
-    package_t *installed=pacman_installed_find_kind(package->from,package->name,kind);
+    package_t *installed=pacman_installed_find_variant(package->from,package->name,kind,package->variant);
     if(installed==NULL){
         /* 之前标记成已安装、但已经被删掉的搜索结果恢复为可安装。
          * AUR 搜索结果靠 meta_data 记住来源，不能退回 pacman。 */
@@ -668,6 +669,9 @@ static int package_name_matches(const package_t *package,const char *filter){
         return 1;
     }
 
+    if(package->variant&&package->meta_data&&SDL_strcasestr(package->meta_data,filter)){
+        return 1;
+    }
     for(size_t i=0;package->name[i]!='\0';i++){
         size_t j=0;
         while(filter[j]!='\0'&&package->name[i+j]!='\0'&&
@@ -939,20 +943,31 @@ static void package_filters_update(void *p){
     for(size_t i=0;i<panel->l.son_size;i++){
         panel->l.sons[i]->enable=visible;
     }
-    if(visible&&panel->source->item_width!=panel->l.width){
+    /* 新增来源后，在小窗口中压缩行距，保留底部的安装原因筛选。 */
+    size_t rows=panel->source->item_count+panel->reason->item_count;
+    float height=SDL_clamp(SDL_floorf((panel->l.height-50.0f)/(float)rows),16.0f,24.0f);
+    if(visible&&(panel->source->item_width!=panel->l.width||panel->source->item_height!=height)){
+        float y=28.0f+height*(float)panel->source->item_count;
+        panel->reason_heading->l.align_pos.vertical_offset=y;
+        panel->reason->l.l.align_pos.vertical_offset=y+22.0f;
+        panel->source->item_height=height;
+        panel->reason->item_height=height;
         widget_selector_set_item_width(panel->source,panel->l.width);
         widget_selector_set_item_width(panel->reason,panel->l.width);
     }
 }
 
 static widget_selector_t *package_filter_group(layout_t *panel,TTF_Font *font,float y,
-    const char *title,const char *const *items,size_t count){
+    const char *title,const char *const *items,size_t count,layout_label_t **heading_out){
     layout_label_t *heading=layout_label_create(
         panel,1.0f,22.0f,ALIGN_POS(ALIGN_START,ALIGN_START,0,y),
         ALIGN_SIZE_FILL_WIDTH,ALIGN_POS_LEFT,font,title,theme_get_text_color(TEXT_SUBTITLE)
     );
     if(heading==NULL){
         return NULL;
+    }
+    if(heading_out!=NULL){
+        *heading_out=heading;
     }
     heading->text.center_ink=1;
     draft_text_clear(&heading->text);
@@ -990,9 +1005,9 @@ static package_filters_t *package_filters_create(widget_sidebar_t *sidebar){
             [PKG_REASON_EXPLICIT]=_("Explicit installs"),
             [PKG_REASON_DEPENDENCY]=_("Dependencies")
         };
-        panel->source=package_filter_group(&panel->l,font,0.0f,_("Package source"),sources,count);
+        panel->source=package_filter_group(&panel->l,font,0.0f,_("Package source"),sources,count,NULL);
         panel->reason=package_filter_group(&panel->l,font,28.0f+24.0f*(float)count,
-            _("Installation reason"),reasons,sizeof(reasons)/sizeof(reasons[0]));
+            _("Installation reason"),reasons,sizeof(reasons)/sizeof(reasons[0]),&panel->reason_heading);
         layout_t *fade=layout_create(
             sizeof(layout_rect_t),&panel->l,0.0f,0.0f,
             package_filters_fade_draw,layout_update,NULL,NULL,ALIGN_POS_CENTER,ALIGN_SIZE_FILL

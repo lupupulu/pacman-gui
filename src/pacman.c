@@ -36,6 +36,10 @@
 #include "pacman_homebrew.h"
 #endif
 
+#if defined(__linux__)&&!defined(PACMAN_NO_LINUX_BACKENDS)
+#include "pacman_linux.h"
+#endif
+
 static pacman_t **backends=NULL;
 static size_t backend_count=0;
 static int defaults_registered=0;
@@ -61,12 +65,16 @@ static SDL_AtomicInt installed_progress;
 
 /* ---- 已安装包注册表 ---- */
 
-/* 释放由 pkg_add 接管的字符串字段。from 是后端指针，meta_data 是后端借用的
+/* 释放由 pkg_add 接管的字符串字段。from 是后端指针，meta_data 默认借用后端的
  * 常量字符串，icon/data 也不归注册表所有，不能在这里释放。 */
 static void pkg_free_fields(package_t *pkg){
     if(pkg==NULL){
         return;
     }
+    if(pkg->owns_meta_data){
+        free(pkg->meta_data);
+    }
+    free(pkg->variant);
     free(pkg->name);
     free(pkg->version);
     free(pkg->new_version);
@@ -111,6 +119,7 @@ static int pkg_same(const package_t *a,const package_t *b){
     return a->from==b->from
         &&pkg_str_equal(a->name,b->name)
         &&pkg_str_equal(a->meta_data,b->meta_data)
+        &&pkg_str_equal(a->variant,b->variant)
         &&pkg_str_equal(a->version,b->version);
 }
 
@@ -306,7 +315,7 @@ package_t **pacman_package_snapshot(size_t *count){
 
 /* 按 from+name 在已安装注册表里查找；找不到返回 NULL。
  * 供 packages 页把搜索结果标记成“已安装”。 */
-package_t *pacman_installed_find_kind(const pacman_t *from,const char *name,const char *meta){
+package_t *pacman_installed_find_variant(const pacman_t *from,const char *name,const char *meta,const char *variant){
     if(name==NULL){
         return NULL;
     }
@@ -320,13 +329,18 @@ package_t *pacman_installed_find_kind(const pacman_t *from,const char *name,cons
         if(!pkg_str_equal(item->name,name)){
             break;
         }
-        if(item->from==from&&(meta==NULL||pkg_str_equal(item->meta_data,meta))){
+        if(item->from==from&&(meta==NULL||pkg_str_equal(item->meta_data,meta))&&
+           (variant==NULL||pkg_str_equal(item->variant,variant))){
             found=item;
             break;
         }
     }
     pthread_mutex_unlock(&registry_lock);
     return found;
+}
+
+package_t *pacman_installed_find_kind(const pacman_t *from,const char *name,const char *meta){
+    return pacman_installed_find_variant(from,name,meta,NULL);
 }
 
 package_t *pacman_installed_find(const pacman_t *from,const char *name){
@@ -349,6 +363,9 @@ static void register_default_backends(void){
     if(pacman_homebrew_available()){
         pacman_register(pacman_homebrew());
     }
+#endif
+#if defined(__linux__)&&!defined(PACMAN_NO_LINUX_BACKENDS)
+    pacman_register_linux();
 #endif
 }
 
@@ -455,7 +472,8 @@ int pacman_query_installed(package_t *pkg){
 typedef struct {
     package_t pkg;
     char name[256];
-    char meta_data[128];
+    char meta_data[1024];
+    char variant[1024];
     char version[128];
     pacman_t *backend;
     pacman_action_t action;
@@ -527,12 +545,19 @@ int pacman_action_start(package_t *pkg,pacman_action_t action){
        (action==PACMAN_ACTION_UNINSTALL&&backend->uninstall_package==NULL)){
         return 0;
     }
-    if(action_running||strlen(pkg->name)>=sizeof(action_job.name)){
+    if(action_running||strlen(pkg->name)>=sizeof(action_job.name)||
+       (pkg->variant!=NULL&&strlen(pkg->variant)>=sizeof(action_job.variant))||
+       (pkg->meta_data!=NULL&&strlen(pkg->meta_data)>=sizeof(action_job.meta_data))){
         return 0;
     }
 
     memset(&action_job,0,sizeof(action_job));
     action_job.pkg=*pkg;
+    action_job.pkg.owns_meta_data=0;
+    if(pkg->variant!=NULL){
+        snprintf(action_job.variant,sizeof(action_job.variant),"%s",pkg->variant);
+        action_job.pkg.variant=action_job.variant;
+    }
     snprintf(action_job.name,sizeof(action_job.name),"%s",pkg->name);
     action_job.pkg.name=action_job.name;
     if(pkg->meta_data!=NULL){
@@ -735,8 +760,8 @@ static int pkg_available_compare(const void *left,const void *right){
     if(from_cmp!=0){
         return from_cmp;
     }
-    return strcmp(a->meta_data!=NULL?a->meta_data:"",
-                  b->meta_data!=NULL?b->meta_data:"");
+    int meta_cmp=strcmp(a->meta_data?a->meta_data:"",b->meta_data?b->meta_data:"");
+    return meta_cmp?meta_cmp:strcmp(a->variant?a->variant:"",b->variant?b->variant:"");
 }
 
 static void pkg_available_sort_locked(void){
@@ -746,7 +771,7 @@ static void pkg_available_sort_locked(void){
     }
 }
 
-/* 接管 pkg 的字符串字段；按 from+name+meta_data 去重（不触发 resync，
+/* 接管 pkg 的字符串字段；按 from+name+meta_data+variant 去重（不触发 resync，
  * 避免在搜索线程里回头写已安装注册表）。重复时负责释放入参。
  * 新条目先追加，后端搜索结束后由 pkg_available_sort_locked() 按相关性排序。 */
 void pkg_available_add(package_t *pkg){
@@ -767,7 +792,8 @@ void pkg_available_add(package_t *pkg){
         package_t *item=pkg_available.arr[i];
         if(pkg_str_equal(item->name,pkg->name)&&
            item->from==pkg->from&&
-           pkg_str_equal(item->meta_data,pkg->meta_data)){
+           pkg_str_equal(item->meta_data,pkg->meta_data)&&
+           pkg_str_equal(item->variant,pkg->variant)){
             pthread_mutex_unlock(&registry_lock);
             pkg_free_fields(pkg);
             return;
@@ -1261,6 +1287,10 @@ layout_rect_t *layout_package_create(package_t *package){
     }else{
         snprintf(version_text,sizeof(version_text),_("Version: %s"),version);
     }
+    if(package->variant!=NULL){
+        size_t used=strlen(version_text);
+        snprintf(version_text+used,sizeof(version_text)-used,"    %s",package->variant);
+    }
     card->version=package_label((layout_t *)card,context,version_text,theme_get_text_color(TEXT_SUBTITLE));
 
     int has_maintainer=maintainer[0]!='\0';
@@ -1332,7 +1362,7 @@ layout_rect_t *layout_package_create(package_t *package){
 
     const char *primary_text=_("\\install Install");
     if(package->stat!=PKG_STAT_NULL){
-        primary_text=package->update_available?
+        primary_text=(package->update_available||(package->from!=NULL&&package->from->update_only))?
             _("\\update Update"):_("\\install Reinstall");
     }
     snprintf(card->primary_text,sizeof(card->primary_text),"%s",primary_text);

@@ -156,6 +156,8 @@ src/main.c     程序入口与主循环
 src/init.c/.h  主界面导航项和页面创建
 src/pacman.c   包管理器后端注册表、统一包视图与软件包卡片
 src/pacman.h    package_t、pacman_t 和后端接口
+src/pacman_linux.c/.h     Linux 后端注册及 Wine、Waydroid 只读枚举
+src/pacman_flatpak.c      Flatpak 应用枚举、搜索和操作
 src/pacman_alpm.c/.h      libalpm 已安装包后端
 src/pacman_homebrew.c/.h  Homebrew 后端（已安装枚举与可安装包搜索）
 src/sdlgui/
@@ -694,14 +696,13 @@ for(size_t i=0;i<count;i++){
 
 - `package_t.from` 现在是指向所属后端的 `pacman_t *`；它不再是字符串，
   AUR 后端将来只需要提供自己的 `pacman_t`，注册表就能区分来源。
-- `pkg_add()` 把包插入有序位置；如果 `from/name/meta_data/version` 全部相同
+- `pkg_add()` 把包插入有序位置；如果 `from/name/meta_data/variant/version` 全部相同
   的包已经存在，说明该后端的缓存过期，会先 `pkg_del_from(pkg->from)` 再调用
   `pkg->from->list_installed()` 重建。
 - `pkg_del()` 按这四项精确匹配并删除；找不到时同样触发对应后端的重建。
 - `pkg_del_from(pacman_t *from)` 删除来自给定后端的全部包。
-- `pkg_add()` 接管 `name/version/new_version/description/licenses/submitter`
-  的所有权；`from` 是后端指针，`meta_data` 是后端借用的常量字符串，
-  注册表不释放它们。
+- `pkg_add()` 接管 `name/version/new_version/description/licenses/submitter/variant`
+  的所有权。`from` 是借用的后端指针。`meta_data` 默认借用，设置 `owns_meta_data` 时由注册表释放。
 
 `pacman_backend_find("alpm")` 按 `pacman_t.name` 查找已注册后端。
 
@@ -710,9 +711,8 @@ for(size_t i=0;i<count;i++){
 `package` 页用另一套注册表 `pkg_available`，和已安装列表完全分开：
 
 - 后端实现 `pacman_t.search(keyword)`，通过 `pkg_available_add()` 把搜索结果
-  放进来；`from` 是后端指针，`meta_data` 是后端借用的字符串，其余字段由
-  注册表接管；
-- `pkg_available_add()` 按 `from/name/meta_data` 去重，和 `pkg_add()` 不同，
+  放进来，字段所有权与 `pkg_add()` 相同。
+- `pkg_available_add()` 按 `from/name/meta_data/variant` 去重，和 `pkg_add()` 不同，
   它不会触发 `pkg_resync()`，避免在搜索线程里回头写已安装数组；
 - 新条目先追加，每个检查点由 `pacman_search_commit()` 在锁内按相关性
   qsort：包名完全匹配 > 前缀 > 子串 > 来源/描述命中；同分时官方包优先；
@@ -735,9 +735,23 @@ for(size_t i=0;i<count;i++){
 
 - `pacman_alpm_available()` 为真时注册 libalpm 后端；
 - `pacman_homebrew_available()` 为真时注册 Homebrew 后端；
-- 两个条件都不满足时后端列表为空，installed 页保持空列表，package 页搜不到结果。
+- Linux 还会调用 `pacman_register_linux()`，按运行环境注册以下三个后端。
 
 因此没有安装 Homebrew 的系统不会注册 Homebrew 后端，也不会执行 `brew` 命令。
+
+### Linux 上的 Flatpak、Wine 和 Waydroid
+
+Flatpak 使用 PATH 中的 `flatpak`，通过 SDL 子进程传递参数。只列出应用，分别查询
+`--user` 和 `--system`。`name` 仅保留最后一个点之后的短名，`meta_data` 保存完整应用 ID，`variant` 保存范围、仓库、架构与分支。
+检查更新仅读取缓存。搜索按应用 ID 或名称匹配，缺少缓存时尝试在线获取仓库索引。
+安装使用指定仓库和完整 ref，更新与卸载使用对应范围及完整 ref。卸载保留应用数据。
+
+Wine 读取当前前缀下的 `system.reg` 与 `user.reg`，跳过隐藏卸载项。
+Waydroid 从 `$XDG_DATA_HOME/waydroid/data/system/packages.list` 读取包名，
+无法读取时改用 `applications/waydroid.*.desktop`。数据目录默认是 `~/.local/share`。
+两者均不启动运行环境，不提供安装、更新或卸载回调。
+
+Linux 下运行 `make test-backends`，测试用临时目录和模拟命令验证枚举、权限与操作参数。
 
 ### libalpm 后端
 

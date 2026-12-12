@@ -44,7 +44,8 @@ typedef struct pacman_t pacman_t;
 typedef struct {
     pacman_t *from;  // 所属后端；来自 AUR 的包由 AUR 后端提供
     char *name;
-    char *meta_data;  // 用于标记来自flatpak等存在该条目的管理器
+    char *meta_data;  /* Flatpak 完整应用 ID，其他后端沿用各自类型标记 */
+    char *variant;    /* 注册表接管，Flatpak 为范围/仓库/架构/分支 */
 
     char *description;
     draft_texture_t *icon; // 封面图，如果有的话
@@ -68,6 +69,7 @@ typedef struct {
     double progress;
     unsigned long size; // 占用大小，未知时填(unsigned long)-1
 
+    unsigned owns_meta_data:1; /* 为 1 时注册表接管 meta_data */
     unsigned update_available:1; // 来自非 AUR 官方仓库且检测到新版本
     unsigned foreign:1; // 不在官方同步仓库（AUR/手动安装），不参与 pacman 操作
     unsigned need_warning:1; // 关键包：操作前需要二次确认
@@ -82,6 +84,7 @@ struct pacman_t {
     /* 1 表示后端实现了安装/更新/删除，UI 可以显示操作按钮。
      * AUR 等不提供这些能力的后端保持 0，只显示信息。 */
     unsigned official:1;
+    unsigned update_only:1; /* 已安装项只支持更新，不提供重装 */
 
     /* 1 表示后端能管理 foreign 包。alpm 在找到 yay/paru 等 AUR helper
      * 时置 1，此时 AUR 包也可以显示安装/更新/删除按钮。 */
@@ -153,6 +156,8 @@ package_t *pacman_package_at(size_t index);
 package_t **pacman_package_snapshot(size_t *count);
 /* 按 from 后端指针+name 在已安装注册表里查找；找不到返回 NULL。 */
 package_t *pacman_installed_find(const pacman_t *from,const char *name);
+/* variant 非空时进一步区分同一应用的安装范围和分支。 */
+package_t *pacman_installed_find_variant(const pacman_t *from,const char *name,const char *meta,const char *variant);
 /* 指定 meta 时同时匹配软件包类型，如 Homebrew 的 formula/cask。 */
 package_t *pacman_installed_find_kind(const pacman_t *from,const char *name,const char *meta);
 
@@ -173,7 +178,7 @@ void pacman_search_cancel(void);
 int pacman_search_is_cancelled(void);
 /* 清空可安装注册表。 */
 void pacman_available_clear(void);
-/* 接管 pkg 的字符串字段；按 from+name+meta_data 去重，重复或失败时释放。
+/* 接管 pkg 的字符串字段；按 from+name+meta_data+variant 去重，重复或失败时释放。
  * 新条目先追加到末尾，由 pacman_search_commit() 统一按相关性排序。 */
 void pkg_available_add(package_t *pkg);
 /* 在 UI 线程清空旧搜索并设置关键词/进度（不执行后端搜索）。 */
@@ -195,11 +200,11 @@ int pacman_package_is_critical(const package_t *package);
 
 
 /* pkg_add 接管 pkg->name/version/new_version/description/licenses/submitter
- * 的所有权；from 是后端指针，meta_data 是后端借用的字符串。重复或插入失败时
+ * 的所有权；from 是后端指针，meta_data 默认借用，variant 由注册表释放。重复或插入失败时
  * 释放这些字段。 */
 void pkg_add(package_t *pkg);
 
-/* 按 from/name/meta_data/version 全部一致查找并删除；找不到时清空该管理器
+/* 按 from/name/meta_data/variant/version 全部一致查找并删除；找不到时清空该管理器
  * 的包并重新调用它的 list_installed()。 */
 void pkg_del(package_t *pkg);
 
