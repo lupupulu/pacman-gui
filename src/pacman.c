@@ -1109,8 +1109,8 @@ static layout_label_t *package_label(layout_t *card,TTF_Font *font,
         color
     );
     if(label!=NULL){
-        label->l.align_pos=ALIGN_POS_FREE;
-        label->l.align_size=ALIGN_SIZE_FIXED;
+        label->fade_end=1;
+        label->text.can_enter=0;
     }
     return label;
 }
@@ -1251,16 +1251,7 @@ layout_rect_t *layout_package_create(package_t *package){
     char source_text[256];
     snprintf(source_text,sizeof(source_text),_("Source: %s"),
         pacman_package_source_name(package));
-    card->source=layout_label_create(
-        (layout_t *)card,
-        PACKAGE_SOURCE_WIDTH,
-        22.0f,
-        ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
-        ALIGN_POS_RIGHT,
-        context,
-        source_text,
-        theme_get_text_color(TEXT_SUBTITLE)
-    );
+    card->source=package_label((layout_t *)card,context,source_text,theme_get_text_color(TEXT_SUBTITLE));
 
     char version_text[512];
     if(package->update_available&&package->new_version!=NULL&&

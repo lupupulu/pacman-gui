@@ -47,6 +47,6 @@ animation_time = 0
 
 [message]
 max_width_offset = 0.9
-animation_time = 100 # 渐入/渐出持续时长
-last_time = 1000 # 持续时长
+animation_time = 200 # 渐入/渐出持续时长
+last_time = 2000 # 持续时长
 rrect = 12

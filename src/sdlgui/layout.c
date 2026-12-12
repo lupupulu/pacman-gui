@@ -452,9 +452,11 @@ static void layout_label_sync_limits(layout_label_t *label){
     if(label==NULL){
         return;
     }
-    if(label->text.width_limit!=label->l.width||
+    /* 单行渐隐使用完整纹理，宽度变化只改变可见范围，避免按词换行。 */
+    float width=label->fade_end?0.0f:label->l.width;
+    if(label->text.width_limit!=width||
        label->text.height_limit!=label->l.height){
-        label->text.width_limit=label->l.width;
+        label->text.width_limit=width;
         label->text.height_limit=label->l.height;
         draft_text_clear(&label->text);
     }
@@ -469,6 +471,38 @@ static void layout_label_update(void *p){
     layout_label_sync_limits(label);
 }
 
+static float draft_snap_pixel(float value);
+
+static void layout_label_draw_faded(layout_label_t *label){
+    draft_text_t *text=&label->text;
+    layout_align((sublayout_t *)text);
+    float scale=sdlgui_get_scale();
+    int width=(int)SDL_floorf(label->l.width*scale);
+    if(width<=0){
+        return;
+    }
+
+    /* 超宽时即使来源标签靠右对齐也保留开头。按物理像素切分尾部，
+     * 直接调制文字透明度，避免用底色覆盖或在高分屏产生接缝。 */
+    int fade=SDL_min(width,(int)SDL_ceilf(24.0f*scale));
+    int solid=width-fade;
+    float left=draft_snap_pixel(label->l.x);
+    SDL_FRect src={.x=0,.y=text->cache_top,.w=solid,.h=text->height*scale};
+    SDL_FRect dst={.x=left,.y=draft_snap_pixel(text->y),.w=solid/scale,.h=text->height};
+    if(solid>0){
+        SDL_RenderTexture(renderer,text->cache,&src,&dst);
+    }
+    src.w=1.0f;
+    dst.w=1.0f/scale;
+    for(int i=0;i<fade;i++){
+        src.x=solid+i;
+        dst.x=left+src.x/scale;
+        SDL_SetTextureAlphaMod(text->cache,(Uint8)(255*(fade-i-1)/fade));
+        SDL_RenderTexture(renderer,text->cache,&src,&dst);
+    }
+    SDL_SetTextureAlphaMod(text->cache,255);
+}
+
 void layout_label_draw(void *p){
     layout_label_t *label=p;
     if(label==NULL||renderer==NULL){
@@ -481,7 +515,11 @@ void layout_label_draw(void *p){
     if(!label->text.can_change&&label->text.cache==NULL){
         draft_text_rebuild_cache(&label->text);
     }
-    draft_draw_text(&label->text);
+    if(label->fade_end&&label->text.cache!=NULL&&label->text.width>label->l.width){
+        layout_label_draw_faded(label);
+    }else{
+        draft_draw_text(&label->text);
+    }
 }
 
 static void layout_label_clear(void *p){

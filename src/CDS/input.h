@@ -93,8 +93,13 @@ void add_history(const char *line);
 #include <unistd.h>
 #include <string.h>
 #include <errno.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <io.h>
+#else
 #include <termios.h>
 #include <poll.h>
+#endif
 #define __USE_XOPEN
 #include <wchar.h>
 
@@ -217,6 +222,21 @@ void input_set_mode(input_buffer_t *buffer,unsigned umask){
     buffer->no_handle_char=!!(umask&IN_NO_HANDLE_CHAR);
 }
 
+#ifdef _WIN32
+static int set_terminal_echo(int fd,int enable){
+    HANDLE handle=(HANDLE)_get_osfhandle(fd);
+    DWORD mode;
+    if(!GetConsoleMode(handle,&mode)){
+        return 1;
+    }
+    DWORD flags=ENABLE_ECHO_INPUT|ENABLE_LINE_INPUT;
+    return !SetConsoleMode(handle,enable?mode|flags:mode&~flags);
+}
+
+static int input_readable(int fd){
+    return WaitForSingleObject((HANDLE)_get_osfhandle(fd),0)==WAIT_OBJECT_0;
+}
+#else
 /* 单槽保存原始终端设置：换 fd 时重新 tcgetattr，避免把 A 的设置恢复到 B 上 */
 static inline int set_terminal_echo(int fd,int enable){
     static struct termios original_termios;
@@ -256,6 +276,8 @@ static int input_readable(int fd){
     int ret=poll(&pfd,1,0);
     return ret>0&&(pfd.revents&(POLLIN|POLLHUP|POLLERR));
 }
+
+#endif
 
 /* 取一个待处理字节：优先消费 pending，stream 模式无可读数据时返回 1。
    返回 0 拿到字节(*out)、1 流暂停、2 EOF、-1 读错误 */
@@ -590,7 +612,11 @@ static size_t input_char_width(const char *c){
     if(r<0){
         return 0;
     }
+#ifdef _WIN32
+    int w=wc>=0x2E80?2:1;
+#else
     int w=wcwidth(wc);
+#endif
     return w<0?0:(size_t)w;
 }
 

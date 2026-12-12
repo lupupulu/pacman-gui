@@ -260,6 +260,7 @@ void draft_texture_clear(void *l);   // 只释放由图片创建的贴图，用�
 typedef struct {
     layout_t l;
     draft_text_t text;        /* 内部文字，随 label 释放；text.context 是复制的文字 */
+    unsigned fade_end:1;     /* 单行显示，超宽时右端渐隐 */
 }layout_label_t;
 
 /* 在 label 内显示一段会按 w 换行、按 h 裁剪的文字。

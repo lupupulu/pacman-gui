@@ -42,7 +42,9 @@ typedef union SDL_Event SDL_Event;
 /* 主题搜索路径的兜底值。运行时还会自动加入可执行文件/应用包里的 assets 目录、
  * 以及当前平台的用户/系统主题目录；设置 SDLGUI_THEME_PATH 环境变量会完全覆盖。 */
 #ifndef SDLGUI_THEME_PATH
-#if defined(__APPLE__)
+#if defined(_WIN32)
+#define SDLGUI_THEME_PATH "~/AppData/Local/sdlgui"
+#elif defined(__APPLE__)
 #define SDLGUI_THEME_PATH "~/Library/Application Support/sdlgui:/Library/Application Support/sdlgui:/opt/homebrew/share/sdlgui:/usr/local/share/sdlgui"
 #else
 #define SDLGUI_THEME_PATH "/usr/share/sdlgui:~/.local/share/sdlgui:~/.config/sdlgui"

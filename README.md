@@ -55,6 +55,21 @@ brew install sdl3 sdl3_ttf sdl3_image pkgconf python gettext
 
 macOS 不需要 fontconfig；没有 `pkgconf` 时 Makefile 会回退到 Homebrew 前缀下的 include/lib。libalpm 后端只在能读取 `/var/lib/pacman/local` 时启用，Homebrew 后端只在找到 `brew` 时启用。
 
+### Windows x64 界面预览
+
+在 Arch Linux 上使用 MinGW-w64 交叉编译，准备好项目的资源生成工具，以及
+`mingw-w64-gcc`、`mingw-w64-winpthreads`、`noto-fonts`、`curl` 和 `wine`。
+
+```sh
+./tools/build-windows.sh
+wine windows/app/pacman-gui.exe
+```
+
+脚本下载并校验 SDL3、SDL3_image 和 SDL3_ttf 的 MinGW 开发包，解压到
+`windows/x86_64-w64-mingw32/`。运行时请保留整个 `windows/app/` 目录，
+其中包含 DLL、主题、图标和备用字体。Windows 的 `SDLGUI_THEME_PATH` 使用分号分隔路径。
+此版本仅供验证英文界面，未注册软件包后端，启动日志会提示没有可用后端。
+
 ### 构建与运行
 
 ```sh

@@ -102,7 +102,11 @@ static int sdlgui_path_list_add(char **list,const char *entry){
     }
     size_t pos=old_size;
     if(colon){
+#ifdef _WIN32
+        grown[pos++]=';';
+#else
         grown[pos++]=':';
+#endif
     }
     memcpy(grown+pos,entry,entry_size+1);
     *list=grown;

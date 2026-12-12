@@ -25,7 +25,34 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef SDLGUI_FONT_BACKEND_CORETEXT
+#ifdef SDLGUI_FONT_BACKEND_WINDOWS
+#include <SDL3/SDL.h>
+#include <unistd.h>
+
+char *sdlgui_font_lookup(const char *name,int *index){
+    if(index!=NULL){
+        *index=0;
+    }
+    const char *file="segoeui.ttf";
+    if(name!=NULL&&strcmp(name,"monospace")==0){
+        file="consola.ttf";
+    }else if(name!=NULL&&strcmp(name,"serif")==0){
+        file="times.ttf";
+    }
+    const char *dir=getenv("WINDIR");
+    char path[1024];
+    snprintf(path,sizeof(path),"%s/Fonts/%s",dir!=NULL?dir:"C:/Windows",file);
+    if(access(path,R_OK)!=0){
+        /* Wine 的默认前缀可能没有 Windows 系统字体。 */
+        const char *base=SDL_GetBasePath();
+        if(base==NULL){
+            return NULL;
+        }
+        snprintf(path,sizeof(path),"%sassets/NotoSans-Regular.ttf",base);
+    }
+    return access(path,R_OK)==0?strdup(path):NULL;
+}
+#elif defined(SDLGUI_FONT_BACKEND_CORETEXT)
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreText/CoreText.h>

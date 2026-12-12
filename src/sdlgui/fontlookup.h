@@ -29,6 +29,8 @@
  * 也按 fontconfig 的 "family:style=Bold" 语法解析 style。 */
 #if defined(SDLGUI_USE_FONTCONFIG)
 #define SDLGUI_FONT_BACKEND_FONTCONFIG 1
+#elif defined(_WIN32)
+#define SDLGUI_FONT_BACKEND_WINDOWS 1
 #elif defined(SDLGUI_USE_CORETEXT) || defined(__APPLE__)
 #define SDLGUI_FONT_BACKEND_CORETEXT 1
 #else

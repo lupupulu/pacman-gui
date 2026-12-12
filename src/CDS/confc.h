@@ -9,6 +9,7 @@ typedef long ssize_t;
 #endif
 
 #include <stdio.h>
+#include <stdint.h>
 
 /* write() / ssize_t 这套 POSIX 接口在 Windows、BeOS 上没有，用到它的 ini_write_fd
    在这些平台不参与编译。公开段不能含 POSIX 头，所以只能按平台宏判断；
@@ -22,13 +23,13 @@ typedef long ssize_t;
 #endif
 
 /**
- * @brief 在以 ':' 分隔的 path 中查找可读的 target。
+ * @brief 在以 ':'（Windows 为 ';'）分隔的 path 中查找可读的 target。
  *
  * 每个路径项支持 ~、~用户名、$VAR_NAME 和 ${VAR} 展开；命中条件只是对当前
  * 用户可读（access(...,R_OK)），不判断文件类型；要按类型/权限筛选请用
  * confc_ex_find_path。
  *
- * @param[in] path   ':' 分隔的目录列表
+ * @param[in] path   ':' 分隔的目录列表（Windows 用 ';'）
  * @param[in] target 要查找的文件名；含 '/' 时按路径本身判断，不搜索 path
  * @return malloc 出来的完整路径，由调用者 free；找不到返回 NULL
  */
@@ -37,7 +38,7 @@ char *confc_find_path(const char *path,const char *target);
 /**
  * @brief 同 confc_find_path，另外可以按文件类型筛选，并报告命中的是 path 里的哪一项。
  *
- * @param[in]  path   ':' 分隔的目录列表
+ * @param[in]  path   ':' 分隔的目录列表（Windows 用 ';'）
  * @param[in]  target 要查找的文件名
  * @param[out] start  命中时指向 path 中那个路径项的起点；未命中、target 本身
  *                    是绝对路径时为 NULL；可以传 NULL
@@ -263,9 +264,9 @@ char *confc_take_string(confc_type_t *tp);
 
 typedef struct {
     confc_type_t tp;
-    long v;
+    int64_t v;
 }confc_integer_t;
-long confc_take_integer(confc_type_t *tp);
+int64_t confc_take_integer(confc_type_t *tp);
 
 typedef struct {
     confc_type_t tp;
@@ -469,7 +470,9 @@ size_t json_cache_trim(json_cache_t *cache);
 #include <unistd.h>
 #include <errno.h>
 #include <fcntl.h>
+#ifndef _WIN32
 #include <pwd.h>
+#endif
 #include <limits.h>
 #include <math.h>
 #include <time.h>
@@ -684,7 +687,7 @@ char *confc_take_string(confc_type_t *tp){
     return ((confc_string_t *)tp)->str;
 }
 
-long confc_take_integer(confc_type_t *tp){
+int64_t confc_take_integer(confc_type_t *tp){
     if(tp==NULL||*tp!=CONFC_INTEGER){
         return 0;
     }
@@ -938,6 +941,11 @@ static int confc_append_range(da_str *dst,const char *begin,const char *end){
 )
 
 static const char *confc_lookup_home(const char *user,const char *user_end,da_str *name,int *failed){
+#ifdef _WIN32
+    (void)name;
+    (void)failed;
+    return user_end==user?getenv("USERPROFILE"):NULL;
+#else
     if(user_end==user){
         const char *home=getenv("HOME");
         if(home==NULL||home[0]=='\0'){
@@ -955,6 +963,7 @@ static const char *confc_lookup_home(const char *user,const char *user_end,da_st
     }
     struct passwd *pw=getpwnam(name->arr);
     return pw?pw->pw_dir:NULL;
+#endif
 }
 
 static const char *confc_parse_path_variable(const char *pos,const char *end,const char **var,size_t *var_size){
@@ -1036,7 +1045,12 @@ char *confc_ex_find_path(const char *path,const char *target,char **start,int ty
     }
 
     /* target 带 '/' 时本身就是一个路径，不搜索 path */
-    if(target[0]=='/'){
+    int absolute=target[0]=='/';
+#ifdef _WIN32
+    absolute=absolute||target[0]=='\\'||
+        (target[1]==':'&&(target[2]=='/'||target[2]=='\\'));
+#endif
+    if(absolute){
         if(access(target,R_OK)!=0){
             return NULL;
         }
@@ -1069,7 +1083,12 @@ char *confc_ex_find_path(const char *path,const char *target,char **start,int ty
 
     while(ret==NULL&&!failed){
         const char *end=entry;
-        while(*end!='\0'&&*end!=':'){
+#ifdef _WIN32
+        const char separator=';';
+#else
+        const char separator=':';
+#endif
+        while(*end!='\0'&&*end!=separator){
             end++;
         }
 
@@ -1361,7 +1380,7 @@ static size_t confc_int_suffix(const char *str,size_t used){
     return used;
 }
 
-static long confc_parse_toml_int(const char *str,size_t *used,int *complete){
+static int64_t confc_parse_toml_int(const char *str,size_t *used,int *complete){
     const char *p=str;
     int neg=0;
     if(*p=='+'||*p=='-'){
@@ -1381,7 +1400,7 @@ static long confc_parse_toml_int(const char *str,size_t *used,int *complete){
         p+=2;
     }
 
-    unsigned long acc=0;
+    uint64_t acc=0;
     size_t digits=0;
     int overflow=0;
     int underscore=0;
@@ -1408,31 +1427,31 @@ static long confc_parse_toml_int(const char *str,size_t *used,int *complete){
             break;
         }
         underscore=0;
-        if(acc>(~0UL-(unsigned long)d)/(unsigned long)base){
+        if(acc>(UINT64_MAX-(uint64_t)d)/(uint64_t)base){
             overflow=1;
         }
-        acc=acc*(unsigned long)base+(unsigned long)d;
+        acc=acc*(uint64_t)base+(uint64_t)d;
         digits++;
         p++;
     }
 
-    long value=0;
+    int64_t value=0;
     if(digits>0&&!underscore){
         *used=(size_t)(p-str);
         *complete=1;
         if(neg){
-            if(overflow||acc>((unsigned long)LONG_MAX)+1UL){
+            if(overflow||acc>((uint64_t)INT64_MAX)+1UL){
                 *complete=0;
-                value=LONG_MIN;
+                value=INT64_MIN;
             }else{
-                value=(long)(0-acc);
+                value=(int64_t)(0-acc);
             }
         }else{
-            if(overflow||acc>(unsigned long)LONG_MAX){
+            if(overflow||acc>(uint64_t)INT64_MAX){
                 *complete=0;
-                value=LONG_MAX;
+                value=INT64_MAX;
             }else{
-                value=(long)acc;
+                value=(int64_t)acc;
             }
         }
     }
@@ -1470,7 +1489,13 @@ long confc_ex_str_to_int(const char *str,size_t *n,int *error,int strict){
             }
         }
     }else{
-        value=confc_parse_toml_int(str,&used,&complete);
+        int64_t parsed=confc_parse_toml_int(str,&used,&complete);
+        if(parsed>LONG_MAX||parsed<LONG_MIN){
+            complete=0;
+            value=parsed>0?LONG_MAX:LONG_MIN;
+        }else{
+            value=(long)parsed;
+        }
     }
 
     if(n!=NULL){
@@ -2591,8 +2616,10 @@ static confc_type_t *toml_parse_value(const char *file,size_t *i){
     int err=0;
 
     /* 整数 */
-    long iv=confc_ex_str_to_int(&file[i],&n,&err,1);
-    if(err!=2&&n>0&&toml_value_end(file[i+n])){
+    /* Windows 的 long 只有 32 位，RGBA 整数也可能超过 LONG_MAX。 */
+    int complete=0;
+    int64_t iv=confc_parse_toml_int(&file[i],&n,&complete);
+    if(complete&&n>0&&toml_value_end(file[i+n])){
         confc_integer_t *it;
         CONFC_MALLOC(it,sizeof(confc_integer_t),return NULL);
         it->tp=CONFC_INTEGER;
@@ -5092,7 +5119,7 @@ static void confc_toml_value(confc_out_t *out,confc_type_t *v){
         confc_write_string(out,((confc_string_t *)v)->str,CONFC_QUOTE_TOML);
         break;
     case CONFC_INTEGER:
-        confc_out_fmt(out,"%ld",((confc_integer_t *)v)->v);
+        confc_out_fmt(out,"%lld",(long long)((confc_integer_t *)v)->v);
         break;
     case CONFC_FLOAT:
         confc_write_float(out,((confc_float_t *)v)->v,0);
@@ -5206,7 +5233,7 @@ static void confc_yaml_inline(confc_out_t *out,confc_type_t *v){
         confc_write_string(out,((confc_string_t *)v)->str,CONFC_QUOTE_YAML);
         break;
     case CONFC_INTEGER:
-        confc_out_fmt(out,"%ld",((confc_integer_t *)v)->v);
+        confc_out_fmt(out,"%lld",(long long)((confc_integer_t *)v)->v);
         break;
     case CONFC_FLOAT:
         confc_write_float(out,((confc_float_t *)v)->v,1);
@@ -5361,7 +5388,7 @@ static void confc_json_value(confc_out_t *out,confc_type_t *v){
         confc_write_string(out,((confc_string_t *)v)->str,CONFC_QUOTE_JSON);
         break;
     case CONFC_INTEGER:
-        confc_out_fmt(out,"%ld",((confc_integer_t *)v)->v);
+        confc_out_fmt(out,"%lld",(long long)((confc_integer_t *)v)->v);
         break;
     case CONFC_FLOAT:
         confc_write_float(out,((confc_float_t *)v)->v,0);

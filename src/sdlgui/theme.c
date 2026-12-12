@@ -331,8 +331,8 @@ static int theme_read_color(confc_type_t *node,unsigned *out){
     if(node==NULL||*node!=CONFC_INTEGER){
         return 0;
     }
-    long value=confc_take_integer(node);
-    if(value<0||(unsigned long)value>0xFFFFFFFFUL){
+    int64_t value=confc_take_integer(node);
+    if(value<0||value>UINT32_MAX){
         return 0;
     }
     *out=(unsigned)value;
