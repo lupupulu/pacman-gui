@@ -8,6 +8,7 @@
 - C99 编译器（gcc / clang）
 - SDL3 + SDL3_ttf + SDL3_image 开发包
 - make
+- git（首次构建时克隆 CDS v0.4.0）
 - Python 3.9+（构建时运行 `tools/ttf_to_c.py`，把字体嵌成 C）
 - 字体解析：macOS 用系统 CoreText；Linux 用 fontconfig
 - gettext（可选，仅用于本地化）
@@ -47,6 +48,9 @@ make OPT=-O2 LTO=1
 make OPT=-Os LTO=1
 make OPT=-O3 LTO=1
 ```
+
+首次构建会通过 `git` 把 CDS `v0.4.0` 克隆到 `src/CDS/`，需要网络；
+如果当前提交已经是 `v0.4.0`，`prepare-cds` 会跳过拉取。
 
 `make` 在 macOS 上没有装 pkg-config 也能工作：Makefile 会退回
 `$(brew --prefix)` 下的 `include/` 和 `lib/`；装了 pkg-config 则自动使用
@@ -168,8 +172,9 @@ src/sdlgui/
   theme.c/.h        主题、配色、字体缓存与 TOML 配置
   fontlookup.c/.h   字体族名 -> 字体文件（macOS CoreText / Linux fontconfig）
   sdlgui_i18n.h     本地化入口
-src/CDS/       单头文件配置/TOML 解析库
+src/CDS/       构建时克隆的 CDS v0.4.0（不纳入本仓库）
 src/CDS/cds.c  CDS 的唯一实现单元（DARRAY_/CONFC_/INPUT_IMPLEMENTATION）
+tools/prepare_cds.sh  克隆、校验并切换 CDS 标签
 packaging/macos/Info.plist   macOS 应用包信息
 build/pacman_pixel_font.c    构建时生成的嵌入字体源（已被 .gitignore 忽略）
 build/lost_icon.c            构建时生成的内置 lost 图标源（已被 .gitignore 忽略）
@@ -189,8 +194,9 @@ assets/        主题、字体、图标
 build/         构建产物（已被 .gitignore 忽略）
 ```
 
-`Makefile` 用 `$(wildcard src/*.c src/*/*.c)` 收集源文件，之后再拆出 `ui.c`、
-`backend.c` 之类的模块时不用改构建规则。
+`Makefile` 用 `$(wildcard src/*.c src/*/*.c)` 收集普通源文件，并显式加入
+`src/CDS/cds.c`。所有对象都依赖 `prepare-cds`：首次构建会先克隆 CDS 并切换到
+`v0.4.0`；当前提交已经是 `v0.4.0` 时跳过拉取。
 
 ## 代码要点
 

@@ -1,15 +1,15 @@
 # pacman-gui 简体中文翻译
-# Copyright (C) 2026 Zhang Cw and pacman-gui contributors
+# Copyright (C) 2026 Zhang Cw
 # This file is distributed under the same license as the pacman-gui package.
 #
 # 只有界面文字在这里翻译；日志和错误消息保持英文 msgid，方便对照源码排查。
 # 非内置主题（加载了 config.toml）才会启用 gettext，内建主题保持英文。
 msgid ""
 msgstr ""
-"Project-Id-Version: pacman-gui 0.0.1\n"
+"Project-Id-Version: pacman-gui 0.0.2\n"
 "Report-Msgid-Bugs-To: \n"
-"PO-Revision-Date: 2026-11-29 21:30+0800\n"
-"Last-Translator: pacman-gui contributors\n"
+"PO-Revision-Date: 2026-12-12 22:20+0800\n"
+"Last-Translator: Zhang Cw\n"
 "Language-Team: Chinese (Simplified)\n"
 "Language: zh_CN\n"
 "MIME-Version: 1.0\n"

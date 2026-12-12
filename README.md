@@ -1,6 +1,6 @@
 # pacman-gui
 
-pacman-gui 是一个使用 C99 和 SDL3 编写的 Arch Linux 包管理器图形界面，当前版本 **v0.0.1**。
+pacman-gui 是一个使用 C99 和 SDL3 编写的 Arch Linux 包管理器图形界面，当前版本 **v0.0.2**。
 
 ## 功能
 
@@ -43,16 +43,16 @@ pacman-gui 是一个使用 C99 和 SDL3 编写的 Arch Linux 包管理器图形�
 Arch Linux：
 
 ```sh
-sudo pacman -S --needed base-devel sdl3 sdl3_ttf sdl3_image fontconfig pacman pkgconf python
+sudo pacman -S --needed base-devel git sdl3 sdl3_ttf sdl3_image fontconfig pacman pkgconf python
 ```
 
-可选：`gettext`（本地化）、`git`（获取源码）、`yay`/`paru`/`pikaur`
+可选：`gettext`（本地化）、`yay`/`paru`/`pikaur`
 （AUR 搜索和操作）。
 
 macOS：
 
 ```sh
-brew install sdl3 sdl3_ttf sdl3_image pkgconf python gettext
+brew install git sdl3 sdl3_ttf sdl3_image pkgconf python gettext
 ```
 
 macOS 不需要 fontconfig；没有 `pkgconf` 时 Makefile 会回退到 Homebrew 前缀下的 include/lib。libalpm 后端只在能读取 `/var/lib/pacman/local` 时启用，Homebrew 后端只在找到 `brew` 时启用。
@@ -81,6 +81,10 @@ make
 ./build/pacman-gui
 ```
 
+首次 `make` 会用 `git` 从 <https://github.com/lupupulu/CDS.git> 克隆 CDS
+`v0.4.0` 到 `src/CDS/`，因此需要网络。之后如果当前提交已经是 `v0.4.0`，
+构建不会重复拉取。
+
 常用命令：
 
 ```sh
@@ -104,7 +108,7 @@ pacman-gui 使用 **GNU Lesser General Public License, version 3 or later**（`L
 
 - 完整许可证文本：[LICENSE](LICENSE)
 - `src/` 下原创源文件带有 `SPDX-License-Identifier: LGPL-3.0-or-later` 声明。
-- `src/CDS/` 是第三方组件，按其自带的 [LICENSE](src/CDS/LICENSE) 授权，不适用本项目的 LGPL 声明。
+- `src/CDS/` 是构建时从上游克隆的第三方组件，按其自带的 [LICENSE](src/CDS/LICENSE) 授权，不适用本项目的 LGPL 声明。
 - 除非另有说明，提交到本项目的贡献默认按 `LGPL-3.0-or-later` 授权。
 
 ## 贡献

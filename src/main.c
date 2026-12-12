@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 Zhang Cw and pacman-gui contributors
+ * Copyright (C) 2026 Zhang Cw
  *
  * This file is part of pacman-gui.
  *
@@ -54,7 +54,7 @@ int main(int argc,char *argv[]){
     (void)argv;
 
     /* 应用名/版本/标识符；macOS 的菜单栏和包信息会用到 */
-    SDL_SetAppMetadata(WINDOW_TITLE,"0.0.1","io.github.lupupulu.pacman-gui");
+    SDL_SetAppMetadata(WINDOW_TITLE,"0.0.2","io.github.lupupulu.pacman-gui");
 
     /* 包管理器先于 SDL 和窗口初始化；这里只打开后端，不枚举软件包。
      * 枚举放到 init_ui() 之后的后台线程，避免阻塞窗口出现。 */

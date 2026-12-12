@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 Zhang Cw and pacman-gui contributors
+ * Copyright (C) 2026 Zhang Cw
  *
  * This file is part of pacman-gui.
  *

@@ -1,5 +1,5 @@
 #!/bin/sh
-# 准备 CDS 依赖：缺失时克隆，已有仓库时拉取，最后切换到指定标签。
+# 准备 CDS 依赖：缺失时克隆；已有仓库仅在未处于目标标签时拉取。
 set -eu
 
 if [ "$#" -ne 3 ]; then
@@ -15,6 +15,12 @@ if [ ! -e "$CDS_DIR" ]; then
     mkdir -p "$(dirname "$CDS_DIR")"
     git clone "$CDS_REPO" "$CDS_DIR"
 elif [ -e "$CDS_DIR/.git" ]; then
+    head_commit=$(git -C "$CDS_DIR" rev-parse HEAD)
+    tag_commit=$(git -C "$CDS_DIR" rev-parse --verify --quiet "refs/tags/${CDS_TAG}^{commit}" || true)
+    if [ "$head_commit" = "$tag_commit" ] && [ -f "$CDS_DIR/cds.c" ]; then
+        echo "CDS 已在 ${CDS_TAG}，跳过拉取"
+        exit 0
+    fi
     git -C "$CDS_DIR" fetch --tags "$CDS_REPO"
 elif [ -d "$CDS_DIR" ] && [ -z "$(ls -A "$CDS_DIR")" ]; then
     git clone "$CDS_REPO" "$CDS_DIR"
