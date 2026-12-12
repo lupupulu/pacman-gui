@@ -2707,3 +2707,84 @@ fail:
     layout_delete(&cb->l);
     return NULL;
 }
+
+/* ---- 单页滑入与返回 ---- */
+
+static void tab_animation(void *p,Uint64 elapsed){
+    widget_tab_t *tab=p;
+    layout_t *l=&tab->l.l;
+    layout_t *parent=(layout_t *)l->parent;
+    float step=tab->duration?(float)elapsed/(float)tab->duration:1.0f;
+    tab->progress=SDL_clamp(tab->from+(tab->opening?step:-step),0.0f,1.0f);
+    if(tab->progress!=(float)tab->opening){
+        return;
+    }
+    layout_set_animation(l,NULL);
+    if(tab->opening){
+        parent->enable=0;
+        l->active=1;
+    }else{
+        l->enable=0;
+        layout_set_overlay(parent,NULL);
+        l->delete_pending=tab->delete_on_close;
+    }
+}
+
+static void tab_update(void *p){
+    widget_tab_t *tab=p;
+    layout_t *l=&tab->l.l;
+    layout_update(l);
+    float t=tab->progress;
+    l->x=l->parent->x+l->width*(1.0f-t*t*(3.0f-2.0f*t));
+    tab->l.color=theme_get_color("color.1");
+}
+
+widget_tab_t *widget_tab_create(void *parent){
+    layout_t *host=parent?parent:layout_root_get_layout();
+    widget_tab_t *tab=layout_create(
+        sizeof(*tab),host,host->width,host->height,layout_rect_draw,tab_update,NULL,NULL,
+        ALIGN_POS(ALIGN_FREE,ALIGN_START,0,0),ALIGN_SIZE_FILL
+    );
+    if(tab){
+        tab->l.l.enable=0;
+        tab->l.l.active=0;
+        tab->l.l.draw_last=1;
+        tab->duration=theme_get_time("tab.animation_time");
+    }
+    return tab;
+}
+
+void widget_tab_enable(widget_tab_t *tab){
+    if(!tab||!tab->l.l.parent||tab->opening){
+        return;
+    }
+    layout_t *l=&tab->l.l;
+    layout_t *parent=(layout_t *)l->parent;
+    if(!layout_set_overlay(parent,l)){
+        return;
+    }
+    layout_input_blur();
+    l->delete_pending=0;
+    l->enable=1;
+    l->active=0;
+    tab->opening=1;
+    tab->from=tab->progress;
+    layout_set_animation(l,tab_animation);
+    tab_update(tab);
+}
+
+void widget_tab_disable(widget_tab_t *tab){
+    if(!tab||!tab->opening||!tab->l.l.parent){
+        return;
+    }
+    layout_t *l=&tab->l.l;
+    layout_t *parent=(layout_t *)l->parent;
+    /* 先露出原页面，待覆盖层完全移出后再交还鼠标。 */
+    parent->enable=1;
+    l->active=0;
+    tab->opening=0;
+    tab->from=tab->progress;
+    layout_input_blur();
+    layout_set_animation(l,tab_animation);
+    tab_update(tab);
+}

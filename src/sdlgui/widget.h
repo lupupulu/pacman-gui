@@ -344,4 +344,18 @@ typedef struct {
 /* 复制文字并挂接到根布局。返回的指针仅在消息到期前有效。 */
 widget_message_t *widget_message_create(const char *text);
 
+/* 创建时隐藏。默认关闭后可复用，临时页面可设置 delete_on_close。 */
+typedef struct {
+    layout_rect_t l;
+    float progress;
+    float from;
+    Uint64 duration;
+    unsigned opening:1;
+    unsigned delete_on_close:1;
+}widget_tab_t;
+
+widget_tab_t *widget_tab_create(void *parent);
+void widget_tab_enable(widget_tab_t *tab);
+void widget_tab_disable(widget_tab_t *tab);
+
 #endif

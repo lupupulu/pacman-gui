@@ -164,3 +164,69 @@ msgstr "%s 安装失败"
 #, c-format
 msgid "Could not start installation of %s"
 msgstr "无法开始安装 %s"
+
+msgid "Loading package information…"
+msgstr "正在加载软件包信息…"
+
+msgid "Version"
+msgstr "版本"
+
+msgid "Architecture"
+msgstr "架构"
+
+msgid "Repository"
+msgstr "软件仓库"
+
+msgid "Foreign"
+msgstr "外部软件包"
+
+msgid "Description"
+msgstr "描述"
+
+msgid "Upstream URL"
+msgstr "上游网址"
+
+msgid "Licenses"
+msgstr "许可证"
+
+msgid "Groups"
+msgstr "软件包组"
+
+msgid "Provides"
+msgstr "提供"
+
+msgid "Download Size"
+msgstr "下载大小"
+
+msgid "Installed Size"
+msgstr "安装后大小"
+
+msgid "Packager"
+msgstr "打包者"
+
+msgid "Build Date"
+msgstr "构建日期"
+
+msgid "Install Date"
+msgstr "安装日期"
+
+msgid "Optional Dependencies"
+msgstr "可选依赖"
+
+msgid "Required By"
+msgstr "被以下软件包依赖"
+
+msgid "Conflicts With"
+msgstr "冲突"
+
+msgid "Replaces"
+msgstr "替代"
+
+msgid "Additional package information unavailable"
+msgstr "暂无更多软件包信息"
+
+msgid "Installed files"
+msgstr "已安装文件"
+
+msgid "Show more files"
+msgstr "显示更多文件"

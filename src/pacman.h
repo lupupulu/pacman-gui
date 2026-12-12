@@ -117,6 +117,9 @@ struct pacman_t {
     int (*install_package)(package_t *pkg);
     int (*update_package)(package_t *pkg);
     int (*uninstall_package)(package_t *pkg);
+
+    /* 返回由详情页接管的孤儿布局，不能借用可能被刷新释放的 pkg。 */
+    layout_t *(*create_description)(package_t *pkg);
 };
 
 void pacman_register(pacman_t *m);

@@ -144,6 +144,7 @@ static const theme_number_rule_t theme_number_rules[]={
     {.key="checkbox.animation_time",.legacy_key=NULL,.fallback=180.0,.kind=THEME_TIME},
     {.key="selector.item_width",.legacy_key="selector_item_width",.fallback=80.0,.kind=THEME_SIZE},
     {.key="selector.rrect",.legacy_key=NULL,.fallback=5.0,.kind=THEME_RADIUS},
+    {.key="tab.animation_time",.legacy_key=NULL,.fallback=240.0,.kind=THEME_TIME},
     {.key="sidebar.width",.legacy_key=NULL,.fallback=192.0,.kind=THEME_SIZE},
     {.key="sidebar.animation_time",.legacy_key=NULL,.fallback=180.0,.kind=THEME_TIME},
     {.key="message.max_width_offset",.legacy_key=NULL,.fallback=0.9,.kind=THEME_SIZE},

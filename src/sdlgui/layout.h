@@ -120,6 +120,14 @@ struct layout_t{
     unsigned need_free:1; // 是否需要free释放
     unsigned draw_last:1; // 是否延后到同级之后再绘制（悬浮控件覆盖内容用）
 
+    unsigned children_when_disabled:1; /* 禁用自身时仍更新、绘制和派发子节点 */
+    unsigned children_when_inactive:1; /* 自身不响应鼠标时仍向子节点派发 */
+    unsigned delete_pending:1; /* 等更新回调返回再从普通子布局数组中移除 */
+    unsigned saved_active:1;
+    unsigned saved_enable:1;
+    unsigned saved_disabled_children:1;
+    unsigned saved_inactive_children:1;
+    layout_t *overlay; /* 接管输入的直接子布局，父布局禁用时只遍历它 */
     layout_t **sons;  // 依赖此布局的子布局
     size_t son_size;
 
@@ -137,6 +145,8 @@ void layout_delete(layout_t *l);
 
 int layout_attach(layout_t *child,layout_t *parent);
 void layout_detach(layout_t *child);
+/* 设置接管输入的直接子节点，传 NULL 恢复原有遍历状态。 */
+int layout_set_overlay(layout_t *parent,layout_t *child);
 
 void layout_update_sons(sublayout_t *l);   /* 调用子布局的 update，并递归更新子布局的子树 */
 void layout_update(void *l); /* 更新对齐并推进本布局的动画 */

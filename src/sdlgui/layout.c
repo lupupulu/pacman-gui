@@ -37,6 +37,16 @@
 #include "input.h"
 #include "CDS/darray.h"
 
+static void layout_align(sublayout_t *l);
+
+static int layout_traversable(const layout_t *l){
+    return l->enable||l->children_when_disabled;
+}
+
+static int layout_mouse_traversable(const layout_t *l){
+    return layout_traversable(l)&&(l->active||l->children_when_inactive);
+}
+
 static void draft_text_init(draft_text_t *d,align_pos_t align_pos,align_size_t align_size,
     TTF_Font *font,char *context,float wl,float hl,unsigned color);
 
@@ -145,14 +155,14 @@ static void layout_sublayout_draw(sublayout_t *sl){
         return;
     }
     layout_t *l=(layout_t *)sl;
-    if(!l->enable){
+    if(!layout_traversable(l)){
         return;
     }
 
     SDL_Rect old;
     int had_clip=0;
     int visible=layout_clip_begin(l->x,l->y,l->width,l->height,&old,&had_clip);
-    if(visible&&sl->draw){
+    if(visible&&l->enable&&sl->draw){
         sl->draw(sl);
     }
 
@@ -160,7 +170,7 @@ static void layout_sublayout_draw(sublayout_t *sl){
     for(unsigned pass=0;pass<2;pass++){
         for(size_t i=0;i<l->son_size;i++){
             layout_t *child=l->sons[i];
-            if(child==NULL||child->draw_last!=pass){
+            if(child==NULL||child->draw_last!=pass||(!l->enable&&l->overlay&&child!=l->overlay)){
                 continue;
             }
             if(layout_aligned_outside((sublayout_t *)child)){
@@ -243,11 +253,42 @@ void *layout_create(size_t siz,layout_t *parent,float w,float h,layout_draw_func
 }
 
 /* 从旧 parent 的 sons 中摘下，不释放布局本身 */
+int layout_set_overlay(layout_t *parent,layout_t *child){
+    if(!parent||(child&&child->parent!=(sublayout_t *)parent)){
+        return 0;
+    }
+    if(parent->overlay==child){
+        return 1;
+    }
+    if(child){
+        if(parent->overlay){
+            return 0;
+        }
+        parent->saved_active=parent->active;
+        parent->saved_enable=parent->enable;
+        parent->saved_disabled_children=parent->children_when_disabled;
+        parent->saved_inactive_children=parent->children_when_inactive;
+        parent->children_when_disabled=1;
+        parent->children_when_inactive=1;
+        parent->active=0;
+    }else{
+        parent->active=parent->saved_active;
+        parent->enable=parent->saved_enable;
+        parent->children_when_disabled=parent->saved_disabled_children;
+        parent->children_when_inactive=parent->saved_inactive_children;
+    }
+    parent->overlay=child;
+    return 1;
+}
+
 void layout_detach(layout_t *child){
     if(child==NULL||child->parent==NULL){
         return;
     }
     layout_t *parent=(layout_t *)child->parent;
+    if(parent->overlay==child){
+        layout_set_overlay(parent,NULL);
+    }
     for(size_t i=0;i<parent->son_size;i++){
         if(parent->sons[i]==child){
             memmove(&parent->sons[i],&parent->sons[i+1],
@@ -301,16 +342,28 @@ void layout_delete(layout_t *l){
 void layout_update_sons(sublayout_t *sl){
     layout_t *l=(layout_t *)sl;
 
+    if(!layout_traversable(l)){
+        return;
+    }
     /* 更新回调可能新增根消息，使父布局的 sons 数组重新分配。 */
     for(size_t i=0;i<l->son_size;i++){
         layout_t *son=l->sons[i];
-        if(!son->enable){
+        if(!son->delete_pending&&(!layout_traversable(son)||(!l->enable&&l->overlay&&son!=l->overlay))){
             continue;
         }
-        if(son->update){
+        if(!son->enable){
+            /* 被覆盖的父布局仍须随窗口调整边界。 */
+            layout_align((sublayout_t *)son);
+        }else if(son->update){
             son->update(son);
         }else if(son->animation!=NULL){
             layout_update(son);
+        }
+        if(son->delete_pending){
+            layout_detach(son);
+            layout_delete(son);
+            i--;
+            continue;
         }
         if(l->x<layout_root_width()*2&&l->y<layout_root_height()*2&&l->x+l->width>-layout_root_width()*2&&l->y+l->height>-layout_root_height()*2){
             layout_update_sons((sublayout_t *)son);
@@ -333,7 +386,7 @@ static int layout_contains_mouse(const layout_t *l){
  * - 离开时左键仍按住：继续跟踪，直到松开；避免拖拽状态卡住
  * 其余情况不发送更新。 */
 static void layout_mouse_dispatch(layout_t *son,int within_clip){
-    if(son==NULL||!son->enable||!son->active){
+    if(son==NULL||!layout_mouse_traversable(son)){
         return;
     }
 
@@ -346,7 +399,7 @@ static void layout_mouse_dispatch(layout_t *son,int within_clip){
     int visit=inside||was_inside||tracking;
     for(size_t i=0;i<son->son_size;i++){
         layout_t *child=son->sons[i];
-        if(child==NULL){
+        if(child==NULL||(son->overlay&&child!=son->overlay)){
             continue;
         }
         int outside=layout_aligned_outside((sublayout_t *)child);
@@ -357,7 +410,7 @@ static void layout_mouse_dispatch(layout_t *son,int within_clip){
     if(!visit){
         return;
     }
-    if(son->mouse){
+    if(son->enable&&son->active&&!son->overlay&&son->mouse){
         son->mouse(son);
     }
 
@@ -376,12 +429,17 @@ void layout_mouse(void *p){
         return;
     }
 
+    if(!layout_mouse_traversable(l)){
+        return;
+    }
     if(l==&root){
         layout_input_root_mouse();
     }
 
     for(size_t i=0;i<l->son_size;i++){
-        layout_mouse_dispatch(l->sons[i],1);
+        if(!l->overlay||l->sons[i]==l->overlay){
+            layout_mouse_dispatch(l->sons[i],1);
+        }
     }
 }
 
@@ -2492,7 +2550,9 @@ static void layout_list_begin(layout_list_t *l){
             layout_list_set_next_align(l,item);
         }
 
-        if(item->update!=NULL){
+        if(!item->enable){
+            layout_align((sublayout_t *)item);
+        }else if(item->update!=NULL){
             item->update(item);
         }else{
             layout_update(item);
@@ -2686,7 +2746,7 @@ static void layout_tab_position_children(layout_tab_t *tab){
 
     for(size_t i=0;i<content->son_size;i++){
         layout_t *item=content->sons[i];
-        if(item==NULL||!item->enable){
+        if(item==NULL||!layout_traversable(item)){
             continue;
         }
         /* 先补偿 align 0 的自定义坐标，再让子布局自己 update，
@@ -2697,7 +2757,9 @@ static void layout_tab_position_children(layout_tab_t *tab){
         if(item->align_pos.vertical==ALIGN_FREE){
             item->y+=dy;
         }
-        if(item->update!=NULL){
+        if(!item->enable){
+            layout_align((sublayout_t *)item);
+        }else if(item->update!=NULL){
             item->update(item);
         }else{
             layout_update(item);
@@ -2712,7 +2774,7 @@ static float layout_tab_content_bottom(layout_tab_t *tab){
     layout_t *content=&tab->to_draw;
     for(size_t i=0;i<content->son_size;i++){
         layout_t *item=content->sons[i];
-        if(item==NULL||!item->enable){
+        if(item==NULL||!layout_traversable(item)){
             continue;
         }
         float item_bottom=item->y+item->height-content->y;
@@ -2847,7 +2909,7 @@ void layout_tab_mouse(void *p){
     layout_t *content=&tab->to_draw;
     for(size_t i=0;i<content->son_size;i++){
         layout_t *item=content->sons[i];
-        if(item==NULL||!item->enable){
+        if(item==NULL||!layout_traversable(item)){
             continue;
         }
         /* 完全在视口外的子布局不参与鼠标命中/悬停。 */

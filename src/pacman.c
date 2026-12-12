@@ -1220,6 +1220,67 @@ static void package_remove_click(int status,void *data){
     }
 }
 
+static void package_back(int status,void *data){
+    if(status==BUTTON_STATUS_TRIGGER){
+        widget_tab_disable(data);
+    }
+}
+
+static void package_open(int status,void *data){
+    layout_package_t *card=data;
+    package_t *pkg=card->package;
+    card->rect.color=theme_get_color(status==BUTTON_STATUS_HOVER?"button.highlight":"color.1");
+    if(status!=BUTTON_STATUS_TRIGGER||!pkg||!pkg->from||!pkg->from->create_description){
+        return;
+    }
+    /* 列表只临时挂接可见卡片，详情页由窗口的顶层布局持有。 */
+    layout_t *host=&card->rect.l;
+    while(host->parent&&host->parent!=(sublayout_t *)layout_root_get_layout()){
+        host=(layout_t *)host->parent;
+    }
+    if(host==&card->rect.l){
+        host=layout_root_get_layout();
+    }
+    if(host->overlay){
+        return;
+    }
+    widget_tab_t *tab=widget_tab_create(host);
+    if(!tab){
+        return;
+    }
+    layout_t *page=&tab->l.l;
+    layout_t *body=pkg->from->create_description(pkg);
+    if(!body||!layout_attach(body,page)){
+        if(body){
+            layout_delete(body);
+        }
+        goto fail;
+    }
+    body->align_pos=ALIGN_POS(ALIGN_START,ALIGN_START,0,56);
+    body->align_size=ALIGN_SIZE_OFFSET(0,-56);
+    if(!widget_button_create(page,36,ALIGN_POS(ALIGN_START,ALIGN_START,14,10),
+        ALIGN_SIZE_FIXED,"\\back",package_back,tab)){
+        goto fail;
+    }
+    TTF_Font *font=theme_obtain_font(theme_get_font(TEXT_TITLE),theme_get_text_size(TEXT_TITLE));
+    layout_label_t *title=layout_label_create(
+        page,1,36,ALIGN_POS(ALIGN_START,ALIGN_START,64,10),
+        ALIGN_SIZE(ALIGN_OFFSET,ALIGN_FIXED,-80,0),ALIGN_POS_LEFT,
+        font,pkg->name,theme_get_text_color(TEXT_TITLE)
+    );
+    if(!title){
+        goto fail;
+    }
+    title->fade_end=1;
+    tab->delete_on_close=1;
+    widget_tab_enable(tab);
+    return;
+
+fail:
+    layout_detach(page);
+    layout_delete(page);
+}
+
 layout_rect_t *layout_package_create(package_t *package){
     if(package==NULL){
         return NULL;
@@ -1394,6 +1455,20 @@ layout_rect_t *layout_package_create(package_t *package){
                 card->remove->l.align_pos=ALIGN_POS_FREE;
                 card->remove->l.align_size=ALIGN_SIZE_FIXED;
             }
+        }
+    }
+
+    if(package->from&&package->from->create_description){
+        float reserve=card->primary||card->remove?PACKAGE_PRIMARY_WIDTH+PACKAGE_MARGIN:0;
+        bbox_rrect_t *area=bbox_create_rrect(ALIGN_POS_CENTER,ALIGN_SIZE_FILL,1,1,0);
+        layout_button_t *open=layout_button_create(
+            card,1,1,ALIGN_POS_TOP_LEFT,ALIGN_SIZE_OFFSET(-reserve,0),
+            package_open,card,area,NULL
+        );
+        if(open){
+            open->need_bounce=2;
+        }else{
+            free(area);
         }
     }
 

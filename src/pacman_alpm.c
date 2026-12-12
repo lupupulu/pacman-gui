@@ -31,6 +31,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include "pacman_alpm.h"
+#include "sdlgui_i18n.h"
 #include <alpm.h>
 
 static pacman_t alpm_backend;
@@ -263,7 +264,7 @@ static const char *alpm_aur_helper(void){
 
 /* 运行命令并可选捕获 stdout/stderr；返回退出码，-1 表示 fork/exec 失败。
  * 不经过 shell，包名和关键词都作为独立参数传入。 */
-static int alpm_run(char *const argv[],char **output){
+static int alpm_run_cancelable(char *const argv[],char **output,SDL_AtomicInt *stop){
     if(output!=NULL){
         *output=NULL;
     }
@@ -297,7 +298,7 @@ static int alpm_run(char *const argv[],char **output){
     int cancelled=0;
     for(;;){
         /* 窗口关闭时搜索线程要能打断 pacman/yay，不能一直卡在 read()。 */
-        if(pacman_search_is_cancelled()){
+        if(stop?SDL_GetAtomicInt(stop):pacman_search_is_cancelled()){
             cancelled=1;
             break;
         }
@@ -382,6 +383,10 @@ static int alpm_run(char *const argv[],char **output){
     return -1;
 }
 
+static int alpm_run(char *const argv[],char **output){
+    return alpm_run_cancelable(argv,output,NULL);
+}
+
 static int alpm_name_valid(const char *name){
     if(name==NULL||name[0]=='\0'||name[0]=='-'){
         return 0;
@@ -408,10 +413,25 @@ static int alpm_available_has_name(const char *name){
     return 0;
 }
 
+/* 搜索结果中的缩进行也可作为本地数据库没有详情时的摘要。 */
+static char *alpm_search_description(const char *line){
+    if(!line||(*line!=' '&&*line!='\t')){
+        return NULL;
+    }
+    line+=strspn(line," \t");
+    size_t length=strcspn(line,"\r\n");
+    char *copy=malloc(length+1);
+    if(copy){
+        memcpy(copy,line,length);
+        copy[length]='\0';
+    }
+    return copy;
+}
+
 /* 用 AUR helper 的 `-Ss --aur` 搜索。helper 输出每两行一个包：
  *   aur/name version (+votes popularity) [age]
  *       description
- * 只取第一行的名字和版本；已经有同名官方结果时跳过，避免同一张卡片
+ * 已经有同名官方结果时跳过，避免同一张卡片
  * 出现两个来源。 */
 static void alpm_search_aur(const char *keyword){
     if(pacman_search_is_cancelled()){
@@ -489,12 +509,13 @@ static void alpm_search_aur(const char *keyword){
             free(pkg.version);
             continue;
         }
+        pkg.description=alpm_search_description(cursor);
         pkg_available_add(&pkg);
     }
     free(text);
 }
 
-/* 由 pacman 自己输出“仓库/包名 版本”，这里只取包名和版本。 */
+/* 由 pacman 输出“仓库/包名 版本”和下一行的摘要。 */
 static void alpm_search(const char *keyword){
     if(keyword==NULL||keyword[0]=='\0'){
         return;
@@ -570,6 +591,7 @@ static void alpm_search(const char *keyword){
             free(pkg.version);
             continue;
         }
+        pkg.description=alpm_search_description(cursor);
         pkg_available_add(&pkg);
     }
     free(text);
@@ -1080,7 +1102,247 @@ static pacman_t *alpm_self(void){
     return &alpm_backend;
 }
 
+typedef struct {
+    layout_t l;
+    layout_tab_t *scroll;
+    SDL_Thread *thread;
+    SDL_AtomicInt done,stop;
+    int blocks,more;
+    char *name,*version,*description;
+    char *local,*sync,*files;
+    int installed,foreign;
+    float width,scale;
+}alpm_description_t;
+
+static char *description_query(alpm_description_t *page,char *option){
+    const char *tool=alpm_find_tool("pacman");
+    if(!tool||SDL_GetAtomicInt(&page->stop)){
+        return NULL;
+    }
+    char *args[]={"/usr/bin/env","LC_ALL=C",(char *)tool,option,"--color","never","--",page->name,NULL};
+    char *text=NULL;
+    if(alpm_run_cancelable(args,&text,&page->stop)!=0){
+        free(text);
+        return NULL;
+    }
+    return text;
+}
+
+static int SDLCALL description_load(void *p){
+    alpm_description_t *page=p;
+    if(!page->foreign){
+        page->sync=description_query(page,"-Si");
+    }
+    if(page->installed){
+        page->local=description_query(page,"-Qi");
+        page->files=description_query(page,"-Qlq");
+    }
+    SDL_SetAtomicInt(&page->done,1);
+    return 0;
+}
+
+static void description_clear(void *p){
+    alpm_description_t *page=p;
+    if(page->thread){
+        SDL_SetAtomicInt(&page->stop,1);
+        SDL_WaitThread(page->thread,NULL);
+    }
+    free(page->name);
+    free(page->version);
+    free(page->description);
+    free(page->local);
+    free(page->sync);
+    free(page->files);
+}
+
+/* pacman 将较长的依赖列表折到缩进行，保留每一项。 */
+static char *description_field(const char *text,const char *key){
+    size_t n=strlen(key);
+    for(const char *line=text;line&&*line;){
+        const char *next=strchr(line,'\n');
+        if(strncmp(line,key,n)==0){
+            const char *value=line+n;
+            value+=strspn(value," ");
+            if(*value==':'){
+                value++;
+                value+=strspn(value," ");
+                while(next&&next[1]==' '){
+                    next=strchr(next+1,'\n');
+                }
+                size_t len=next?(size_t)(next-value):strlen(value);
+                char *copy=malloc(len+1);
+                if(copy){
+                    size_t out=0;
+                    for(size_t i=0;i<len;i++){
+                        if(value[i]=='\n'){
+                            i+=strspn(value+i+1," ");
+                            copy[out++]=' ';
+                        }else{
+                            copy[out++]=value[i];
+                        }
+                    }
+                    copy[out]='\0';
+                }
+                return copy;
+            }
+        }
+        line=next?next+1:NULL;
+    }
+    return NULL;
+}
+
+static float description_text(alpm_description_t *page,float x,float y,float width,
+    const char *text,theme_text_t style){
+    TTF_Font *font=theme_obtain_font(theme_get_font(style),theme_get_text_size(style));
+    int w=0,h=0;
+    if(!font||width<1||!TTF_GetStringSizeWrapped(font,text,0,SDL_max(1,(int)(width*page->scale)),&w,&h)){
+        return 0;
+    }
+    float height=SDL_ceilf(h/page->scale)+4;
+    layout_label_create(
+        &page->scroll->to_draw,width,height,ALIGN_POS(ALIGN_START,ALIGN_START,x,y),
+        ALIGN_SIZE_FIXED,ALIGN_POS_TOP_LEFT,font,text,theme_get_text_color(style)
+    );
+    return height;
+}
+
+static void description_more(int status,void *data){
+    alpm_description_t *page=data;
+    if(status==BUTTON_STATUS_TRIGGER){
+        /* 鼠标遍历结束后再重建，避免提前释放触发点击的按钮。 */
+        page->more=1;
+    }
+}
+
+static void description_build(alpm_description_t *page){
+    layout_tab_clear(page->scroll);
+    float width=page->width-48;
+    float y=12;
+    if(page->thread){
+        description_text(page,24,y,width,_("Loading package information…"),TEXT_CONTEXT);
+        return;
+    }
+    const struct {
+        const char *key,*title,*fallback;
+    }fields[]={
+        {"Version",_("Version"),page->version},
+        {"Architecture",_("Architecture"),NULL},
+        {"Repository",_("Repository"),page->foreign?_("Foreign"):NULL},
+        {"Description",_("Description"),page->description},
+        {"URL",_("Upstream URL"),NULL},
+        {"Licenses",_("Licenses"),NULL},
+        {"Groups",_("Groups"),NULL},
+        {"Provides",_("Provides"),NULL},
+        {"Download Size",_("Download Size"),NULL},
+        {"Installed Size",_("Installed Size"),NULL},
+        {"Packager",_("Packager"),NULL},
+        {"Build Date",_("Build Date"),NULL},
+        {"Install Date",_("Install Date"),NULL},
+        {"Depends On",_("Dependencies"),NULL},
+        {"Optional Deps",_("Optional Dependencies"),NULL},
+        {"Required By",_("Required By"),NULL},
+        {"Conflicts With",_("Conflicts With"),NULL},
+        {"Replaces",_("Replaces"),NULL}
+    };
+    for(size_t i=0;i<SDL_arraysize(fields);i++){
+        char *value=description_field(page->local,fields[i].key);
+        if(!value){
+            value=description_field(page->sync,fields[i].key);
+        }
+        const char *text=value?value:fields[i].fallback;
+        if(text&&*text&&strcmp(text,"None")!=0){
+            float column=width>=460?210:0;
+            float title=description_text(page,24,y,column?column-12:width,fields[i].title,TEXT_SUBTITLE);
+            if(!column){
+                y+=title;
+            }
+            float body=description_text(page,24+column,y,width-column,text,TEXT_CONTEXT);
+            y+=(column?SDL_max(title,body):body)+10;
+        }
+        free(value);
+    }
+    if(!page->local&&!page->sync){
+        description_text(page,24,y,width,_("Additional package information unavailable"),TEXT_CONTEXT);
+    }
+    if(page->files&&*page->files){
+        y+=description_text(page,24,y,width,_("Installed files"),TEXT_SUBTITLE)+6;
+        /* 按小段生成纹理，避免文件列表超过渲染器的纹理高度。 */
+        char *line=page->files;
+        for(int block=0;*line&&block<page->blocks;block++){
+            char *end=line;
+            for(int i=0;i<16&&*end;i++){
+                end+=strcspn(end,"\n");
+                if(*end){
+                    end++;
+                }
+            }
+            char *last=end[-1]=='\n'?end-1:end;
+            char saved=*last;
+            *last='\0';
+            y+=description_text(page,24,y,width,line,TEXT_CONTEXT);
+            *last=saved;
+            line=end;
+        }
+        if(*line){
+            widget_button_create(
+                &page->scroll->to_draw,180,ALIGN_POS(ALIGN_START,ALIGN_START,24,y+8),
+                ALIGN_SIZE_FIXED,_("Show more files"),description_more,page
+            );
+        }
+    }
+}
+
+static void description_update(void *p){
+    alpm_description_t *page=p;
+    layout_update(&page->l);
+    int ready=page->thread&&SDL_GetAtomicInt(&page->done);
+    if(ready){
+        SDL_WaitThread(page->thread,NULL);
+        page->thread=NULL;
+    }
+    if(page->more||ready||page->width!=page->l.width||page->scale!=sdlgui_get_scale()){
+        page->width=page->l.width;
+        page->scale=sdlgui_get_scale();
+        float offset=page->scroll->now;
+        if(page->more){
+            page->blocks+=8;
+            page->more=0;
+        }
+        description_build(page);
+        page->scroll->now=offset;
+    }
+}
+
+static layout_t *alpm_create_description(package_t *pkg){
+    if(!pkg||!alpm_name_valid(pkg->name)){
+        return NULL;
+    }
+    alpm_description_t *page=layout_create(
+        sizeof(*page),NULL,1,1,NULL,description_update,description_clear,NULL,
+        ALIGN_POS_TOP_LEFT,ALIGN_SIZE_FILL
+    );
+    if(!page){
+        return NULL;
+    }
+    /* 搜索和安装均可能替换注册表中的软件包，页面只使用自己的快照。 */
+    page->name=alpm_strdup(pkg->name);
+    page->version=alpm_strdup(pkg->version);
+    page->description=alpm_strdup(pkg->description);
+    page->installed=pkg->stat==PKG_STAT_INSTALLED;
+    page->foreign=pkg->foreign;
+    page->scroll=layout_tab_create(page,1,1,ALIGN_POS_TOP_LEFT,ALIGN_SIZE_FILL,0.0,NULL);
+    if(!page->name||!page->scroll){
+        layout_delete(&page->l);
+        return NULL;
+    }
+    page->blocks=8;
+    page->scroll->back_offset=24;
+    page->thread=SDL_CreateThread(description_load,"package-info",page);
+    return &page->l;
+}
+
 static pacman_t alpm_backend={
+    .create_description=alpm_create_description,
     .name="alpm",
     .official=1,
     .init=alpm_init,
