@@ -60,6 +60,14 @@ void sdlgui_init(const char *title,int width,int height,const char *iconpath,con
 void sdlgui_theme_init(const char *theme);
 void sdlgui_quit(void);
 
+/* 在 UI 线程调用。消息写入 stdout，并在窗口底部短暂显示。
+ * 普通消息原样输出；格式化消息使用 printf 的格式串和参数。 */
+void sdlgui_message(const char *text);
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((format(printf,1,2)))
+#endif
+void sdlgui_message_fmt(const char *format,...);
+
 void sdlgui_set_window(SDL_Window *w);
 SDL_Window *sdlgui_get_window(void);
 void sdlgui_set_renderer(SDL_Renderer *r);

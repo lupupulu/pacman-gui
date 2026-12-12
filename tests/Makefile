@@ -3,12 +3,12 @@ ifndef PACMAN_TEST_RULES
 PROJECT_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
 .DEFAULT_GOAL := test
 
-.PHONY: test test-input benchmark benchmark-build
-test test-input benchmark benchmark-build:
+.PHONY: test test-input test-message benchmark benchmark-build
+test test-input test-message benchmark benchmark-build:
 	$(MAKE) -C "$(PROJECT_ROOT)" $@
 else
 
-.PHONY: test test-input benchmark benchmark-build
+.PHONY: test test-input test-message benchmark benchmark-build
 
 # 测试复用应用使用的 SDLGUI 对象、编译参数和嵌入资源。
 TEST_SDLGUI_OBJS := $(filter build/obj/sdlgui/% build/obj/CDS/%,$(OBJS)) $(FONT_OBJ) $(LOST_ICON_OBJ)
@@ -26,6 +26,23 @@ $(TEST_INPUT): $(TEST_INPUT_OBJ) $(TEST_SDLGUI_OBJS)
 
 test-input: $(TEST_INPUT)
 	./$(TEST_INPUT)
+
+# 消息测试使用模拟安装回调，禁用真实后端的自动注册。
+build/obj/message_test.o: tests/message_test.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+build/obj/message_pacman.o: src/pacman.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -UHAVE_LIBALPM -UHAVE_HOMEBREW -c $< -o $@
+
+build/message-test: build/obj/message_test.o build/obj/message_pacman.o $(TEST_SDLGUI_OBJS)
+	$(CC) $^ -o $@ $(LDFLAGS) $(LDLIBS)
+
+test-message: build/message-test
+	./$<
+
+-include build/obj/message_test.d build/obj/message_pacman.d
 
 # 性能基准的 GTK/Qt 依赖仅在显式构建相应程序时检查。
 BENCH_DIR := tests/benchmark
@@ -65,7 +82,7 @@ benchmark: benchmark-build
 	$(PYTHON) $(BENCH_DIR)/run.py $(BENCH_ARGS)
 
 # 输入框程序是交互测试，只构建。离屏基准可以自动运行到结束。
-test: $(TEST_INPUT) benchmark-build
+test: $(TEST_INPUT) test-message benchmark-build
 	$(PYTHON) $(BENCH_DIR)/run.py --memory $(BENCH_ARGS)
 
 -include $(TEST_INPUT_OBJ:.o=.d) $(BENCH_DEPS)

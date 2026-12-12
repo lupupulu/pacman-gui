@@ -149,3 +149,18 @@ msgstr "显式安装"
 #: src/init.c
 msgid "Dependencies"
 msgstr "作为依赖安装"
+
+#: src/pacman.c
+#, c-format
+msgid "Installed %s successfully"
+msgstr "%s 安装完成"
+
+#: src/pacman.c
+#, c-format
+msgid "Failed to install %s"
+msgstr "%s 安装失败"
+
+#: src/pacman.c
+#, c-format
+msgid "Could not start installation of %s"
+msgstr "无法开始安装 %s"

@@ -575,6 +575,13 @@ int pacman_action_poll(void){
     }
     pthread_join(action_thread,NULL);
     action_running=0;
+    if(action_job.action==PACMAN_ACTION_INSTALL){
+        if(action_job.result){
+            sdlgui_message_fmt(_("Installed %s successfully"),action_job.name);
+        }else{
+            sdlgui_message_fmt(_("Failed to install %s"),action_job.name);
+        }
+    }
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                 "package action finished; refreshing registry");
     return 1;
@@ -1149,6 +1156,10 @@ static void package_primary_click(int status,void *data){
     pacman_action_t action=card->package->stat==PKG_STAT_NULL?
         PACMAN_ACTION_INSTALL:PACMAN_ACTION_UPDATE;
     if(!pacman_action_start(card->package,action)){
+        if(action==PACMAN_ACTION_INSTALL){
+            sdlgui_message_fmt(_("Could not start installation of %s"),
+                card->package->name!=NULL?card->package->name:"-");
+        }
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                     "package action rejected for %s",
                     card->package->name!=NULL?card->package->name:"-");

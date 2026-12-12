@@ -4,6 +4,8 @@
 color = [0xEFF0F1FF, 0xFFFFFFFF, 0x3DAEE9FF, 0xD5D8DCFF]
 text = [0x232629FF, 0x4E5964FF, 0x232629FF]
 
+divider = 0xD5D8DCFF
+
 [button]
 normal = 0xFCFCFCFF
 highlight = 0xD6ECF8FF
@@ -30,3 +32,7 @@ grip = 0x7B8792FF
 [slider]
 normal = 0x898B8DFF
 highlight = 0x2980B9FF
+
+[message]
+background = 0x232629EB
+text = 0xFCFCFCFF

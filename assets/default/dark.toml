@@ -30,3 +30,7 @@ grip = 0x929BA4FF
 [slider]
 normal = 0x8E9091FF
 highlight = 0x3DAEE9FF
+
+[message]
+background = 0xEFF0F1EB
+text = 0x202326FF

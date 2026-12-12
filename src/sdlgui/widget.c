@@ -1410,7 +1410,9 @@ static void sidebar_apply_width(widget_sidebar_t *view){
         controls->y=view->l.y+top;
         controls->width=view->sidebar_width-2.0f*SIDEBAR_INSET;
         controls->height=SDL_max(0.0f,view->l.height-top);
-        controls->enable=!view->compact&&!view->animating;
+        view->controls_alpha=(unsigned)(SDL_clamp((open-0.55f)/0.45f,0.0f,1.0f)*255.0f+0.5f);
+        controls->enable=view->controls_alpha>0;
+        controls->active=!view->compact&&!view->animating;
     }
 }
 
@@ -1720,7 +1722,7 @@ int widget_sidebar_handle_event(widget_sidebar_t *view,const SDL_Event *event){
     return 0;
 }
 
-static void sidebar_free_text(draft_text_t *text){
+static void widget_free_text(draft_text_t *text){
     if(text!=NULL){
         draft_text_clear(text);
         SDL_free(text->context);
@@ -1734,7 +1736,7 @@ static void sidebar_clear(void *p){
     if(view->resize_cursor!=NULL){
         SDL_DestroyCursor(view->resize_cursor);
     }
-    sidebar_free_text(view->brand);
+    widget_free_text(view->brand);
     for(size_t i=0;i<view->count;i++){
         if(view->items[i].draft!=NULL){
             draft_icon_text_clear(view->items[i].draft);
@@ -2394,4 +2396,132 @@ widget_item_t *widget_item_selector_create(void *parent,align_pos_t align_pos,al
 
     item_update(item);
     return item;
+}
+
+/* ---- 临时消息 ---- */
+
+static void message_clear(void *p){
+    widget_message_t *view=p;
+    widget_free_text(view->message);
+    free(view->background);
+}
+
+static void message_draw(void *p){
+    widget_message_t *view=p;
+    draft_text_t *text=view->message;
+    if(view->alpha==0||text->cache==NULL){
+        return;
+    }
+
+    /* 动画透明度叠加在主题背景的透明度上。 */
+    unsigned color=theme_get_color("message.background");
+    unsigned alpha=((color&0xFFu)*view->alpha+127u)/255u;
+    view->background->color=(color&0xFFFFFF00u)|alpha;
+    draft_draw_rrect(view->background);
+    SDL_SetTextureAlphaMod(text->cache,(Uint8)view->alpha);
+    draft_draw_text(text);
+}
+
+static float message_max_width(void){
+    float ratio=SDL_min(1.0f,theme_get_size("message.max_width_offset"));
+    return SDL_max(1.0f,SDL_floorf(layout_root_width()*ratio));
+}
+
+widget_message_t *widget_message_create(const char *text){
+    if(text==NULL||text[0]=='\0'){
+        return NULL;
+    }
+    TTF_Font *font=theme_obtain_font(theme_get_font(TEXT_CONTEXT),theme_get_text_size(TEXT_CONTEXT));
+    if(font==NULL){
+        return NULL;
+    }
+
+    widget_message_t *view=layout_create(
+        sizeof(*view),layout_root_get_layout(),0.0f,0.0f,
+        message_draw,NULL,message_clear,NULL,ALIGN_POS_BOTTOM,ALIGN_SIZE_FIXED
+    );
+    if(view==NULL){
+        return NULL;
+    }
+    view->l.active=0;
+    view->l.draw_last=1;
+    view->fade_time=theme_get_time("message.animation_time");
+    view->last_time=theme_get_time("message.last_time");
+    view->background=draft_create_rrect(
+        ALIGN_POS_CENTER,ALIGN_SIZE_FILL,0.0f,0.0f,theme_get_size("message.rrect"),0,0
+    );
+    /* 首帧前根布局可能还没有宽度，等布局确定换行宽度后再建立纹理。 */
+    view->message=draft_create_text(
+        ALIGN_POS_CENTER,ALIGN_SIZE_FIXED,font,NULL,0.0f,0.0f,theme_get_color("message.text")
+    );
+    if(view->message!=NULL){
+        view->message->context=SDL_strdup(text);
+    }
+    if(view->background==NULL||view->message==NULL||view->message->context==NULL){
+        layout_detach(&view->l);
+        layout_delete(&view->l);
+        return NULL;
+    }
+
+    view->background->parent=(sublayout_t *)&view->l;
+    view->message->parent=(sublayout_t *)&view->l;
+    return view;
+}
+
+/* 从首次布局开始计时，避免同步刷新软件包列表占用消息的显示时间。 */
+static int message_tick(widget_message_t *view,Uint64 now){
+    if(!view->started){
+        view->started=1;
+        view->l.animation_start=now;
+    }
+    Uint64 elapsed=now-view->l.animation_start;
+    Uint64 fade=view->fade_time;
+    if(elapsed<fade){
+        view->alpha=(unsigned)(255.0f*(float)elapsed/(float)fade);
+    }else if(elapsed-fade<view->last_time){
+        view->alpha=255;
+    }else{
+        Uint64 out=elapsed-fade-view->last_time;
+        if(out>=fade){
+            return 0;
+        }
+        view->alpha=255-(unsigned)(255.0f*(float)out/(float)fade);
+    }
+    return 1;
+}
+
+void widget_messages_update(void){
+    layout_t *root=layout_root_get_layout();
+    Uint64 now=SDL_GetTicks();
+    float bottom=24.0f;
+
+    /* 等常规更新遍历结束再摘除到期消息。逆序排列使最新消息始终靠近底边。 */
+    for(size_t i=root->son_size;i>0;i--){
+        layout_t *l=root->sons[i-1];
+        if(l->draw!=message_draw){
+            continue;
+        }
+        widget_message_t *view=(widget_message_t *)l;
+        if(!message_tick(view,now)){
+            layout_detach(l);
+            layout_delete(l);
+            continue;
+        }
+
+        draft_text_t *text=view->message;
+        float width=message_max_width();
+        float limit=SDL_max(1.0f,width-32.0f);
+        if(text->width_limit!=limit){
+            text->width_limit=limit;
+            draft_text_clear(text);
+        }
+        if(text->cache==NULL&&!draft_text_rebuild_cache(text)){
+            continue;
+        }
+        l->width=SDL_min(width,text->width+32.0f);
+        l->height=text->height+18.0f;
+        l->align_pos.vertical_offset=-bottom;
+        layout_update(l);
+        bottom+=l->height+8.0f;
+    }
 }

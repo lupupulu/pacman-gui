@@ -922,6 +922,16 @@ static void package_filter_changed(size_t now,size_t from,void *data){
     installed_page_view->filter_dirty=1;
 }
 
+/* 在所有筛选项上叠加侧栏底色，让标题、文字和选中背景一起淡出。 */
+static void package_filters_fade_draw(void *p){
+    layout_rect_t *fade=p;
+    widget_sidebar_t *sidebar=(widget_sidebar_t *)fade->l.parent->parent;
+    if(sidebar->controls_alpha<255){
+        fade->color=(theme_get_color("color.0")&0xFFFFFF00u)|(255-sidebar->controls_alpha);
+        layout_rect_draw(fade);
+    }
+}
+
 static void package_filters_update(void *p){
     package_filters_t *panel=p;
     widget_sidebar_t *sidebar=(widget_sidebar_t *)panel->l.parent;
@@ -983,10 +993,17 @@ static package_filters_t *package_filters_create(widget_sidebar_t *sidebar){
         panel->source=package_filter_group(&panel->l,font,0.0f,_("Package source"),sources,count);
         panel->reason=package_filter_group(&panel->l,font,28.0f+24.0f*(float)count,
             _("Installation reason"),reasons,sizeof(reasons)/sizeof(reasons[0]));
-        if(panel->source==NULL||panel->reason==NULL){
+        layout_t *fade=layout_create(
+            sizeof(layout_rect_t),&panel->l,0.0f,0.0f,
+            package_filters_fade_draw,layout_update,NULL,NULL,ALIGN_POS_CENTER,ALIGN_SIZE_FILL
+        );
+        if(panel->source==NULL||panel->reason==NULL||fade==NULL){
             layout_detach(&panel->l);
             layout_delete(&panel->l);
             panel=NULL;
+        }else{
+            fade->draw_last=1;
+            fade->active=0;
         }
     }
     free(sources);

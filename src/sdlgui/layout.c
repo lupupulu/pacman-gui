@@ -70,6 +70,7 @@ void layout_root_update(void){
     sdlgui_consume_wheel();   /* 滚轮增量只在本帧的鼠标遍历中生效 */
     layout_update(&root);
     layout_update_sons((sublayout_t *)&root);
+    widget_messages_update();
 }
 const layout_t *layout_root_get(void){
     return &root;
@@ -300,18 +301,19 @@ void layout_delete(layout_t *l){
 void layout_update_sons(sublayout_t *sl){
     layout_t *l=(layout_t *)sl;
 
-    layout_t **son=l->sons;
+    /* 更新回调可能新增根消息，使父布局的 sons 数组重新分配。 */
     for(size_t i=0;i<l->son_size;i++){
-        if(!son[i]->enable){
+        layout_t *son=l->sons[i];
+        if(!son->enable){
             continue;
         }
-        if(son[i]->update){
-            son[i]->update(son[i]);
-        }else if(son[i]->animation!=NULL){
-            layout_update(son[i]);
+        if(son->update){
+            son->update(son);
+        }else if(son->animation!=NULL){
+            layout_update(son);
         }
         if(l->x<layout_root_width()*2&&l->y<layout_root_height()*2&&l->x+l->width>-layout_root_width()*2&&l->y+l->height>-layout_root_height()*2){
-            layout_update_sons((sublayout_t *)son[i]);
+            layout_update_sons((sublayout_t *)son);
         }
     }
 }

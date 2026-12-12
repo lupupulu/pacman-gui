@@ -513,6 +513,46 @@ void sdlgui_quit(void){
 }
 
 
+void sdlgui_message(const char *text){
+    if(text==NULL){
+        return;
+    }
+
+    size_t length=strlen(text);
+    fputs(text,stdout);
+    if(length==0||text[length-1]!='\n'){
+        fputc('\n',stdout);
+    }
+    fflush(stdout);
+
+    if(renderer!=NULL&&length>0){
+        widget_message_create(text);
+    }
+}
+
+void sdlgui_message_fmt(const char *format,...){
+    if(format==NULL){
+        return;
+    }
+
+    va_list args,copy;
+    va_start(args,format);
+    va_copy(copy,args);
+    int length=vsnprintf(NULL,0,format,copy);
+    va_end(copy);
+    if(length>=0){
+        size_t size=(size_t)length+1;
+        char *text=malloc(size);
+        if(text!=NULL){
+            if(vsnprintf(text,size,format,args)==length){
+                sdlgui_message(text);
+            }
+            free(text);
+        }
+    }
+    va_end(args);
+}
+
 void sdlgui_set_window(SDL_Window *w){
     window=w;
 }

@@ -208,6 +208,7 @@ typedef struct {
 typedef struct widget_sidebar_t {
     layout_t l;
     widget_tabs_t *tabs;  /* 侧栏拥有的页面容器 */
+    unsigned controls_alpha;  /* 控件区不透明度，范围 0 到 255 */
     layout_t *controls;  /* 可选的导航下方控件区，挂接到侧栏并由侧栏管理几何 */
     /* 内部绘制与交互状态 */
     draft_text_t *brand;
@@ -303,5 +304,18 @@ widget_item_t *widget_item_with_button_create(void *parent,align_pos_t align_pos
 widget_item_t *widget_item_selector_create(void *parent,align_pos_t align_pos,align_size_t align_size,const char *text,
     selector_callback_func callback,void *data,...);
 
+
+typedef struct {
+    layout_t l;
+    draft_rrect_t *background;
+    draft_text_t *message;
+    unsigned alpha;
+    Uint64 fade_time;
+    Uint64 last_time;
+    unsigned started:1;
+}widget_message_t;
+
+/* 复制文字并挂接到根布局。返回的指针仅在消息到期前有效。 */
+widget_message_t *widget_message_create(const char *text);
 
 #endif

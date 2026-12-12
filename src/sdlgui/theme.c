@@ -77,6 +77,7 @@ static const unsigned builtin_text_size[]={18,14,13};
 static const char *const builtin_font_names[]={"sans-serif","sans-serif","sans-serif"};
 
 enum {
+    THEME_COLOR_BUILTIN=-3,  /* 缺失时按明暗切片使用内置配色 */
     THEME_COLOR_OPTIONAL=-2,
     THEME_COLOR_DIVIDER=-1
 };
@@ -106,6 +107,8 @@ static const theme_color_rule_t theme_color_rules[]={
     {.key="selector.selected",.legacy_index=THEME_COLOR_OPTIONAL,.light=0xC4E3F5FF,.dark=0x204C63FF},
     {.key="sidebar.hover",.legacy_index=THEME_COLOR_OPTIONAL,.light=0xE3E7EAFF,.dark=0x2A2E32FF},
     {.key="sidebar.selected",.legacy_index=THEME_COLOR_OPTIONAL,.light=0x3DAEE9FF,.dark=0x3DAEE9FF},
+    {.key="message.background",.legacy_index=THEME_COLOR_BUILTIN,.light=0x232629EB,.dark=0xEFF0F1EB},
+    {.key="message.text",.legacy_index=THEME_COLOR_BUILTIN,.light=0xFCFCFCFF,.dark=0x202326FF},
     {.key="sidebar.grip",.legacy_index=THEME_COLOR_OPTIONAL,.light=0x7B8792FF,.dark=0x929BA4FF}
 };
 
@@ -136,6 +139,10 @@ static const theme_number_rule_t theme_number_rules[]={
     {.key="selector.rrect",.legacy_key=NULL,.fallback=5.0,.kind=THEME_RADIUS},
     {.key="sidebar.width",.legacy_key=NULL,.fallback=192.0,.kind=THEME_SIZE},
     {.key="sidebar.animation_time",.legacy_key=NULL,.fallback=180.0,.kind=THEME_TIME},
+    {.key="message.max_width_offset",.legacy_key=NULL,.fallback=0.9,.kind=THEME_SIZE},
+    {.key="message.animation_time",.legacy_key=NULL,.fallback=100.0,.kind=THEME_TIME},
+    {.key="message.rrect",.legacy_key=NULL,.fallback=12.0,.kind=THEME_RADIUS},
+    {.key="message.last_time",.legacy_key=NULL,.fallback=1000.0,.kind=THEME_TIME},
     {.key="slider.width",.legacy_key="slider_width",.fallback=6.0,.kind=THEME_SIZE},
     {.key="slider.least_height",.legacy_key="slider_least_height",.fallback=32.0,.kind=THEME_NONNEGATIVE_SIZE},
     {.key="slider.animation_time",.legacy_key="slider_animation_time",.fallback=200.0,.kind=THEME_TIME},
