@@ -1170,17 +1170,32 @@ SDLGUI 会尝试选择 `light` 或 `dark`。对应切片存在时，系统配色
 | `selector.item_width` | 设置行选择器的每项宽度，单位为 px。 |
 | `sidebar.width`、`sidebar.animation_time` | 主窗口侧栏首次展开的宽度和展开/紧凑切换时长，宽度单位为 px、时长单位为 ms。宽度默认 192 px，可拖动调整；默认主题时长 500 ms，未配置时回退 180 ms，0 表示立即切换。 |
 | `slider.width`、`slider.least_height` | 滑块厚度和最小长度，单位为 px。 |
+| `message.max_width_offset` | 消息最大宽度占窗口宽度的比例，默认 0.9。 |
+| `message.animation_time`、`message.last_time` | 消息淡入和淡出各用 100 ms，中间停留 1000 ms。两项均可设为 0。 |
 | `slider.vertical.animation_time` | 竖向选择器切换时滑块移动的时长，单位为 ms，默认 0。 |
 | `button.animation_time`、`switch.animation_time`、`sidebar.animation_time`、`slider.animation_time` | 按钮渐变、开关与选择器滑动、侧栏展开/紧凑、滑块淡出的时长，单位为 ms。 |
-| `button.rrect`、`switch.rrect`、`selector.rrect`、`slider.rrect` | 控件圆角半径，单位为 px。0 为直角，负值取短边的一半。输入框沿用按钮圆角。 |
+| `button.rrect`、`switch.rrect`、`selector.rrect`、`slider.rrect`、`message.rrect` | 控件圆角半径，单位为 px。0 为直角，负值取短边的一半。输入框沿用按钮圆角。 |
 
 每个切片文件都需要 `color` 和 `text` 两个非空数组，颜色写成 `0xRRGGBBAA` 整数。
-`color` 依次保存主背景、次要背景、强调色、分割线。省略分割线时使用次要背景色。
+`color` 依次保存主背景、次要背景、强调色、次强调色，分别用 `color.0` 至 `color.3` 读取。
+分割线使用切片顶层的 `divider`，省略时沿用次要背景色。
+迁移旧切片时，把原来第四项的分割线颜色移到 `divider`，并为第四项指定次强调色。
+以下是浅色切片的示例，顶层键应写在 `[button]` 等表之前。
+
+```toml
+color = [0xEFF0F1FF, 0xFFFFFFFF, 0x3DAEE9FF, 0x2980B9FF]
+divider = 0xD5D8DCFF
+text = [0x232629FF, 0x4E5964FF, 0x232629FF]
+```
+
+通过 `theme_get_color("divider")` 读取侧栏、页面标题区和软件包卡片的分割线颜色。
+
 `text` 依次保存标题、副标题、正文的颜色，缺少某一级时沿用最后一项。
 切片可按下表设置控件颜色。
 
 | 切片键 | 用途与缺省行为 |
 | --- | --- |
+| `message.background`、`message.text` | 消息背景和文字颜色。默认背景约 92% 不透明，淡入淡出时按比例调整透明度。 |
 | `button.normal`、`button.highlight`、`button.confirm` | 按钮常态、悬停和触发时的底色。 |
 | `button.border` | 按钮和输入框的常态边框。省略时按钮使用纯色填充，输入框用分割线颜色。 |
 | `input.focus_border` | 输入框焦点边框。省略时沿用按钮悬停色。 |
@@ -1198,6 +1213,13 @@ SDLGUI 会尝试选择 `light` 或 `dark`。对应切片存在时，系统配色
 主配置与各切片分别持有 confc 配置树和查找缓存。切换切片会使用目标切片的缓存，
 加载失败时保留当前主题，成功重载时清理旧缓存和配置树。
 旧版 `0.0.1` 主题仍可加载，沿用内联切片和原有的 `Bright`、`Dark` 系统配色名称。
+
+### 临时消息
+
+在 UI 线程调用 `sdlgui_message(text)` 或 `sdlgui_message_fmt(format,...)`。
+后者使用 printf 格式。两者都向 stdout 输出消息，并将消息控件挂到根布局。
+多条消息从窗口底部向上排列，显示期结束后自动释放。
+运行 `make test-message` 可离屏验证消息绘制和模拟安装结果。
 
 ## 本地化
 

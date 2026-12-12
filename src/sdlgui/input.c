@@ -1907,7 +1907,7 @@ widget_input_t *widget_input_create(void *parent,float width,align_pos_t align_p
         field_color,
         hover_color,
         field_color,
-        theme_color_or("button.border",theme_get_color("color.3")),
+        theme_color_or("button.border",theme_get_color("divider")),
         theme_color_or("input.focus_border",theme_get_color("button.highlight")),
         text_color,
         placeholder_color,

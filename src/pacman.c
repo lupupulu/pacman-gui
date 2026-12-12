@@ -1017,7 +1017,7 @@ static void package_draw(void *p){
         return;
     }
 
-    unsigned color=theme_get_color("color.3");
+    unsigned color=theme_get_color("divider");
     SDL_SetRenderDrawColor(renderer,
         (Uint8)((color>>24)&0xFF),
         (Uint8)((color>>16)&0xFF),

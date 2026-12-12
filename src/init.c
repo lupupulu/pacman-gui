@@ -112,7 +112,7 @@ static void page_draw(layout_rect_t *rect,float height){
     rect->color=theme_get_color("color.1");
     layout_rect_draw(rect);
     fill_box(rect->l.x,rect->l.y,rect->l.width,height,theme_get_color("button.normal"));
-    fill_box(rect->l.x,rect->l.y+height-1.0f,rect->l.width,1.0f,theme_get_color("color.3"));
+    fill_box(rect->l.x,rect->l.y+height-1.0f,rect->l.width,1.0f,theme_get_color("divider"));
 }
 
 static void settings_page_draw(void *p){

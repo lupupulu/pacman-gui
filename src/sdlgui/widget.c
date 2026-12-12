@@ -1535,7 +1535,7 @@ static void sidebar_draw_toggle(const widget_sidebar_t *view,SDL_Renderer *targe
 static void sidebar_draw(void *p){
     widget_sidebar_t *view=p;
     SDL_Renderer *target=sdlgui_get_renderer();
-    unsigned divider=theme_get_color("color.3");
+    unsigned divider=theme_get_color("divider");
     unsigned accent=theme_color_or("input.focus_border",theme_get_color("color.2"));
     unsigned hover=theme_color_or("sidebar.hover",theme_get_color("button.highlight"));
     unsigned selected=theme_color_or("sidebar.selected",
