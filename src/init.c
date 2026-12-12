@@ -129,10 +129,15 @@ static layout_label_t *page_label(layout_t *parent,const char *text,float y,
 }
 
 typedef struct {
+    layout_label_t *heading;
+    widget_checkbox_t **rows;
+    size_t count;
+}filter_group_t;
+
+typedef struct {
     layout_t l;
-    widget_selector_t *source;
-    widget_selector_t *reason;
-    layout_label_t *reason_heading;
+    filter_group_t source;
+    filter_group_t reason;
 }package_filters_t;
 
 static package_filters_t *filters=NULL;
@@ -141,12 +146,23 @@ static int package_filter_matches(const package_t *package){
     if(filters==NULL){
         return 1;
     }
-    size_t source=filters->source->now_button;
-    if(source!=0&&strcmp(filters->source->items[source],pacman_package_source_name(package))!=0){
-        return 0;
+    filter_group_t *source=&filters->source;
+    if(!source->rows[0]->on){
+        const char *name=pacman_package_source_name(package);
+        size_t i=1;
+        for(;i<source->count;i++){
+            widget_checkbox_t *row=source->rows[i];
+            if(row->on&&strcmp(row->text->context,name)==0){
+                break;
+            }
+        }
+        if(i==source->count){
+            return 0;
+        }
     }
-    size_t reason=filters->reason->now_button;
-    return reason==0||(package->stat==PKG_STAT_INSTALLED&&package->reason==(pkg_reason_t)reason);
+    filter_group_t *reason=&filters->reason;
+    return reason->rows[0]->on||(package->stat==PKG_STAT_INSTALLED&&
+        (size_t)package->reason<reason->count&&reason->rows[package->reason]->on);
 }
 
 /* ---- packages 页：搜索可安装包 ---- */
@@ -293,7 +309,7 @@ static void packages_page_sync_hints(packages_page_t *page){
     int empty=page->list==NULL||page->list->sons.size==0;
     int has_keyword=page->keyword[0]!='\0';
     int busy=page->searching||page->scan_running||page->keyword_dirty||
-        (filters!=NULL&&filters->reason->now_button!=0&&!pacman_installed_ready());
+        (filters!=NULL&&!filters->reason.rows[0]->on&&!pacman_installed_ready());
     /* 清空关键词时不需要等后端，直接回到输入提示。 */
     int show_intro=!has_keyword&&empty;
     int show_searching=has_keyword&&busy&&empty;
@@ -742,7 +758,7 @@ static void installed_page_sync_empty(installed_page_t *page){
     }
 
     int filtering=page->filter[0]!='\0'||
-        (filters!=NULL&&(filters->source->now_button!=0||filters->reason->now_button!=0));
+        (filters!=NULL&&(!filters->source.rows[0]->on||!filters->reason.rows[0]->on));
     int empty=page->list==NULL||page->list->sons.size==0;
     page->empty_hint->l.enable=filtering&&empty&&!page->scan_running&&pacman_installed_ready();
 }
@@ -918,12 +934,27 @@ static installed_page_t *installed_page_create(void){
     return page;
 }
 
-static void package_filter_changed(size_t now,size_t from,void *data){
-    (void)now;
-    (void)from;
-    (void)data;
+static void package_filters_refresh(void){
     packages_page_view->filter_dirty=1;
     installed_page_view->filter_dirty=1;
+}
+
+static void package_filter_changed(int on,void *data){
+    filter_group_t *group=data;
+    /* 只有最后一个未选项被勾上时，才需要重新点亮全选框。 */
+    for(size_t i=1;on&&i<group->count;i++){
+        on=group->rows[i]->on;
+    }
+    widget_checkbox_set(group->rows[0],on);
+    package_filters_refresh();
+}
+
+static void package_filter_select_all(int on,void *data){
+    filter_group_t *group=data;
+    for(size_t i=1;i<group->count;i++){
+        widget_checkbox_set(group->rows[i],on);
+    }
+    package_filters_refresh();
 }
 
 /* 在所有筛选项上叠加侧栏底色，让标题、文字和选中背景一起淡出。 */
@@ -936,6 +967,18 @@ static void package_filters_fade_draw(void *p){
     }
 }
 
+static float package_filter_layout(filter_group_t *group,float y,float height){
+    group->heading->l.align_pos.vertical_offset=y;
+    y+=22.0f;
+    for(size_t i=0;i<group->count;i++){
+        layout_t *row=&group->rows[i]->l;
+        row->align_pos.vertical_offset=y;
+        row->height=height;
+        y+=height;
+    }
+    return y;
+}
+
 static void package_filters_update(void *p){
     package_filters_t *panel=p;
     widget_sidebar_t *sidebar=(widget_sidebar_t *)panel->l.parent;
@@ -943,38 +986,46 @@ static void package_filters_update(void *p){
     for(size_t i=0;i<panel->l.son_size;i++){
         panel->l.sons[i]->enable=visible;
     }
-    /* 新增来源后，在小窗口中压缩行距，保留底部的安装原因筛选。 */
-    size_t rows=panel->source->item_count+panel->reason->item_count;
-    float height=SDL_clamp(SDL_floorf((panel->l.height-50.0f)/(float)rows),16.0f,24.0f);
-    if(visible&&(panel->source->item_width!=panel->l.width||panel->source->item_height!=height)){
-        float y=28.0f+height*(float)panel->source->item_count;
-        panel->reason_heading->l.align_pos.vertical_offset=y;
-        panel->reason->l.l.align_pos.vertical_offset=y+22.0f;
-        panel->source->item_height=height;
-        panel->reason->item_height=height;
-        widget_selector_set_item_width(panel->source,panel->l.width);
-        widget_selector_set_item_width(panel->reason,panel->l.width);
+    if(visible){
+        size_t rows=panel->source.count+panel->reason.count;
+        float height=SDL_clamp(SDL_floorf((panel->l.height-50.0f)/(float)rows),16.0f,26.0f);
+        float y=package_filter_layout(&panel->source,0.0f,height);
+        package_filter_layout(&panel->reason,y+6.0f,height);
     }
 }
 
-static widget_selector_t *package_filter_group(layout_t *panel,TTF_Font *font,float y,
-    const char *title,const char *const *items,size_t count,layout_label_t **heading_out){
-    layout_label_t *heading=layout_label_create(
-        panel,1.0f,22.0f,ALIGN_POS(ALIGN_START,ALIGN_START,0,y),
+static void package_filters_clear(void *p){
+    package_filters_t *panel=p;
+    free(panel->source.rows);
+    free(panel->reason.rows);
+}
+
+static int package_filter_group(layout_t *panel,filter_group_t *group,TTF_Font *font,
+    const char *title,const char *const *items,size_t count){
+    group->count=count;
+    group->rows=calloc(count,sizeof(*group->rows));
+    group->heading=layout_label_create(
+        panel,1.0f,22.0f,ALIGN_POS_TOP_LEFT,
         ALIGN_SIZE_FILL_WIDTH,ALIGN_POS_LEFT,font,title,theme_get_text_color(TEXT_SUBTITLE)
     );
-    if(heading==NULL){
-        return NULL;
+    if(!group->rows||!group->heading){
+        return 0;
     }
-    if(heading_out!=NULL){
-        *heading_out=heading;
+    group->heading->text.center_ink=1;
+    draft_text_clear(&group->heading->text);
+    for(size_t i=0;i<count;i++){
+        widget_checkbox_t *row=widget_checkbox_create(
+            panel,ALIGN_POS(ALIGN_START,ALIGN_START,4.0f,0),ALIGN_SIZE(ALIGN_OFFSET,ALIGN_FIXED,-4.0f,0),
+            i==0?package_filter_select_all:package_filter_changed,group
+        );
+        if(!row||!widget_checkbox_set_text(row,items[i])){
+            return 0;
+        }
+        row->on=1;
+        row->progress=1.0f;
+        group->rows[i]=row;
     }
-    heading->text.center_ink=1;
-    draft_text_clear(&heading->text);
-    return widget_slider_vertical_create(
-        panel,ALIGN_POS(ALIGN_START,ALIGN_START,0,y+22.0f),ALIGN_SIZE_FIXED,
-        panel->width,24.0f,font,items,count,package_filter_changed,NULL
-    );
+    return 1;
 }
 
 static package_filters_t *package_filters_create(widget_sidebar_t *sidebar){
@@ -998,21 +1049,21 @@ static package_filters_t *package_filters_create(widget_sidebar_t *sidebar){
     }
 
     package_filters_t *panel=layout_create(sizeof(*panel),&sidebar->l,132.0f,1.0f,
-        NULL,package_filters_update,NULL,NULL,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
+        NULL,package_filters_update,package_filters_clear,NULL,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
     if(panel!=NULL){
         const char *reasons[]={
             [PKG_REASON_UNKNOWN]=_("All packages"),
             [PKG_REASON_EXPLICIT]=_("Explicit installs"),
             [PKG_REASON_DEPENDENCY]=_("Dependencies")
         };
-        panel->source=package_filter_group(&panel->l,font,0.0f,_("Package source"),sources,count,NULL);
-        panel->reason=package_filter_group(&panel->l,font,28.0f+24.0f*(float)count,
-            _("Installation reason"),reasons,sizeof(reasons)/sizeof(reasons[0]),&panel->reason_heading);
+        int ready=package_filter_group(&panel->l,&panel->source,font,_("Package source"),sources,count)&&
+            package_filter_group(&panel->l,&panel->reason,font,_("Installation reason"),
+                reasons,sizeof(reasons)/sizeof(reasons[0]));
         layout_t *fade=layout_create(
             sizeof(layout_rect_t),&panel->l,0.0f,0.0f,
             package_filters_fade_draw,layout_update,NULL,NULL,ALIGN_POS_CENTER,ALIGN_SIZE_FILL
         );
-        if(panel->source==NULL||panel->reason==NULL||fade==NULL){
+        if(!ready||fade==NULL){
             layout_detach(&panel->l);
             layout_delete(&panel->l);
             panel=NULL;

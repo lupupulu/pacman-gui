@@ -362,6 +362,27 @@ widget_switch_t *sw = widget_switch_create_raw(
 `widget_switch_create()` 只负责从主题取尺寸、颜色、动画时长和旋钮纹理，
 然后调用 `widget_switch_create_raw()`。
 
+## 复选框
+
+```c
+widget_checkbox_t *cb=widget_checkbox_create(
+    parent,ALIGN_POS_TOP_LEFT,ALIGN_SIZE_FILL_WIDTH,on_switch,NULL
+);
+if(cb!=NULL){
+    widget_checkbox_set_text(cb,_("Explicit installs"));
+    widget_checkbox_set(cb,1);
+}
+```
+
+固定尺寸下默认显示一个方框。带文字的行可用 `ALIGN_SIZE_FILL_WIDTH` 给标签留出空间。
+`widget_checkbox_set_text()` 复制文字，传入 NULL 清除。点击整行触发一次切换并回调新状态。
+`widget_checkbox_set()` 只设置状态并启动动画。快速反向切换会从当前进度继续。
+设置 `controllable=0` 可禁止用户切换。运行 `make test-checkbox` 检查绘制、点击和动画。
+
+勾号使用主题图标 `check`，默认文件为 `assets/default/icon/check.svg`，颜色由 `checkbox.check` 指定。
+侧栏每组默认全选。点击第一项可全选或清空本组，逐项勾选时第一项同步反映是否全选。
+同组取并集，来源与安装原因取交集。全选表示不限，空选不匹配任何包。
+
 ## 设置行控件
 
 `widget_item_t` 是设置页常见的“左侧说明 + 右侧控件”行：
@@ -1181,6 +1202,7 @@ SDLGUI 会尝试选择 `light` 或 `dark`。对应切片存在时，系统配色
 | `fonts`、`text_size` | 按标题、副标题、正文排列的字体族和字号。字号单位为 pt。缺少某一级时沿用最后一项。省略字体族时沿用当前设置，省略字号时用 18、14、13 pt。 |
 | `item_height`、`button.height` | 列表项和按钮高度，单位为 px。按钮高度上限为列表项高度。 |
 | `switch.width`、`switch.icon_height` | 轨道宽度和旋钮图标尺寸，单位为 px。图标尺寸为 0 时跟随轨道高度。 |
+| `checkbox.size`、`checkbox.rrect`、`checkbox.animation_time` | 方框边长、圆角半径和开关动画时长，默认 16 px、4 px 和 180 ms。时长为 0 时立即切换。 |
 | `selector.item_width` | 设置行选择器的每项宽度，单位为 px。 |
 | `sidebar.width`、`sidebar.animation_time` | 主窗口侧栏首次展开的宽度和展开/紧凑切换时长，宽度单位为 px、时长单位为 ms。宽度默认 192 px，可拖动调整；默认主题时长 500 ms，未配置时回退 180 ms，0 表示立即切换。 |
 | `slider.width`、`slider.least_height` | 滑块厚度和最小长度，单位为 px。 |
@@ -1213,6 +1235,7 @@ text = [0x232629FF, 0x4E5964FF, 0x232629FF]
 | `button.normal`、`button.highlight`、`button.confirm` | 按钮常态、悬停和触发时的底色。 |
 | `button.border` | 按钮和输入框的常态边框。省略时按钮使用纯色填充，输入框用分割线颜色。 |
 | `input.focus_border` | 输入框焦点边框。省略时沿用按钮悬停色。 |
+| `checkbox.off`、`checkbox.on`、`checkbox.check` | 未选中时的空心描边、选中后的填充色和勾号颜色。 |
 | `switch.off`、`switch.on` | 开关的关闭和打开轨道色。 |
 | `selector.track`、`selector.selected` | 选择器的轨道和选中滑块颜色。省略时沿用对应的开关颜色。 |
 | `sidebar.hover`、`sidebar.selected`、`sidebar.selected_text` | 主侧栏导航的悬停/选中背景和选中项文字颜色。省略时沿用按钮悬停色、选择器选中配色和白字。 |

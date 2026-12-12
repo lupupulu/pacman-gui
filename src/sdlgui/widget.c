@@ -2525,3 +2525,185 @@ void widget_messages_update(void){
         bottom+=l->height+8.0f;
     }
 }
+
+/* ---- 复选框 ---- */
+
+static void checkbox_clear(void *p){
+    widget_checkbox_t *cb=p;
+    widget_free_text(cb->text);
+    draft_texture_clear(cb->outline);
+    draft_texture_clear(cb->correct);
+    free(cb->outline);
+    free(cb->correct);
+    free(cb->box);
+}
+
+static void checkbox_animation(void *p,Uint64 elapsed){
+    widget_checkbox_t *cb=p;
+    float step=cb->animation_time?(float)elapsed/(float)cb->animation_time:1.0f;
+    cb->progress=SDL_clamp(cb->start_progress+(cb->on?step:-step),0.0f,1.0f);
+    if(cb->progress==(float)cb->on){
+        layout_set_animation(&cb->l,NULL);
+    }
+}
+
+void widget_checkbox_set(widget_checkbox_t *cb,int on){
+    if(cb==NULL||cb->on==(unsigned)(on!=0)){
+        return;
+    }
+    cb->on=on!=0;
+    cb->start_progress=cb->progress;
+    layout_set_animation(&cb->l,checkbox_animation);
+    layout_update(&cb->l);
+}
+
+static void checkbox_click(int status,void *data){
+    widget_checkbox_t *cb=data;
+    if(!cb->controllable||status!=BUTTON_STATUS_TRIGGER){
+        return;
+    }
+    widget_checkbox_set(cb,!cb->on);
+    if(cb->callback){
+        cb->callback(cb->on,cb->data);
+    }
+}
+
+int widget_checkbox_set_text(widget_checkbox_t *cb,const char *text){
+    if(cb==NULL){
+        return 0;
+    }
+    draft_text_t *label=NULL;
+    if(text&&*text){
+        TTF_Font *font=theme_obtain_font(theme_get_font(TEXT_CONTEXT),theme_get_text_size(TEXT_CONTEXT));
+        if(font==NULL){
+            return 0;
+        }
+        label=draft_create_text(ALIGN_POS_LEFT,ALIGN_SIZE_FIXED,font,NULL,0,0,theme_get_text_color(TEXT_CONTEXT));
+        if(label==NULL){
+            return 0;
+        }
+        label->context=SDL_strdup(text);
+        if(!label->context){
+            free(label);
+            return 0;
+        }
+        label->parent=(sublayout_t *)cb;
+        label->center_ink=1;
+    }
+    widget_free_text(cb->text);
+    cb->text=label;
+    return 1;
+}
+
+static void checkbox_icon(draft_texture_t *icon,unsigned color,float opacity){
+    SDL_SetTextureColorMod(icon->tex,color>>24,(color>>16)&255,(color>>8)&255);
+    SDL_SetTextureAlphaMod(icon->tex,(Uint8)((color&255)*opacity+0.5f));
+    draft_draw_texture(icon);
+}
+
+static void checkbox_colors(widget_checkbox_t *cb){
+    cb->off_color=theme_get_color("checkbox.off");
+    cb->on_color=theme_get_color("checkbox.on");
+    cb->check_color=theme_get_color("checkbox.check");
+    unsigned text=theme_get_text_color(TEXT_CONTEXT);
+    if(cb->text&&cb->text->color!=text){
+        cb->text->color=text;
+        draft_text_clear(cb->text);
+    }
+}
+
+static void checkbox_draw(void *p){
+    widget_checkbox_t *cb=p;
+    float side=SDL_min(cb->size,SDL_min(cb->l.height,cb->l.width));
+    if(side<=0.0f){
+        return;
+    }
+    checkbox_colors(cb);
+    /* 前半段填充方框，后半段放大勾号。共用进度，快速反向时从原位置退回。 */
+    float fill=SDL_min(1.0f,cb->progress/0.7f);
+    fill=fill*fill*(3.0f-2.0f*fill);
+    float mark=SDL_max(0.0f,(cb->progress-0.3f)/0.7f);
+    mark=mark*mark*(3.0f-2.0f*mark);
+    float left=cb->text?0.0f:(cb->l.width-side)*0.5f;
+    cb->outline->width=cb->outline->height=side;
+    cb->outline->align_pos.horizon_offset=left;
+    if(fill<1.0f){
+        checkbox_icon(cb->outline,cb->off_color,1.0f-fill);
+    }
+    if(fill>0.0f){
+        cb->box->width=cb->box->height=side;
+        cb->box->align_pos.horizon_offset=left;
+        cb->box->color=(cb->on_color&0xFFFFFF00u)|(unsigned)((cb->on_color&255)*fill+0.5f);
+        draft_draw_rrect(cb->box);
+    }
+    if(mark>0.0f){
+        float size=side*(0.55f+0.45f*mark);
+        cb->correct->width=cb->correct->height=size;
+        cb->correct->align_pos.horizon_offset=left+(side-size)*0.5f;
+        /* 勾号纹理由主题共享，动画不能改变其他控件的着色。 */
+        SDL_Texture *tex=cb->correct->tex;
+        Uint8 r,g,b,a;
+        SDL_GetTextureColorMod(tex,&r,&g,&b);
+        SDL_GetTextureAlphaMod(tex,&a);
+        checkbox_icon(cb->correct,cb->check_color,mark);
+        SDL_SetTextureColorMod(tex,r,g,b);
+        SDL_SetTextureAlphaMod(tex,a);
+    }
+    if(cb->text&&cb->l.width>side+8.0f){
+        cb->text->align_pos.horizon_offset=side+8.0f;
+        draft_draw_text(cb->text);
+    }
+}
+
+widget_checkbox_t *widget_checkbox_create(void *parent,align_pos_t align_pos,align_size_t align_size,
+    switch_callback_func callback,void *data){
+    float size=theme_get_size("checkbox.size");
+    widget_checkbox_t *cb=layout_create(
+        sizeof(*cb),parent,size,size,checkbox_draw,layout_update,checkbox_clear,NULL,align_pos,align_size
+    );
+    if(cb==NULL){
+        return NULL;
+    }
+    cb->size=size;
+    cb->callback=callback;
+    cb->data=data;
+    cb->controllable=1;
+    cb->animation_time=theme_get_time("checkbox.animation_time");
+    cb->corner_radius=theme_get_size("checkbox.rrect");
+    checkbox_colors(cb);
+
+    /* 用透明描边保留空心区域，独立于父布局底色和系统字体。 */
+    char outline[256];
+    float radius=cb->corner_radius<0?size/2:SDL_min(size/2,cb->corner_radius);
+    SDL_snprintf(outline,sizeof(outline),
+        "<svg xmlns='http://www.w3.org/2000/svg' width='64' height='64'>"
+        "<rect x='3' y='3' width='58' height='58' rx='%d' fill='none' stroke='white' stroke-width='6'/></svg>",
+        SDL_max(0,(int)SDL_roundf(radius/size*64)-3)
+    );
+    cb->outline=draft_create_picture_from_memory(ALIGN_POS_LEFT,ALIGN_SIZE_FIXED,outline,SDL_strlen(outline),size,size);
+    SDL_Texture *check=theme_obtain_icon("check",size);
+    cb->correct=draft_create_texture(ALIGN_POS_LEFT,ALIGN_SIZE_FIXED,check,size,size);
+    cb->box=draft_create_rrect(ALIGN_POS_LEFT,ALIGN_SIZE_FIXED,size,size,cb->corner_radius,cb->on_color,0);
+    if(!cb->outline||!cb->correct||!cb->box){
+        goto fail;
+    }
+    cb->outline->parent=(sublayout_t *)cb;
+    cb->correct->parent=(sublayout_t *)cb;
+    cb->box->parent=(sublayout_t *)cb;
+    bbox_rrect_t *bbox=bbox_create_rrect(ALIGN_POS_CENTER,ALIGN_SIZE_FILL,size,size,0);
+    if(!bbox){
+        goto fail;
+    }
+    layout_button_t *button=layout_button_create(cb,size,size,ALIGN_POS_CENTER,ALIGN_SIZE_FILL,checkbox_click,cb,bbox,NULL);
+    if(!button){
+        free(bbox);
+        goto fail;
+    }
+    button->need_bounce=2;
+    return cb;
+
+fail:
+    layout_detach(&cb->l);
+    layout_delete(&cb->l);
+    return NULL;
+}

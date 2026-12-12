@@ -28,6 +28,11 @@ width = 44.0
 icon_height = 20.0 # 0 表示跟随轨道高度
 rrect = -1
 
+[checkbox]
+size = 16
+rrect = 4
+animation_time = 180
+
 [selector]
 item_width = 80.0
 rrect = 5.0

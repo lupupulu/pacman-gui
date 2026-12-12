@@ -101,6 +101,32 @@ widget_switch_t *widget_switch_create(void *parent,align_pos_t align_pos,align_s
 void widget_switch_set(widget_switch_t *sw,int on);
 
 
+typedef struct {
+    layout_t l;
+    draft_rrect_t *box;
+    draft_texture_t *outline;
+    draft_texture_t *correct;
+    draft_text_t *text;
+    float progress;
+    float start_progress;
+    unsigned on:1;
+    unsigned controllable:1;   /* 0 时忽略鼠标点击，widget_checkbox_set() 仍可设置 */
+    unsigned off_color;
+    unsigned on_color;
+    unsigned check_color;
+    float size;
+    float corner_radius;
+    unsigned long animation_time;
+    switch_callback_func callback;
+    void *data;
+}widget_checkbox_t;
+
+widget_checkbox_t *widget_checkbox_create(void *parent,align_pos_t align_pos,align_size_t align_size,switch_callback_func callback,void *data);
+/* 程序设置不会触发点击回调。文字会复制，传 NULL 可清除。 */
+void widget_checkbox_set(widget_checkbox_t *checkbox,int on);
+int widget_checkbox_set_text(widget_checkbox_t *checkbox,const char *text);
+
+
 typedef void (*selector_callback_func)(size_t now,size_t from,void *data);
 typedef struct {
     layout_list_t l;

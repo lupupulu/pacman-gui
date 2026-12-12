@@ -19,6 +19,11 @@ focus_border = 0x2980B9FF
 off = 0x707D8AFF
 on = 0x2980B9FF
 
+[checkbox]
+off = 0x697681FF
+on = 0x216D9EFF
+check = 0xFFFFFFFF
+
 [selector]
 track = 0xEFF0F1FF
 selected = 0xC4E3F5FF
