@@ -47,7 +47,7 @@
 - 多行函数调用保持 4 空格续行，末尾 `);` 单独一行：
 
   ```c
-  layout_list_t *list=layout_create_list(
+  layout_list_t *list=layout_list_create(
       parent,
       0.0f,
       0.0f,
@@ -64,11 +64,11 @@
 ## 命名与接口
 
 - 类型使用 `_t` 后缀：`layout_t`、`widget_selector_t`、`layout_input_t`。
-- 布局构造函数使用 `layout_create_*`：`layout_create_list`、`layout_create_label`、
-  `layout_create_input`、`layout_create_package`。
+- 布局构造函数使用 `layout_<控件>_create`：`layout_list_create`、
+  `layout_label_create`、`layout_input_create`、`layout_package_create`。
 - 控件构造函数沿用现有前缀：
-  - `widget_create_*`：主题版本
-  - `widget_create_raw_*`：显式传入尺寸/字体/颜色的 raw 版本
+  - `widget_<控件>_create`：主题版本
+  - `widget_<控件>_create_raw`：显式传入尺寸/字体/颜色的 raw 版本
   - `widget_*_set_*`：控件属性设置
 - 内部辅助函数使用 `static`，命名为 `xxx_yyy`；文件内部状态也用 `_` 分隔。
 - 公开函数和结构体字段要能表达用途；已有公开 API 不要随意改名。

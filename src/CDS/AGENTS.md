@@ -166,7 +166,7 @@ int a=( ( (b+c) + (d+e) ) + ( (10-2) / 3 ) ) * 4;
 多行函数调用保持 4 空格续行，末尾 `);` 单独一行：
 
 ```c
-layout_list_t *list=layout_create_list(
+layout_list_t *list=layout_list_create(
     parent,
     0.0f,
     0.0f,

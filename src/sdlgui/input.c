@@ -965,7 +965,7 @@ static void input_draw(void *p){
     draft_draw_text(input->text_draft);
 }
 
-layout_input_t *layout_create_input(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,
+layout_input_t *layout_input_create(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,
     const char *text,TTF_Font *font,unsigned color,size_t max_bytes,
     input_callback_func callback,void *data){
     if(w<=0.0f||h<=0.0f||font==NULL){
@@ -1773,7 +1773,7 @@ static void input_widget_submit(const char *text,void *data){
     }
 }
 
-widget_input_t *widget_create_raw_input(void *parent,float w,float h,float r,align_pos_t align_pos,align_size_t align_size,
+widget_input_t *widget_input_create_raw(void *parent,float w,float h,float r,align_pos_t align_pos,align_size_t align_size,
     TTF_Font *font,const char *text,
     unsigned color,unsigned hover_color,unsigned focus_color,
     unsigned border_color,unsigned focus_border_color,
@@ -1857,7 +1857,7 @@ widget_input_t *widget_create_raw_input(void *parent,float w,float h,float r,ali
     widget->clear_bg=draft_create_rrect(ALIGN_POS_FREE,ALIGN_SIZE_FIXED,1.0f,1.0f,1.0f,0,0);
     widget->placeholder_box=layout_create(sizeof(layout_t),(layout_t *)widget,
         1.0f,1.0f,input_placeholder_draw,layout_update,NULL,NULL,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
-    widget->input=layout_create_input(widget,1.0f,1.0f,ALIGN_POS_FREE,ALIGN_SIZE_FIXED,text,font,text_color,0,
+    widget->input=layout_input_create(widget,1.0f,1.0f,ALIGN_POS_FREE,ALIGN_SIZE_FIXED,text,font,text_color,0,
         input_widget_submit,widget);
     widget->overlay=layout_create(sizeof(layout_t),(layout_t *)widget,
         1.0f,1.0f,input_overlay_draw,layout_update,NULL,NULL,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
@@ -1871,7 +1871,7 @@ widget_input_t *widget_create_raw_input(void *parent,float w,float h,float r,ali
     return widget;
 }
 
-widget_input_t *widget_create_input(void *parent,float width,align_pos_t align_pos,align_size_t align_size,
+widget_input_t *widget_input_create(void *parent,float width,align_pos_t align_pos,align_size_t align_size,
     const char *placeholder,
     input_change_func change_callback,void *change_data,
     input_callback_func submit_callback,void *submit_data){
@@ -1896,7 +1896,7 @@ widget_input_t *widget_create_input(void *parent,float width,align_pos_t align_p
     unsigned hover_color=input_color_gradient(theme_get_color("button.normal"),
         field_color,1,4);
 
-    widget_input_t *widget=widget_create_raw_input(
+    widget_input_t *widget=widget_input_create_raw(
         parent,
         width,
         height,
@@ -1928,11 +1928,11 @@ widget_input_t *widget_create_input(void *parent,float width,align_pos_t align_p
     return widget;
 }
 
-widget_input_t *widget_create_search_input(void *parent,float width,align_pos_t align_pos,align_size_t align_size,
+widget_input_t *widget_search_input_create(void *parent,float width,align_pos_t align_pos,align_size_t align_size,
     const char *placeholder,
     input_change_func change_callback,void *change_data,
     input_callback_func submit_callback,void *submit_data){
-    widget_input_t *widget=widget_create_input(parent,width,align_pos,align_size,placeholder,
+    widget_input_t *widget=widget_input_create(parent,width,align_pos,align_size,placeholder,
         change_callback,change_data,submit_callback,submit_data);
     if(widget==NULL){
         return NULL;

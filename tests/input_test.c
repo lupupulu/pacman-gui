@@ -130,7 +130,7 @@ int main(void)
         return 1;
     }
 
-    layout_label_t *hint = layout_create_label(
+    layout_label_t *hint = layout_label_create(
         layout_root_get_layout(),
         500.0f, 86.0f, ALIGN_POS_FREE,ALIGN_SIZE_FIXED, ALIGN_POS_TOP_LEFT,
         font,
@@ -140,10 +140,10 @@ int main(void)
         theme_get_text_color(TEXT_CONTEXT)
     );
 
-    layout_rect_t *field = layout_create_rect(
+    layout_rect_t *field = layout_rect_create(
         layout_root_get_layout(), FIELD_W, FIELD_H, ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
         theme_get_color("color.1"));
-    layout_input_t *input = layout_create_input(
+    layout_input_t *input = layout_input_create(
         layout_root_get_layout(),
         FIELD_W, FIELD_H, ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
         "中文输入测试：The quick brown fox jumps over the lazy dog",

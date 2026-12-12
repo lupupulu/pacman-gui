@@ -436,7 +436,7 @@ void layout_update(void *p){
     }
 }
 
-layout_rect_t *layout_create_rect(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,unsigned color){
+layout_rect_t *layout_rect_create(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,unsigned color){
     layout_t *p=parent?parent:&root;
     layout_rect_t *r=layout_create(sizeof(layout_rect_t),p,w,h,layout_rect_draw,layout_update,NULL,NULL,align_pos,align_size);
     r->color=color;
@@ -492,7 +492,7 @@ static void layout_label_clear(void *p){
     label->text.context=NULL;
 }
 
-layout_label_t *layout_create_label(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,
+layout_label_t *layout_label_create(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,
     align_pos_t text_align,TTF_Font *font,const char *context,unsigned color){
     if(font==NULL||w<=0.0f||h<=0.0f){
         return NULL;
@@ -2141,7 +2141,7 @@ bbox_rrect_t *bbox_create_rrect(align_pos_t align_pos,align_size_t align_size,fl
     return bbox;
 }
 
-layout_button_t *layout_create_button(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,button_callback_func callback,void *data,...){
+layout_button_t *layout_button_create(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,button_callback_func callback,void *data,...){
     layout_t *p=parent?parent:&root;
     layout_button_t *l=layout_create(sizeof(layout_button_t),p,w,h,NULL,layout_update,layout_button_clear,layout_button_mouse,align_pos,align_size);
     if(l==NULL){
@@ -2475,7 +2475,7 @@ static void layout_list_end(layout_list_t *l){
     l->sons.arr[l->i]->parent=(sublayout_t *)l->sons.arr[l->i-1];
 }
 
-layout_list_t *layout_create_list(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,int direction,...){
+layout_list_t *layout_list_create(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,int direction,...){
     layout_t *parent_layout=parent?parent:&root;
     layout_list_t *l=layout_create(
         sizeof(layout_list_t),parent_layout,w,h,layout_list_draw,layout_list_update,layout_list_clear,layout_list_mouse,align_pos,align_size);
@@ -2869,7 +2869,7 @@ void layout_tab_set_content_height(layout_tab_t *tab,float height){
     }
 }
 
-layout_tab_t *layout_create_tab(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,double content_height,...){
+layout_tab_t *layout_tab_create(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,double content_height,...){
     if(w<=0.0f||h<=0.0f){
         return NULL;
     }

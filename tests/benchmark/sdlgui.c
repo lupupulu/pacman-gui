@@ -44,7 +44,7 @@ static int add_row(layout_list_t *list,TTF_Font *font,int index){
     char title[32];
     bench_row_title(title,sizeof(title),index);
     float label_width=BENCH_WIDTH-BENCH_BUTTON_WIDTH-3*BENCH_INSET;
-    layout_label_t *label=layout_create_label(
+    layout_label_t *label=layout_label_create(
         row,
         label_width,
         BENCH_ROW_HEIGHT,
@@ -54,7 +54,7 @@ static int add_row(layout_list_t *list,TTF_Font *font,int index){
         title,
         0x232629FF
     );
-    widget_button_t *button=widget_create_raw_button(
+    widget_button_t *button=widget_button_create_raw(
         row,
         BENCH_BUTTON_WIDTH,
         BENCH_BUTTON_HEIGHT,
@@ -98,7 +98,7 @@ int main(int argc,char **argv){
         return EXIT_FAILURE;
     }
     TTF_Font *font=theme_obtain_font("sans-serif",14.0f);
-    layout_list_t *list=layout_create_list(
+    layout_list_t *list=layout_list_create(
         layout_root_get_layout(),BENCH_WIDTH,BENCH_HEIGHT,ALIGN_POS_FREE,ALIGN_SIZE_FIXED,0,NULL
     );
     int ready=font!=NULL&&list!=NULL&&render_frame(list,0);

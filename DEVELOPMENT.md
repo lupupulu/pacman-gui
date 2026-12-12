@@ -237,7 +237,7 @@ build/         构建产物（已被 .gitignore 忽略）
 默认窗口为 960×640，最小为 640×420。窄窗口中的软件包来源会移到包名下方，
 避免与名称重叠。侧栏通过 `widget_tabs_select()` 即时切换页面。拖动侧栏右边缘
 可调整宽度，剩余内容区至少保留 400 px。顶部按钮可切换到图标模式；再次展开时恢复
-之前的宽度。应用通过 `widget_create_sidebar()` 定义导航项，再给侧栏的 tabs 挂接对应页面。
+之前的宽度。应用通过 `widget_sidebar_create()` 定义导航项，再给侧栏的 tabs 挂接对应页面。
 侧栏的尺寸和配色由独立的 `[sidebar]` 表配置，`sidebar.width` 设置首次展开宽度，
 `sidebar.animation_time` 控制展开/紧凑切换的动画时长。`[slider]` 配置列表滚动条。
 
@@ -253,8 +253,8 @@ build/         构建产物（已被 .gitignore 忽略）
   `(file,size)`。返回的纹理由主题缓存管理，主题切换或退出后失效。
 - 找不到或加载失败时直接回退到内嵌 lost 问号，不再查找主题自己的 lost。
   `theme_init()` 在 `sdlgui_init()` 中调用，负责预热默认字体和这个占位图标。
-- `widget_create_switch()` 按 `"knob"` 取旋钮，侧栏导航项、内联 `\name`
-  标记以及 `widget_create_sidebar()` 的 `.icon` 字段都直接传图标名或文件。
+- `widget_switch_create()` 按 `"knob"` 取旋钮，侧栏导航项、内联 `\name`
+  标记以及 `widget_sidebar_create()` 的 `.icon` 字段都直接传图标名或文件。
   不再需要预先注册图标规则或分配下标。
 
 内置主题的 `icon_path` 为 `NULL`，它的 lost 图标是一个 64×64 的白色问号，
@@ -312,7 +312,7 @@ static void on_switch(int on,void *data){
     // on: 0=关，1=开
 }
 
-widget_switch_t *sw = widget_create_switch(
+widget_switch_t *sw = widget_switch_create(
     layout_root_get_layout(),
     ALIGN_POS_CENTER,ALIGN_SIZE_FIXED,
     on_switch,
@@ -341,7 +341,7 @@ int on = sw->on;
 不依赖主题的 raw 版本：
 
 ```c
-widget_switch_t *sw = widget_create_raw_switch(
+widget_switch_t *sw = widget_switch_create_raw(
     parent,
     width,          // 轨道总长
     track_height,   // 轨道高度
@@ -357,28 +357,28 @@ widget_switch_t *sw = widget_create_raw_switch(
 );
 ```
 
-`widget_create_switch()` 只负责从主题取尺寸、颜色、动画时长和旋钮纹理，
-然后调用 `widget_create_raw_switch()`。
+`widget_switch_create()` 只负责从主题取尺寸、颜色、动画时长和旋钮纹理，
+然后调用 `widget_switch_create_raw()`。
 
 ## 设置行控件
 
 `widget_item_t` 是设置页常见的“左侧说明 + 右侧控件”行：
 
 ```c
-widget_item_t *s = widget_create_item_switch(
+widget_item_t *s = widget_item_switch_create(
     layout_root_get_layout(), row_align,
     "\\settings Enable feature",
     on_switch, NULL
 );
 
-widget_item_t *b = widget_create_item_with_button(
+widget_item_t *b = widget_item_with_button_create(
     layout_root_get_layout(), row_align,
     "\\package Open settings",
     "\\settings Open",
     on_button, NULL
 );
 
-widget_item_t *sel = widget_create_item_selector(
+widget_item_t *sel = widget_item_selector_create(
     layout_root_get_layout(), row_align,
     "Theme",
     on_theme,
@@ -392,7 +392,7 @@ widget_item_t *sel = widget_create_item_selector(
 - 按钮宽度取 `switch.width`
 - selector 每一项宽度取 `selector.item_width`
 - 行高度取 `item_height`
-- `widget_create_raw_item()` 接受现成的文字 draft 和右侧控件，适合自定义行
+- `widget_item_create_raw()` 接受现成的文字 draft 和右侧控件，适合自定义行
 
 配置示例：
 
@@ -404,7 +404,7 @@ width = 32.0
 item_width = 72.0
 ```
 
-`widget_create_raw_item()` 成功后接管文字 draft；右侧控件会被挂到行布局下。
+`widget_item_create_raw()` 成功后接管文字 draft；右侧控件会被挂到行布局下。
 
 ## 选择器控件
 
@@ -415,7 +415,7 @@ static void on_select(size_t now,size_t from,void *data){
     printf("select %zu (from %zu)\n",now,from);
 }
 
-widget_selector_t *selector = widget_create_selector(
+widget_selector_t *selector = widget_selector_create(
     layout_root_get_layout(),
     ALIGN_POS_CENTER_X,ALIGN_SIZE_FIXED,
     140.0f,                              // 每项宽度
@@ -433,12 +433,12 @@ widget_selector_t *selector = widget_create_selector(
 - 点击后 `callback(now,from,data)`，`now` 是当前项下标，`from` 是原下标。
 - 滑动动画时长取 `switch.animation_time`。
 - 高度取 `button.height`，并保证至少容纳一行字体；`controllable=0` 时忽略点击。
-- `widget_create_selector_title()` 参数相同，但文字使用 `TEXT_TITLE`，高度取标题
+- `widget_selector_create_title()` 参数相同，但文字使用 `TEXT_TITLE`，高度取标题
   行高（至少 `button.height`），适合顶栏/底栏的大号选择器。
 主题版本仍使用可变参数；不依赖主题的 raw 版本才使用数组 + 数量：
 
 ```c
-widget_selector_t *selector = widget_create_raw_selector(
+widget_selector_t *selector = widget_selector_create_raw(
     parent,
     align_pos,align_size,
     item_width,      // 每项宽度
@@ -465,9 +465,9 @@ widget_selector_set_item_width(selector, 180.0f);
 
 - `widget_selector_set_item()` 会复制并替换第 i 项文字，重建该项文字纹理。
 - `widget_selector_set_item_width()` 会重设所有项目的宽度、对齐和文字换行宽度。
-- `widget_create_selector()` / `_title()` 只负责从主题取字体、颜色和动画时长，
-  然后调用 `widget_create_raw_selector()`。
-- `widget_create_slider_vertical()` 将选项竖向排列。选中滑块按
+- `widget_selector_create()` / `_title()` 只负责从主题取字体、颜色和动画时长，
+  然后调用 `widget_selector_create_raw()`。
+- `widget_slider_vertical_create()` 将选项竖向排列。选中滑块按
   `slider.vertical.animation_time` 指定的时长移动，默认 0 ms，立即切换。
 
 ## 滑块控件
@@ -483,8 +483,8 @@ static void on_slide(float offset,void *data){
     layout_list_set_slide((layout_list_t *)data,offset);
 }
 
-layout_list_t *list = layout_create_list(...);
-widget_slider_t *slider = widget_create_slider(
+layout_list_t *list = layout_list_create(...);
+widget_slider_t *slider = widget_slider_create(
     layout_root_get_layout(),
     ALIGN_POS_RIGHT,ALIGN_SIZE_FILL_HEIGHT, // 父布局右侧
     ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
@@ -517,13 +517,13 @@ float content_height=layout_list_get_content_height(list);
 
 ## 可滚动 Tab 布局
 
-`layout_create_tab()` 创建一个整页内容可以上下滚动的页面布局（`layout_tab_t`）。
+`layout_tab_create()` 创建一个整页内容可以上下滚动的页面布局（`layout_tab_t`）。
 它和 `layout_list_t` 的区别是：list 负责一维排列子项；tab 的子布局是普通布局，
 按 align 相对**整页内容**（宽度等于页面宽度，高度等于整页高度）定位，适合设置页、
 详情页这类带任意子控件的可滚动页面。
 
 ```c
-layout_tab_t *page = layout_create_tab(
+layout_tab_t *page = layout_tab_create(
     parent,
     0.0f,
     0.0f,
@@ -563,13 +563,13 @@ page->back_offset = 24.0f;
 
 ## Label 布局
 
-`layout_create_label()` 在 `layout.c` 里提供了一个简单的文字标签布局：
+`layout_label_create()` 在 `layout.c` 里提供了一个简单的文字标签布局：
 
 ```c
 TTF_Font *font = theme_obtain_font(theme_get_font(TEXT_CONTEXT),
                              theme_get_text_size(TEXT_CONTEXT));
 
-layout_label_t *label = layout_create_label(
+layout_label_t *label = layout_label_create(
     parent,
     300.0f, 80.0f,                         // 标签宽高
     ALIGN_POS_CENTER,ALIGN_SIZE_FIXED, // 标签自身位置
@@ -587,7 +587,7 @@ layout_label_t *label = layout_create_label(
 
 ## Package 卡片
 
-`layout_create_package(package_t *package)` 创建一个高 104 的软件包卡片。
+`layout_package_create(package_t *package)` 创建一个高 104 的软件包卡片。
 卡片实现放在 `pacman.c` 里（原来的 `pacman_gui.c/.h` 已合并进去），
 `pacman.h` 只暴露这一个构造函数：
 
@@ -625,7 +625,7 @@ layout_label_t *label = layout_create_label(
 - `settings` 页：空矩形
 
 installed 页是一个容器，里面放 `layout_list_t`、右侧 `widget_slider_t`，
-顶部还有一行搜索框（`widget_create_search_input()`）和空结果提示；
+顶部还有一行搜索框（`widget_search_input_create()`）和空结果提示；
 滑块通过 `layout_list_get_content_height()` 获取内容总长度，并在页面更新时同步
 `layout_list_get_slide()`。卡片宽度由所在的 `layout_list_t` 决定，内部标签和按钮会在
 `package_update()` 中按卡片宽度重新定位。后端没有提供 maintainer/submitter 时，
@@ -876,7 +876,7 @@ static void tabs_size(float *w,float *h){
     *h = layout_root_height();
 }
 
-widget_selector_t *selector = widget_create_selector_title(
+widget_selector_t *selector = widget_selector_create_title(
     layout_root_get_layout(), selector_align, 200.0f,
     on_tab, NULL,                       // 用户 callback 留在 selector 上
     "\\package 软件包",
@@ -885,7 +885,7 @@ widget_selector_t *selector = widget_create_selector_title(
     NULL
 );
 
-widget_tabs_t *tabs = widget_create_tabs(
+widget_tabs_t *tabs = widget_tabs_create(
     layout_root_get_layout(),
     ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
     tabs_size,
@@ -912,7 +912,7 @@ widget_set_tabs(tabs, pages, 3);
 
 ## 输入框布局
 
-`layout_create_input()` 负责输入框的交互和文字显示：
+`layout_input_create()` 负责输入框的交互和文字显示：
 
 - 鼠标进入布局时切换为 I-beam 文本光标
 - 鼠标离开时恢复默认光标
@@ -936,7 +936,7 @@ static void on_submit(const char *text,void *data){
 TTF_Font *font = theme_obtain_font(theme_get_font(TEXT_CONTEXT),
                              theme_get_text_size(TEXT_CONTEXT));
 
-layout_input_t *input = layout_create_input(
+layout_input_t *input = layout_input_create(
     layout_root_get_layout(),
     320.0f,                     // 宽
     44.0f,                      // 高
@@ -1015,7 +1015,7 @@ float text_width = input->text_width;
 `cursor` 是 UTF-8 字节下标，并且始终落在字符边界上。`max_bytes` 限制的是
 文本字节数（不含结尾 `\0`），截断时不会留下半个 UTF-8 字符。
 背景、光标和光标闪烁由外部根据这些状态绘制；需要现成的外观和鼠标交互时
-用下面的 `widget_create_input()`。
+用下面的 `widget_input_create()`。
 
 `layout_input` 也提供程序化编辑接口，供控件层组合使用：
 `layout_input_set_text()`、`layout_input_set_cursor()`、
@@ -1031,8 +1031,8 @@ float text_width = input->text_width;
 
 ## 输入框控件
 
-`widget_create_input()` 在 `layout_input_t` 之上补全外观和鼠标交互，
-开箱即用；`widget_create_search_input()` 是搜索框版本，额外带放大镜图标和
+`widget_input_create()` 在 `layout_input_t` 之上补全外观和鼠标交互，
+开箱即用；`widget_search_input_create()` 是搜索框版本，额外带放大镜图标和
 清除按钮。
 
 ```c
@@ -1040,7 +1040,7 @@ static void on_search_change(const char *text, void *data){
     // 每次内容变化后调用：键盘、粘贴、清除按钮、set_text 都会触发
 }
 
-widget_input_t *search = widget_create_search_input(
+widget_input_t *search = widget_search_input_create(
     panel,
     0.0f,                       // 宽度，<=0 时取父布局宽度
     ALIGN_POS_CENTER_X,ALIGN_SIZE(ALIGN_OFFSET,ALIGN_FIXED,-32.0f,0),
@@ -1084,7 +1084,7 @@ widget_input_focus(search);                   // 直接聚焦
 `sdlgui_handle_event()` 处理完键盘事件后，下一帧就能收到回调；
 `widget_input_set_text()` 同样通过这个路径通知调用方。
 
-输入框控件不读取主题时用 `widget_create_raw_input()`：尺寸、圆角、字体、
+输入框控件不读取主题时用 `widget_input_create_raw()`：尺寸、圆角、字体、
 背景/悬停/聚焦色、边框色、文字/占位/光标/清除按钮颜色和动画时长全部由
 调用方传入，适合嵌到自定义配色的面板里。
 

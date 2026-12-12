@@ -1091,7 +1091,7 @@ static void package_update(void *p){
 
 static layout_label_t *package_label(layout_t *card,TTF_Font *font,
     const char *text,unsigned color){
-    layout_label_t *label=layout_create_label(
+    layout_label_t *label=layout_label_create(
         card,
         120.0f,
         18.0f,
@@ -1183,7 +1183,7 @@ static void package_remove_click(int status,void *data){
     }
 }
 
-layout_rect_t *layout_create_package(package_t *package){
+layout_rect_t *layout_package_create(package_t *package){
     if(package==NULL){
         return NULL;
     }
@@ -1240,7 +1240,7 @@ layout_rect_t *layout_create_package(package_t *package){
     char source_text[256];
     snprintf(source_text,sizeof(source_text),_("Source: %s"),
         pacman_package_source_name(package));
-    card->source=layout_create_label(
+    card->source=layout_label_create(
         (layout_t *)card,
         PACKAGE_SOURCE_WIDTH,
         22.0f,
@@ -1336,7 +1336,7 @@ layout_rect_t *layout_create_package(package_t *package){
     snprintf(card->primary_text,sizeof(card->primary_text),"%s",primary_text);
     snprintf(card->remove_text,sizeof(card->remove_text),"%s",_("\\delete Remove"));
     if(manageable){
-        card->primary=widget_create_button(
+        card->primary=widget_button_create(
             card,
             PACKAGE_PRIMARY_WIDTH,
             ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
@@ -1350,7 +1350,7 @@ layout_rect_t *layout_create_package(package_t *package){
         }
 
         if(package->stat!=PKG_STAT_NULL){
-            card->remove=widget_create_button(
+            card->remove=widget_button_create(
                 card,
                 PACKAGE_DELETE_WIDTH,
                 ALIGN_POS_FREE,ALIGN_SIZE_FIXED,

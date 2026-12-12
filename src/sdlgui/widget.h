@@ -50,17 +50,17 @@ typedef struct {
 
 /* 按钮的尺寸、圆角、字体、常态/悬停/按下颜色、文字颜色和动画时长
  * 全部由调用方传入，不读取主题。文字里的 \icon 仍通过图标注册表解析。
- * 需要主题样式时用 widget_create_button()。 */
-widget_button_t *widget_create_raw_button(void *parent,float w,float h,float r,align_pos_t align_pos,align_size_t align_size,
+ * 需要主题样式时用 widget_button_create()。 */
+widget_button_t *widget_button_create_raw(void *parent,float w,float h,float r,align_pos_t align_pos,align_size_t align_size,
     TTF_Font *font,const char *text,
     unsigned color,unsigned hover_color,unsigned press_color,unsigned text_color,
     unsigned long animation_time,
     button_callback_func callback,void *data);
-/* 读取主题高度/圆角/字体/配色和动画时长，然后调用 widget_create_raw_button()。 */
-widget_button_t *widget_create_button(void *parent,float width,align_pos_t align_pos,align_size_t align_size,const char *text,
+/* 读取主题高度/圆角/字体/配色和动画时长，然后调用 widget_button_create_raw()。 */
+widget_button_t *widget_button_create(void *parent,float width,align_pos_t align_pos,align_size_t align_size,const char *text,
     button_callback_func callback,void *data);
-/* 与 widget_create_button() 相同，但字体和文字颜色使用 TEXT_SUBTITLE。 */
-widget_button_t *widget_create_button_subtitle(void *parent,float width,align_pos_t align_pos,align_size_t align_size,const char *text,
+/* 与 widget_button_create() 相同，但字体和文字颜色使用 TEXT_SUBTITLE。 */
+widget_button_t *widget_button_create_subtitle(void *parent,float width,align_pos_t align_pos,align_size_t align_size,const char *text,
     button_callback_func callback,void *data);
 /* 重建按钮文字（支持 \icon 标记），成功返回 1。 */
 int widget_button_set_text(widget_button_t *button,const char *text);
@@ -88,14 +88,14 @@ typedef struct {
 /* 不读取主题的开关：轨道宽高、圆角半径、旋钮高度、关/开轨道颜色、
  * 动画时长、旋钮纹理全部由调用方传入。r<0 表示取轨道高度的一半。
  * 旋钮纹理不由开关释放。 */
-widget_switch_t *widget_create_raw_switch(void *parent,float w,float track_h,float knob_h,
+widget_switch_t *widget_switch_create_raw(void *parent,float w,float track_h,float knob_h,
     float r,align_pos_t align_pos,align_size_t align_size,unsigned off_color,unsigned on_color,
     unsigned long animation_time,SDL_Texture *knob_icon,
     switch_callback_func callback,void *data);
 
 /* 开关总长取 switch.width，高度取 button.height，旋钮高度取
  * switch.icon_height，颜色、动画与旋钮纹理也取主题值。 */
-widget_switch_t *widget_create_switch(void *parent,align_pos_t align_pos,align_size_t align_size,switch_callback_func callback,void *data);
+widget_switch_t *widget_switch_create(void *parent,align_pos_t align_pos,align_size_t align_size,switch_callback_func callback,void *data);
 
 /* 程序化设置状态；会启动旋钮动画，但不触发 callback。 */
 void widget_switch_set(widget_switch_t *sw,int on);
@@ -132,7 +132,7 @@ typedef struct {
 /* 不读取主题的 selector：项目宽度/高度、圆角半径、字体、项目数组、
  * 轨道/选中/文字颜色、动画时长全部由调用方传入。r<0 表示取高度的一半。
  * items 可以为 NULL，表示 count 个空项目；数组中的 NULL 项同样按空文字处理。 */
-widget_selector_t *widget_create_raw_selector(void *parent,align_pos_t align_pos,align_size_t align_size,float item_width,
+widget_selector_t *widget_selector_create_raw(void *parent,align_pos_t align_pos,align_size_t align_size,float item_width,
     float height,float r,TTF_Font *font,const char *const *items,size_t count,
     unsigned track_color,unsigned selected_color,unsigned text_color,
     unsigned long animation_time,
@@ -141,14 +141,14 @@ widget_selector_t *widget_create_raw_selector(void *parent,align_pos_t align_pos
 /* 可变参数部分是若干项目文字，以 NULL 结尾；每项宽度不超过 item_width。
  * 文字支持 draft_create_icon_with_text() 的 \icon 标记。
  * 点击切换后 callback(now,from,data)。 */
-widget_selector_t *widget_create_selector(void *parent,align_pos_t align_pos,align_size_t align_size,float item_width,
+widget_selector_t *widget_selector_create(void *parent,align_pos_t align_pos,align_size_t align_size,float item_width,
     selector_callback_func callback,void *data,...);
 /* 大号选择器：文字使用 TEXT_TITLE，高度取标题行高（至少 button.height）。 */
-widget_selector_t *widget_create_selector_title(void *parent,align_pos_t align_pos,align_size_t align_size,float item_width,
+widget_selector_t *widget_selector_create_title(void *parent,align_pos_t align_pos,align_size_t align_size,float item_width,
     selector_callback_func callback,void *data,...);
 
 /* 竖向滑动选择器，每行一项。切换时长读取 slider.vertical.animation_time。 */
-widget_selector_t *widget_create_slider_vertical(void *parent,align_pos_t align_pos,align_size_t align_size,
+widget_selector_t *widget_slider_vertical_create(void *parent,align_pos_t align_pos,align_size_t align_size,
     float item_width,float item_height,TTF_Font *font,const char *const *items,size_t count,
     selector_callback_func callback,void *data);
 
@@ -185,7 +185,7 @@ typedef struct {
  * 先切换页面，再调用原 callback。删除 tabs 时，外部 selector 的 callback 会恢复。
  * widget_set_tabs 把页面挂到 tabs 内，只有当前页 enable/active=1；
  * 页面布局由 tabs 接管，删除 tabs 时会一并删除。 */
-widget_tabs_t *widget_create_tabs(void *parent,align_pos_t align_pos,align_size_t align_size,widget_size_func get_size,widget_selector_t *selector);
+widget_tabs_t *widget_tabs_create(void *parent,align_pos_t align_pos,align_size_t align_size,widget_size_func get_size,widget_selector_t *selector);
 
 /* l 是 layout_t* 数组，n 是数组长度；传 NULL/0 可清空页面。 */
 void widget_set_tabs(widget_tabs_t *tabs,void *l,size_t n);
@@ -233,7 +233,7 @@ typedef struct widget_sidebar_t {
  * 控件会复制标题和导航项；content_min_width 为右侧内容区的最小宽度。
  * 首次展开宽度和导航配色读取主题的 [sidebar] 表，开合时长读取
  * sidebar.animation_time。 */
-widget_sidebar_t *widget_create_sidebar(layout_t *parent,align_pos_t align_pos,align_size_t align_size,float content_min_width,
+widget_sidebar_t *widget_sidebar_create(layout_t *parent,align_pos_t align_pos,align_size_t align_size,float content_min_width,
     const char *title,const widget_sidebar_item_t *items,size_t count);
 /* tabs 归侧栏管理。用 widget_set_tabs() 按导航项的对应顺序设置页面。 */
 widget_tabs_t *widget_sidebar_get_tabs(widget_sidebar_t *sidebar);
@@ -265,7 +265,7 @@ typedef struct {
 /* all_height 是内容总长度，direction=0 竖向、1 横向；滑块长度取视口与内容的
  * 比例并限制在 least_height 以上。callback 收到绝对滚动偏移，
  * 可直接用于 layout_list_set_slide()。 */
-widget_slider_t *widget_create_slider(void *parent,align_pos_t align_pos,align_size_t align_size,align_pos_t slider_pos,align_size_t slider_size,
+widget_slider_t *widget_slider_create(void *parent,align_pos_t align_pos,align_size_t align_size,align_pos_t slider_pos,align_size_t slider_size,
     float all_height,int direction,slider_callback_func callback,void *data);
 
 /* 同步滑块位置（例如列表滚轮滚动后调用），不触发 callback。 */
@@ -291,16 +291,16 @@ typedef struct {
 /* 左侧文字 + 右侧控件的通用行布局。
  * text 的所有权会在成功后交给 item；widget 会被挂到 item 下。
  * w<=0 时由 align 决定宽度，h<=0 时使用主题 item_height。 */
-widget_item_t *widget_create_raw_item(void *parent,align_pos_t align_pos,align_size_t align_size,float w,float h,
+widget_item_t *widget_item_create_raw(void *parent,align_pos_t align_pos,align_size_t align_size,float w,float h,
     draft_texture_t *text,int type,void *widget);
 
 /* 右侧开关/按钮；按钮宽度取主题 switch_width。 */
-widget_item_t *widget_create_item_switch(void *parent,align_pos_t align_pos,align_size_t align_size,const char *text,
+widget_item_t *widget_item_switch_create(void *parent,align_pos_t align_pos,align_size_t align_size,const char *text,
     switch_callback_func callback,void *data);
-widget_item_t *widget_create_item_with_button(void *parent,align_pos_t align_pos,align_size_t align_size,const char *text,
+widget_item_t *widget_item_with_button_create(void *parent,align_pos_t align_pos,align_size_t align_size,const char *text,
     const char *button,button_callback_func callback,void *data);
 /* 右侧 selector；每一项宽度取主题 selector_item_width。 */
-widget_item_t *widget_create_item_selector(void *parent,align_pos_t align_pos,align_size_t align_size,const char *text,
+widget_item_t *widget_item_selector_create(void *parent,align_pos_t align_pos,align_size_t align_size,const char *text,
     selector_callback_func callback,void *data,...);
 
 

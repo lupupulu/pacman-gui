@@ -46,7 +46,7 @@
 
 /* 通过 pacman.c 的统一包视图生成列表。 */
 static layout_list_t *package_list_create(layout_t *parent){
-    layout_list_t *list=layout_create_list(
+    layout_list_t *list=layout_list_create(
         parent,
         0.0f,
         0.0f,
@@ -122,7 +122,7 @@ static void settings_page_draw(void *p){
 
 static layout_label_t *page_label(layout_t *parent,const char *text,float y,
     theme_text_t level){
-    return layout_create_label(parent,1.0f,28.0f,
+    return layout_label_create(parent,1.0f,28.0f,
         ALIGN_POS(ALIGN_CENTER,ALIGN_START,0.0f,y),ALIGN_SIZE(ALIGN_OFFSET,ALIGN_FIXED,-PAGE_MARGIN*2.0f,0),
         ALIGN_POS_LEFT,theme_obtain_font(theme_get_font(level),theme_get_text_size(level)),
         text,theme_get_text_color(level));
@@ -329,7 +329,7 @@ static void packages_page_scan(packages_page_t *page){
         }
         budget--;
 
-        layout_rect_t *card=layout_create_package(package);
+        layout_rect_t *card=layout_package_create(package);
         if(card==NULL||!layout_list_add(page->list,(layout_t *)card)){
             if(card!=NULL){
                 layout_delete((layout_t *)card);
@@ -486,7 +486,7 @@ static void packages_page_slide(float offset,void *data){
 }
 
 static layout_label_t *packages_page_hint(layout_t *parent,const char *text){
-    layout_label_t *label=layout_create_label(
+    layout_label_t *label=layout_label_create(
         parent,
         1.0f,
         32.0f,
@@ -535,7 +535,7 @@ static packages_page_t *packages_page_create(void){
         return NULL;
     }
 
-    page->slider=widget_create_slider(
+    page->slider=widget_slider_create(
         (layout_t *)&page->rect.l,
         ALIGN_POS_RIGHT,ALIGN_SIZE_FILL_HEIGHT,
         ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
@@ -548,7 +548,7 @@ static packages_page_t *packages_page_create(void){
         return NULL;
     }
 
-    page->search=widget_create_search_input(
+    page->search=widget_search_input_create(
         (layout_t *)&page->rect.l,
         1.0f,
         ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
@@ -691,7 +691,7 @@ static void installed_page_add_card(installed_page_t *page,size_t index){
         return;
     }
 
-    layout_rect_t *card=layout_create_package(package);
+    layout_rect_t *card=layout_package_create(package);
     if(card==NULL||!layout_list_add(page->list,(layout_t *)card)){
         if(card!=NULL){
             layout_delete((layout_t *)card);
@@ -865,7 +865,7 @@ static installed_page_t *installed_page_create(void){
         return NULL;
     }
 
-    page->slider=widget_create_slider(
+    page->slider=widget_slider_create(
         (layout_t *)&page->rect.l,
         ALIGN_POS_RIGHT,ALIGN_SIZE_FILL_HEIGHT,
         ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
@@ -879,7 +879,7 @@ static installed_page_t *installed_page_create(void){
     }
 
     /* 搜索框和空状态提示在列表之后创建，绘制时会盖住滚动到顶部的卡片 */
-    page->search=widget_create_search_input(
+    page->search=widget_search_input_create(
         (layout_t *)&page->rect.l,
         1.0f,
         ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
@@ -895,7 +895,7 @@ static installed_page_t *installed_page_create(void){
     }
     widget_input_set_max_bytes(page->search,sizeof(page->filter)-1);
 
-    page->empty_hint=layout_create_label(
+    page->empty_hint=layout_label_create(
         (layout_t *)&page->rect.l,
         1.0f,
         32.0f,
@@ -937,7 +937,7 @@ static void package_filters_update(void *p){
 
 static widget_selector_t *package_filter_group(layout_t *panel,TTF_Font *font,float y,
     const char *title,const char *const *items,size_t count){
-    layout_label_t *heading=layout_create_label(
+    layout_label_t *heading=layout_label_create(
         panel,1.0f,22.0f,ALIGN_POS(ALIGN_START,ALIGN_START,0,y),
         ALIGN_SIZE_FILL_WIDTH,ALIGN_POS_LEFT,font,title,theme_get_text_color(TEXT_SUBTITLE)
     );
@@ -946,7 +946,7 @@ static widget_selector_t *package_filter_group(layout_t *panel,TTF_Font *font,fl
     }
     heading->text.center_ink=1;
     draft_text_clear(&heading->text);
-    return widget_create_slider_vertical(
+    return widget_slider_vertical_create(
         panel,ALIGN_POS(ALIGN_START,ALIGN_START,0,y+22.0f),ALIGN_SIZE_FIXED,
         panel->width,24.0f,font,items,count,package_filter_changed,NULL
     );
@@ -1067,7 +1067,7 @@ int init_ui(void){
         {.text=_("Settings"),.icon="settings"}
     };
     size_t count=sizeof(navigation)/sizeof(navigation[0]);
-    widget_sidebar_t *sidebar=widget_create_sidebar(layout_root_get_layout(),ALIGN_POS_CENTER,ALIGN_SIZE_FILL,
+    widget_sidebar_t *sidebar=widget_sidebar_create(layout_root_get_layout(),ALIGN_POS_CENTER,ALIGN_SIZE_FILL,
         400.0f,_("Software"),navigation,count);
     if(sidebar==NULL){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("Failed to create main tabs"));

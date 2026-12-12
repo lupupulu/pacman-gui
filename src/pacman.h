@@ -184,7 +184,7 @@ void pacman_search_run(void);
 void pacman_search_all(const char *keyword);
 
 /* 生成一张软件包卡片（首页 packages/installed 共用）。 */
-layout_rect_t *layout_create_package(package_t *package);
+layout_rect_t *layout_package_create(package_t *package);
 
 /* 卡片上显示的来源包管理器名：普通后端用 pacman_t.name；alpm 后端里
  * 非 AUR 包显示 "pacman"，AUR/外部包显示 "aur"。返回借用字符串。 */

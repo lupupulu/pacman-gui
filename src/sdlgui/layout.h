@@ -150,7 +150,7 @@ typedef struct {
     unsigned color;
 }layout_rect_t; // 测试用矩形布局
 void layout_rect_draw(void *l);
-layout_rect_t *layout_create_rect(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,unsigned color);
+layout_rect_t *layout_rect_create(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,unsigned color);
 
 
 
@@ -266,7 +266,7 @@ typedef struct {
  * text_align 使用位置对齐，未指定的轴从标签左侧或顶部开始。
  * context 会被复制；字体和颜色沿用 draft_create_text() 的语义。 */
 void layout_label_draw(void *l);
-layout_label_t *layout_create_label(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,
+layout_label_t *layout_label_create(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,
     align_pos_t text_align,TTF_Font *font,const char *context,unsigned color);
 
 
@@ -341,7 +341,7 @@ typedef struct {
 }layout_button_t;
 
 /* 可变参数是若干 bbox 指针，以 NULL 结尾；所有权交给按钮，layout_button_clear() 会释放。 */
-layout_button_t *layout_create_button(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,button_callback_func callback,void *data,...);
+layout_button_t *layout_button_create(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,button_callback_func callback,void *data,...);
 
 void layout_button_clear(void *l);
 void layout_button_mouse(void *l);
@@ -375,7 +375,7 @@ typedef struct {
 
 /* create 时传入的子布局会从原 parent 摘下并交给 list 管理；
  * layout_list_clear() 负责释放它们。direction=0 竖向排列，非 0 横向排列。 */
-layout_list_t *layout_create_list(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,int direction,...);
+layout_list_t *layout_list_create(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,int direction,...);
 
 /* 向 list 追加一个已经创建的布局；成功后布局归 list 所有。 */
 int layout_list_add(layout_list_t *l,layout_t *item);
@@ -417,7 +417,7 @@ typedef struct {
 
 /* content_height>0 时固定整页高度；<=0 时按子布局自动计算（至少为视口高度）。
  * 变参是若干 layout_t*，以 NULL 结尾；子布局归 tab 所有。 */
-layout_tab_t *layout_create_tab(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,double content_height,...);
+layout_tab_t *layout_tab_create(void *parent,float w,float h,align_pos_t align_pos,align_size_t align_size,double content_height,...);
 
 /* 追加一个页面子布局；它的 align 相对整页（to_draw）计算。成功后归 tab 所有。 */
 int layout_tab_add(layout_tab_t *tab,layout_t *item);
