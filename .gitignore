@@ -4,6 +4,7 @@ build/
 .cache/
 compile_commands.json
 hide/
+src/CDS/
 
 __pycache__/
 *.pyc

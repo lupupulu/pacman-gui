@@ -15,8 +15,13 @@
 
 TARGET  := build/pacman-gui
 SRCDIR  := src
-# src/*.c 加上一级子目录；CDS 单头文件库的实现单元在 src/CDS/cds.c
-SRCS    := $(wildcard $(SRCDIR)/*.c $(SRCDIR)/*/*.c)
+CDS_DIR := $(SRCDIR)/CDS
+CDS_REPO := https://github.com/lupupulu/CDS.git
+CDS_TAG := v0.4.0
+CDS_SRC := $(CDS_DIR)/cds.c
+# src/*.c 加上一级子目录；CDS 单头文件库的实现单元在 src/CDS/cds.c。
+# 显式加入 CDS_SRC，保证目录缺失时也能先准备依赖再编译。
+SRCS    := $(sort $(wildcard $(SRCDIR)/*.c $(SRCDIR)/*/*.c) $(CDS_SRC))
 
 # 嵌入字体：构建时把 assets/ 里的 TTF 转成 build/pacman_pixel_font.c，
 # 再和 src/*.c 一起编译链接。生成物全部留在 build/ 下，make clean 会清掉。
@@ -166,9 +171,19 @@ CFLAGS  += -O0 -g3 -fsanitize=address,undefined
 LDFLAGS += -fsanitize=address,undefined
 endif
 
-.PHONY: all run debug clean font locale app run-app compdb
+.PHONY: all run debug clean font locale app run-app compdb prepare-cds
 
-all: $(TARGET) $(LOCALE_MOS)
+all: prepare-cds $(TARGET) $(LOCALE_MOS)
+
+# 所有对象都等待 CDS 准备完成，避免并行构建时头文件尚未克隆。
+$(OBJS): | prepare-cds
+
+# 目录缺失时，让 make 先准备 CDS，再解析源文件和旧依赖文件中的头文件。
+$(CDS_SRC): | prepare-cds
+$(CDS_DIR)/%.h: | prepare-cds
+
+prepare-cds:
+	@sh tools/prepare_cds.sh "$(CDS_DIR)" "$(CDS_REPO)" "$(CDS_TAG)"
 
 $(TARGET): $(OBJS)
 	@mkdir -p $(dir $@)
