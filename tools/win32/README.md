@@ -15,6 +15,9 @@
 
 ## 依赖
 
+- 安装 Git for Windows。两个构建脚本都会先同步 SDLGUI 的 `dev` 分支到 `src/sdlgui/`，可通过环境变量 `SDLGUI_REPO` 指定 Git 来源。
+- 先在项目根目录用 Git Bash 执行 `sh tools/prepare_cds.sh src/CDS https://github.com/lupupulu/CDS.git v0.4.1`，也可用本地 CDS 仓库路径替换 URL。
+
 - **MinGW**：MSYS2，安装 `mingw-w64-x86_64-gcc`，把 `C:\msys64\mingw64\bin` 加进 PATH；
   SDL3 的 MinGW 开发包按 `tools/build-windows.sh` 的方式解压到 `windows/x86_64-w64-mingw32`
 - **MSVC**：Visual Studio Build Tools（C++ 工作负载），先运行 `extract-sdl.bat` 准备 VC 开发包
@@ -41,4 +44,4 @@ tools\win32\build-msvc.bat
 - MinGW 下会定义 `SDLGUI_NO_GETTEXT`：头文件里的 `libintl.h` 会被找到，但没有链接
   gettext 运行库，界面按英文 msgid 显示。
 - 主题/图标从可执行文件旁边的 `assets/` 加载；SDLGUI 的主题搜索路径在 Windows 上用
-  `;` 分隔，`sdlgui_find_file_in_path()` 会正确处理盘符里的冒号。
+  `;` 分隔，`confc_find_path()` 会正确处理盘符里的冒号。

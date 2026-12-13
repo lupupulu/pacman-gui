@@ -1,0 +1,122 @@
+--- a/confc.h
++++ b/confc.h
+@@ -3342,7 +3342,7 @@
+     return strlen(lit)==len&&memcmp(str,lit,len)==0;
+ }
+
+-static int yaml_parse_plain_int(const char *str,size_t len,long *out){
++static int yaml_parse_plain_int(const char *str,size_t len,long long *out){
+     size_t k=0;
+     int neg=0;
+     if(k<len&&(str[k]=='+'||str[k]=='-')){
+@@ -3359,7 +3359,7 @@
+         k+=2;
+     }
+
+-    unsigned long acc=0;
++    unsigned long long acc=0;
+     int overflow=0;
+     size_t digits=0;
+     while(k<len){
+@@ -3375,10 +3375,10 @@
+         if(d<0||d>=base){
+             return 0;
+         }
+-        if(acc>(~(unsigned long)0-(unsigned long)d)/(unsigned long)base){
++        if(acc>(~(unsigned long long)0-(unsigned long long)d)/(unsigned long long)base){
+             overflow=1;
+         }
+-        acc=acc*(unsigned long)base+(unsigned long)d;
++        acc=acc*(unsigned long long)base+(unsigned long long)d;
+         digits++;
+         k++;
+     }
+@@ -3387,15 +3387,15 @@
+         return 0;
+     }
+     if(neg){
+-        if(acc>(unsigned long)LONG_MAX+1UL){
++        if(acc>(unsigned long long)LLONG_MAX+1ULL){
+             return 0;
+         }
+-        *out=(long)(0-acc);
++        *out=(long long)(0-acc);
+     }else{
+-        if(acc>(unsigned long)LONG_MAX){
++        if(acc>(unsigned long long)LLONG_MAX){
+             return 0;
+         }
+-        *out=(long)acc;
++        *out=(long long)acc;
+     }
+     return 1;
+ }
+@@ -3486,7 +3486,7 @@
+         return (confc_type_t *)value;
+     }
+
+-    long iv=0;
++    long long iv=0;
+     if(yaml_parse_plain_int(str,len,&iv)){
+         confc_integer_t *value;
+         CONFC_MALLOC(value,sizeof(confc_integer_t),return NULL);
+@@ -4689,7 +4689,7 @@
+
+ /* 把已经过文法校验的十进制整数文本（-?(0|[1-9][0-9]*)）转成 long；
+    放不进 long 时返回 0，由调用方退化成浮点 */
+-static int json_text_to_long(const char *text,size_t len,long *out){
++static int json_text_to_long(const char *text,size_t len,long long *out){
+     size_t k=0;
+     int neg=0;
+     if(text[k]=='-'){
+@@ -4697,25 +4697,25 @@
+         k++;
+     }
+
+-    unsigned long acc=0;
++    unsigned long long acc=0;
+     for(;k<len;k++){
+-        unsigned long d=(unsigned long)(text[k]-'0');
+-        if(acc>(~(unsigned long)0-d)/10){
++        unsigned long long d=(unsigned long long)(text[k]-'0');
++        if(acc>(~(unsigned long long)0-d)/10){
+             return 0;
+         }
+         acc=acc*10+d;
+     }
+
+     if(neg){
+-        if(acc>(unsigned long)LONG_MAX+1UL){
++        if(acc>(unsigned long long)LLONG_MAX+1ULL){
+             return 0;
+         }
+-        *out=(long)(0-acc);
++        *out=(long long)(0-acc);
+     }else{
+-        if(acc>(unsigned long)LONG_MAX){
++        if(acc>(unsigned long long)LLONG_MAX){
+             return 0;
+         }
+-        *out=(long)acc;
++        *out=(long long)acc;
+     }
+     return 1;
+ }
+@@ -4737,7 +4737,7 @@
+
+ /* 解析一个数字，严格按 RFC 8259 的文法：
+    -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?
+-   没有小数部分和指数的记成 CONFC_INTEGER，放不进 long 时退化成 CONFC_FLOAT。
++   没有小数部分和指数的记成 CONFC_INTEGER，放不进 long long 时退化成 CONFC_FLOAT。
+    数字后面该是分隔符，交给调用方检查 */
+ static confc_type_t *json_parse_number(const char *file,size_t *i){
+ #define i (*i)
+@@ -4787,7 +4787,7 @@
+     }
+
+     confc_type_t *value=NULL;
+-    long iv=0;
++    long long iv=0;
+     if(!is_float&&json_text_to_long(&file[start],j-start,&iv)){
+         value=confc_new_node(sizeof(confc_integer_t),CONFC_INTEGER);
+         if(value!=NULL){

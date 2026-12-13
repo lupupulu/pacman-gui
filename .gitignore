@@ -5,6 +5,7 @@ build/
 compile_commands.json
 hide/
 src/CDS/
+src/sdlgui/
 
 __pycache__/
 *.pyc

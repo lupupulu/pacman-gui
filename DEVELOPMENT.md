@@ -6,9 +6,10 @@
 ## 依赖
 
 - C99 编译器（gcc / clang）
+- SDLGUI（构建前通过 Git 同步 `dev` 分支）
 - SDL3 + SDL3_ttf + SDL3_image 开发包
 - make
-- git（首次构建时克隆 CDS v0.4.0）
+- git（首次构建时克隆 CDS v0.4.1）
 - Python 3.9+（构建时运行 `tools/ttf_to_c.py`，把字体嵌成 C）
 - 字体解析：macOS 用系统 CoreText；Linux 用 fontconfig
 - gettext（可选，仅用于本地化）
@@ -27,7 +28,7 @@ brew install sdl3 sdl3_ttf sdl3_image # 必需
 brew install pkgconf gettext      # 可选：pkg-config；gettext 用于本地化
 ```
 
-macOS 不需要 fontconfig：`src/sdlgui/fontlookup.c` 直接调用系统 CoreText，
+macOS 不需要 fontconfig：`src/sdlgui/src/sdlgui/fontlookup.c` 直接调用系统 CoreText，
 还能把 `monospace` / `sans-serif` / `serif` 这类通用族名映射到 Menlo、SF Pro、
 Times New Roman。没有 gettext 时 `_()` 会退化成英文原文，程序照常编译运行。
 
@@ -49,8 +50,13 @@ make OPT=-Os LTO=1
 make OPT=-O3 LTO=1
 ```
 
-首次构建会通过 `git` 把 CDS `v0.4.0` 克隆到 `src/CDS/`，需要网络；
-如果当前提交已经是 `v0.4.0`，`prepare-cds` 会跳过拉取。
+首次构建用 Git 从同级 `../CDS` 或上游克隆 CDS `v0.4.1` 到 `src/CDS/`，可用 `CDS_REPO` 指定来源；
+如果当前提交已经是 `v0.4.1`，`prepare-cds` 会跳过拉取。
+
+`make prepare-sdlgui` 可单独同步 SDLGUI。普通构建会从
+`https://github.com/lupupulu/sdlgui.git` 获取最新的 `dev`，也可用 `SDLGUI_REPO` 指定其他 Git 地址或本地路径。
+请在独立仓库开发，`src/sdlgui/` 是构建副本。有未提交修改或无法获取分支时会停止构建。
+`build/sdlgui.mk` 记录本次使用的提交，版本变化时 Make 会重新收集源文件。`make clean` 无需联网。
 
 `make` 在 macOS 上没有装 pkg-config 也能工作：Makefile 会退回
 `$(brew --prefix)` 下的 `include/` 和 `lib/`；装了 pkg-config 则自动使用
@@ -164,7 +170,7 @@ src/pacman_linux.c/.h     Linux 后端注册及 Wine、Waydroid 只读枚举
 src/pacman_flatpak.c      Flatpak 应用枚举、搜索和操作
 src/pacman_alpm.c/.h      libalpm 已安装包后端
 src/pacman_homebrew.c/.h  Homebrew 后端（已安装枚举与可安装包搜索）
-src/sdlgui/
+src/sdlgui/src/sdlgui/
   sdlgui.c/.h       窗口、鼠标、绘制、事件循环与高 DPI 处理
   layout.c/.h       布局树、draft、label、list、tab、bbox 与 layout button
   input.c/.h        layout_input 与输入框控件 widget_input
@@ -172,8 +178,8 @@ src/sdlgui/
   theme.c/.h        主题、配色、字体缓存与 TOML 配置
   fontlookup.c/.h   字体族名 -> 字体文件（macOS CoreText / Linux fontconfig）
   sdlgui_i18n.h     本地化入口
-src/CDS/       构建时克隆的 CDS v0.4.0（不纳入本仓库）
-src/CDS/cds.c  CDS 的唯一实现单元（DARRAY_/CONFC_/INPUT_IMPLEMENTATION）
+src/CDS/       构建时克隆的 CDS v0.4.1（不纳入本仓库）
+src/CDS/cds.c  CDS 实现单元（Windows 下由 SDLGUI 的 input.c 补充行编辑实现）
 tools/prepare_cds.sh  克隆、校验并切换 CDS 标签
 packaging/macos/Info.plist   macOS 应用包信息
 build/pacman_pixel_font.c    构建时生成的嵌入字体源（已被 .gitignore 忽略）
@@ -194,9 +200,9 @@ assets/        主题、字体、图标
 build/         构建产物（已被 .gitignore 忽略）
 ```
 
-`Makefile` 用 `$(wildcard src/*.c src/*/*.c)` 收集普通源文件，并显式加入
+`Makefile` 分别编译 `src/*.c` 和 `$(SDLGUI_DEP_DIR)/src/sdlgui/*.c`，并显式加入
 `src/CDS/cds.c`。所有对象都依赖 `prepare-cds`：首次构建会先克隆 CDS 并切换到
-`v0.4.0`；当前提交已经是 `v0.4.0` 时跳过拉取。
+`v0.4.1`；当前提交已经是 `v0.4.1` 时跳过拉取。
 
 ## 代码要点
 
@@ -1207,7 +1213,8 @@ macOS 的窗口图标 API 本身不生效，图标由应用包里的 `.icns` 提
 [Breeze 控件度量](https://github.com/KDE/breeze/blob/master/kstyle/breezemetrics.h)。
 
 主题目录里的 `config.toml` 保存共享设置。`version = "0.0.2"` 和 `name` 必填。
-`description` 可写主题说明。`[slices]` 至少列出一个切片，键是名称，值是 TOML 文件路径。
+`description` 可写主题说明。`[slices]` 至少列出一个切片，键是名称，值是切片文件路径。
+主题映射、主配置和切片均通过 `confc_load` 读取，切片也可以采用 JSON 或 YAML。
 切片和图标的相对路径以 `config.toml` 所在目录为基准。`icon_path` 缺省为 `icon`。
 
 `default` 指定初始切片，省略时取按名称排序的第一个切片。未指定 `slice` 且系统能报告浅色或深色配色时，
@@ -1299,7 +1306,7 @@ text = [0x232629FF, 0x4E5964FF, 0x232629FF]
   gettext，界面跟随系统语言。仓库自带 `po/zh_CN.po`，`LANG=zh_CN.UTF-8`
   时显示简体中文；其他语言可以按同样方式添加 `po/<lang>.po`。
 
-macOS 默认没有 `libintl`。`src/sdlgui/sdlgui_i18n.h` 检测不到 `<libintl.h>` 时会把
+macOS 默认没有 `libintl`。`src/sdlgui/src/sdlgui/sdlgui_i18n.h` 检测不到 `<libintl.h>` 时会把
 `gettext` / `bindtextdomain` 换成空操作，界面回退英文；装了 Homebrew gettext 后
 Makefile 会自动加 `-lintl` 和对应头文件路径。
 

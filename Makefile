@@ -16,12 +16,39 @@
 TARGET  := build/pacman-gui
 SRCDIR  := src
 CDS_DIR := $(SRCDIR)/CDS
-CDS_REPO := https://github.com/lupupulu/CDS.git
-CDS_TAG := v0.4.0
+CDS_REPO ?= $(if $(wildcard ../CDS/.git),$(abspath ../CDS),https://github.com/lupupulu/CDS.git)
+CDS_TAG := v0.4.1
 CDS_SRC := $(CDS_DIR)/cds.c
-# src/*.c 加上一级子目录；CDS 单头文件库的实现单元在 src/CDS/cds.c。
-# 显式加入 CDS_SRC，保证目录缺失时也能先准备依赖再编译。
-SRCS    := $(sort $(wildcard $(SRCDIR)/*.c $(SRCDIR)/*/*.c) $(CDS_SRC))
+SDLGUI_DEP_DIR := $(SRCDIR)/sdlgui
+export SDLGUI_REPO ?= https://github.com/lupupulu/sdlgui.git
+SDLGUI_SRC := $(SDLGUI_DEP_DIR)/src/sdlgui
+# 在展开源码列表前同步 dev。提交变化时让 make 重读规则，首次克隆及
+# 增删源文件都能在同一次并行构建中生效。清理、资源生成不需要联网。
+.DEFAULT_GOAL := all
+.PHONY: prepare-sdlgui
+prepare-sdlgui:
+	@sh tools/prepare_sdlgui.sh "$(SDLGUI_DEP_DIR)"
+
+SDLGUI_REV_FILE := build/sdlgui.mk
+ifeq ($(MAKE_RESTARTS),)
+SDLGUI_SKIP := clean debug compdb font locale prepare-cds prepare-sdlgui \
+               build/pacman_pixel_font.c build/lost_icon.c
+ifneq ($(filter-out $(SDLGUI_SKIP),$(or $(MAKECMDGOALS),all)),)
+$(SDLGUI_REV_FILE): prepare-sdlgui
+	@mkdir -p $(@D)
+	@rev=$$(git -C "$(SDLGUI_DEP_DIR)" rev-parse HEAD) && \
+	printf 'SDLGUI_REV := %s\n' "$$rev" > $@.tmp && \
+	if [ -n "$(SDLGUI_OBJS)" ] && cmp -s $@.tmp $@; then \
+		rm -f $@.tmp; \
+	else \
+		mv $@.tmp $@; \
+	fi
+include $(SDLGUI_REV_FILE)
+endif
+endif
+
+SDLGUI_OBJS := $(patsubst $(SDLGUI_SRC)/%.c,build/obj/sdlgui/%.o,$(wildcard $(SDLGUI_SRC)/*.c))
+SRCS := $(wildcard $(SRCDIR)/*.c) $(CDS_SRC)
 
 # 嵌入字体：构建时把 assets/ 里的 TTF 转成 build/pacman_pixel_font.c，
 # 再和 src/*.c 一起编译链接。生成物全部留在 build/ 下，make clean 会清掉。
@@ -83,7 +110,7 @@ ifeq ($(HAVE_HOMEBREW),1)
   SRCS += $(SRCDIR)/pacman_homebrew.c
 endif
 
-OBJS    := $(patsubst $(SRCDIR)/%.c,build/obj/%.o,$(SRCS)) $(FONT_OBJ) $(LOST_ICON_OBJ)
+OBJS    := $(patsubst $(SRCDIR)/%.c,build/obj/%.o,$(SRCS)) $(SDLGUI_OBJS) $(FONT_OBJ) $(LOST_ICON_OBJ)
 DEPS    := $(OBJS:.o=.d)
 
 # Homebrew 前缀：PATH 里没有 brew 时退回常见安装位置
@@ -92,7 +119,7 @@ BREW_PREFIX ?= $(shell brew --prefix 2>/dev/null || (test -d /opt/homebrew && ec
 OPT      ?= -O2
 LTO      ?= 0
 
-CFLAGS  += -std=c99 -Wall -Wextra -Wshadow $(OPT) -g -MMD -MP -I$(SRCDIR) -I$(SRCDIR)/sdlgui
+CFLAGS  += -std=c99 -Wall -Wextra -Wshadow $(OPT) -g -MMD -MP -I$(SRCDIR) -I$(SDLGUI_SRC)
 LDFLAGS +=
 LDLIBS  +=
 
@@ -102,7 +129,7 @@ ifeq ($(LTO),1)
 endif
 
 # OPT/LTO/BUILD 改变时自动重建，避免把不同优化级别的 .o 混在一起。
-BUILD_FLAGS      := $(CC)|$(OPT)|$(LTO)|$(BUILD)|$(HAVE_LIBALPM)|$(HAVE_HOMEBREW)
+BUILD_FLAGS      := $(SDLGUI_SRC)|$(CDS_TAG)|$(CC)|$(OPT)|$(LTO)|$(BUILD)|$(HAVE_LIBALPM)|$(HAVE_HOMEBREW)
 BUILD_FLAGS_FILE := build/.build-flags
 BUILD_FLAGS_OLD  := $(shell cat $(BUILD_FLAGS_FILE) 2>/dev/null)
 ifneq ($(BUILD_FLAGS_OLD),$(BUILD_FLAGS))
@@ -177,6 +204,7 @@ all: prepare-cds $(TARGET) $(LOCALE_MOS)
 
 # 所有对象都等待 CDS 准备完成，避免并行构建时头文件尚未克隆。
 $(OBJS): | prepare-cds
+$(SDLGUI_OBJS): $(SDLGUI_REV_FILE)
 
 # 目录缺失时，让 make 先准备 CDS，再解析源文件和旧依赖文件中的头文件。
 $(CDS_SRC): | prepare-cds
@@ -194,6 +222,10 @@ locale: $(LOCALE_MOS)
 build/locale/%/LC_MESSAGES/pacman-gui.mo: po/%.po
 	@mkdir -p $(dir $@)
 	$(MSGFMT) --check --check-format -o $@ $<
+
+build/obj/sdlgui/%.o: $(SDLGUI_SRC)/%.c
+	@mkdir -p $(dir $@) $(COMPDB_DIR)
+	$(CC) $(CFLAGS) $(COMPDB_FLAG) -c $< -o $@
 
 build/obj/%.o: $(SRCDIR)/%.c
 	@mkdir -p $(dir $@) $(COMPDB_DIR)

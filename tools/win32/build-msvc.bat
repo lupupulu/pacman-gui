@@ -3,6 +3,10 @@ setlocal
 pushd "%~dp0..\.."
 set "ROOT=%CD%"
 popd
+cd /d "%ROOT%"
+call tools\win32\prepare-sdlgui.bat
+if errorlevel 1 exit /b 1
+set "GUI=%ROOT%\src\sdlgui\src\sdlgui"
 if "%SDL3VC%"=="" set "SDL3VC=%ROOT%\windows\sdl3vc"
 set "COMPAT=%ROOT%\tools\win32\compat"
 set "COMPAT_SHARED=%ROOT%\tools\win32\compat-shared"
@@ -41,7 +45,7 @@ if not exist "%OUT%\SDL3_image.dll" copy /y "%SDL3VC%\SDL3_image\lib\x64\SDL3_im
 if not exist "%OUT%\SDL3_ttf.dll" copy /y "%SDL3VC%\SDL3_ttf\lib\x64\SDL3_ttf.dll" "%OUT%" >nul
 
 echo building pacman-gui with MSVC...
-cl /nologo /O2 /W3 /std:c11 /D_CRT_SECURE_NO_WARNINGS /DSDLGUI_NO_GETTEXT /utf-8 /FI"%COMPAT%\msvc_force.h" /I "%COMPAT%" /I "%COMPAT_SHARED%" /I src /I src\sdlgui /I "%SDL3VC%\SDL3\include" /I "%SDL3VC%\SDL3_image\include" /I "%SDL3VC%\SDL3_ttf\include" src\main.c src\init.c src\pacman.c src\CDS\cds.c src\sdlgui\*.c build\pacman_pixel_font.c build\lost_icon.c "%COMPAT_SHARED%\win_compat.c" /link /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /LIBPATH:"%SDL3VC%\SDL3\lib\x64" /LIBPATH:"%SDL3VC%\SDL3_image\lib\x64" /LIBPATH:"%SDL3VC%\SDL3_ttf\lib\x64" SDL3.lib SDL3_image.lib SDL3_ttf.lib user32.lib dwmapi.lib comctl32.lib gdi32.lib shell32.lib ole32.lib oleaut32.lib uuid.lib advapi32.lib winmm.lib imm32.lib setupapi.lib version.lib ws2_32.lib /OUT:"%OUT%\pacman-gui-msvc.exe"
+cl /nologo /O2 /W3 /std:c11 /D_CRT_SECURE_NO_WARNINGS /DSDLGUI_NO_GETTEXT /utf-8 /FI"%COMPAT%\msvc_force.h" /I "%COMPAT%" /I "%COMPAT_SHARED%" /I src /I "%GUI%" /I "%SDL3VC%\SDL3\include" /I "%SDL3VC%\SDL3_image\include" /I "%SDL3VC%\SDL3_ttf\include" src\main.c src\init.c src\pacman.c src\CDS\cds.c @build\sdlgui-sources.rsp build\pacman_pixel_font.c build\lost_icon.c "%COMPAT_SHARED%\win_compat.c" /link /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /LIBPATH:"%SDL3VC%\SDL3\lib\x64" /LIBPATH:"%SDL3VC%\SDL3_image\lib\x64" /LIBPATH:"%SDL3VC%\SDL3_ttf\lib\x64" SDL3.lib SDL3_image.lib SDL3_ttf.lib user32.lib dwmapi.lib comctl32.lib gdi32.lib shell32.lib ole32.lib oleaut32.lib uuid.lib advapi32.lib winmm.lib imm32.lib setupapi.lib version.lib ws2_32.lib /OUT:"%OUT%\pacman-gui-msvc.exe"
 if errorlevel 1 exit /b 1
 echo output: %OUT%\pacman-gui-msvc.exe
 exit /b 0

@@ -6,6 +6,7 @@ target=x86_64-w64-mingw32
 cc=$target-gcc
 sdk=windows/$target
 app=windows/app
+gui=src/sdlgui/src/sdlgui
 mkdir -p "$app"
 
 fetch_sdl(){
@@ -25,14 +26,14 @@ fetch_sdl SDL SDL3 3.4.22 ae41d22d9ce52214e9d691415caaa1205d9e3eedd0a903a87b0202
 fetch_sdl SDL_image SDL3_image 3.4.10 d9ed0783f26544dc579875924783950be08bf93c808ce24b6a2c4ba974e1b0fd
 fetch_sdl SDL_ttf SDL3_ttf 3.2.2 bb57f26787d6a2e108158562feb061fcdf6f68a110f9c8cf9af42ff343d4e41c
 
-make build/pacman_pixel_font.c build/lost_icon.c
+make prepare-cds prepare-sdlgui build/pacman_pixel_font.c build/lost_icon.c
 cp -R assets "$app/"
 cp "$sdk"/bin/SDL3*.dll "$app/"
 cp -R "$sdk/share/licenses" "$app/"
 cp "$(dirname "$($cc -print-file-name=libwinpthread.a)")/../bin/libwinpthread-1.dll" "$app/"
 cp /usr/share/fonts/noto/NotoSans-Regular.ttf "$app/assets/"
 cp /usr/share/licenses/noto-fonts/LICENSE "$app/assets/NotoSans-LICENSE"
-"$cc" -std=c99 -O2 -mwindows -DWINVER=0x0A00 -D_WIN32_WINNT=0x0A00 -Wall -Wextra -Isrc -Isrc/sdlgui -I"$sdk/include" \
+"$cc" -std=c99 -O2 -mwindows -DWINVER=0x0A00 -D_WIN32_WINNT=0x0A00 -Wall -Wextra -Isrc -I"$gui" -I"$sdk/include" \
     -DSDLGUI_NO_GETTEXT -Itools/win32/compat-shared -include win_compat.h tools/win32/compat-shared/win_compat.c \
-    src/{main,init,pacman}.c src/CDS/cds.c src/sdlgui/*.c build/{pacman_pixel_font,lost_icon}.c \
+    src/{main,init,pacman}.c src/CDS/cds.c "$gui"/*.c build/{pacman_pixel_font,lost_icon}.c \
     -L"$sdk/lib" -lSDL3_ttf -lSDL3_image -lSDL3 -ldwmapi -lcomctl32 -lgdi32 -static-libgcc -pthread -o "$app/pacman-gui.exe"

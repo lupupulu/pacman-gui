@@ -3,6 +3,10 @@ setlocal
 pushd "%~dp0..\.."
 set "ROOT=%CD%"
 popd
+cd /d "%ROOT%"
+call tools\win32\prepare-sdlgui.bat
+if errorlevel 1 exit /b 1
+set "GUI=%ROOT%\src\sdlgui\src\sdlgui"
 set "SDK=%ROOT%\windows\x86_64-w64-mingw32"
 set "COMPAT=%ROOT%\tools\win32\compat-shared"
 set "APP=%ROOT%\windows\app"
@@ -43,7 +47,7 @@ if not exist build\lost_icon.c (
 )
 
 echo building pacman-gui with MinGW...
-gcc -std=c99 -O2 -mwindows -DWINVER=0x0A00 -D_WIN32_WINNT=0x0A00 -Wall -Wextra -DSDLGUI_NO_GETTEXT -I "%COMPAT%" -include win_compat.h -Isrc -Isrc/sdlgui -I"%SDK%\include" src\main.c src\init.c src\pacman.c src\CDS\cds.c src\sdlgui\*.c build\pacman_pixel_font.c build\lost_icon.c "%COMPAT%\win_compat.c" -L"%SDK%\lib" -lSDL3_ttf -lSDL3_image -lSDL3 -ldwmapi -lcomctl32 -lgdi32 -static-libgcc -pthread -o "%APP%\pacman-gui-mingw.exe"
+gcc -std=c99 -O2 -mwindows -DWINVER=0x0A00 -D_WIN32_WINNT=0x0A00 -Wall -Wextra -DSDLGUI_NO_GETTEXT -I "%COMPAT%" -include win_compat.h -Isrc -I"%GUI%" -I"%SDK%\include" src\main.c src\init.c src\pacman.c src\CDS\cds.c @build\sdlgui-sources.rsp build\pacman_pixel_font.c build\lost_icon.c "%COMPAT%\win_compat.c" -L"%SDK%\lib" -lSDL3_ttf -lSDL3_image -lSDL3 -ldwmapi -lcomctl32 -lgdi32 -static-libgcc -pthread -o "%APP%\pacman-gui-mingw.exe"
 if errorlevel 1 exit /b 1
 echo output: %APP%\pacman-gui-mingw.exe
 exit /b 0

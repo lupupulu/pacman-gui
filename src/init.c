@@ -25,10 +25,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "sdlgui/sdlgui.h"
+#include "sdlgui.h"
 #include "CDS/input.h"
 #include "widget.h"
-#include "sdlgui/sdlgui_i18n.h"
+#include "sdlgui_i18n.h"
 #include "pacman.h"
 #include "init.h"
 

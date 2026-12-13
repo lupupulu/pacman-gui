@@ -40,6 +40,10 @@ pacman-gui 是一个使用 C99 和 SDL3 编写的 Arch Linux 包管理器图形�
 
 ### 依赖
 
+首次构建会把 [SDLGUI](https://github.com/lupupulu/sdlgui) 的 `dev` 分支克隆到
+`src/sdlgui/`。每次构建前都会拉取最新提交，拉取失败时停止构建。
+如需使用本地仓库，可运行 `make SDLGUI_REPO=../sdlgui`，只会读取该仓库的 `dev` 已提交内容。
+
 Arch Linux：
 
 ```sh
@@ -85,9 +89,8 @@ make
 ./build/pacman-gui
 ```
 
-首次 `make` 会用 `git` 从 <https://github.com/lupupulu/CDS.git> 克隆 CDS
-`v0.4.0` 到 `src/CDS/`，因此需要网络。之后如果当前提交已经是 `v0.4.0`，
-构建不会重复拉取。
+首次 `make` 优先从同级的 `../CDS` 克隆 CDS `v0.4.1` 到 `src/CDS/`，本地没有仓库时
+使用 <https://github.com/lupupulu/CDS.git>。可用 `CDS_REPO` 指定来源。已获取标签后支持离线构建。
 
 常用命令：
 
