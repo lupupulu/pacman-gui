@@ -339,28 +339,7 @@ static const char *sdlgui_theme_search_path(char **owned){
 }
 
 /* theme.toml 里保存 theme 名到实际主题目录名的映射。 */
-static char *sdlgui_theme_map_lookup(const char *theme_path,const char *key){
-    char *file=confc_find_path(theme_path,"theme.toml");
-    if(file==NULL){
-        return NULL;
-    }
-
-    confc_t config=toml_load(file);
-    const char *value=confc_take_string(confc_find(config.root,key));
-    char *name=value!=NULL&&value[0]!='\0'?sdlgui_strdup(value):NULL;
-    confc_unload(&config);
-    free(file);
-    return name;
-}
-
 static const char default_theme_name[]="default";
-
-/* 根据 theme.toml 把传入值换算成主题名；NULL/空串从 default 键开始。 */
-static char *sdlgui_resolve_theme_name(const char *theme_path,const char *theme){
-    const char *key=(theme!=NULL&&theme[0]!='\0')?theme:default_theme_name;
-    char *mapped=sdlgui_theme_map_lookup(theme_path,key);
-    return mapped!=NULL?mapped:sdlgui_strdup(key);
-}
 
 static void sdlgui_load_theme_config(const char *theme_path,const char *name){
     char *found=sdlgui_find_theme_config(theme_path,name);
@@ -379,20 +358,27 @@ static void sdlgui_load_theme_config(const char *theme_path,const char *name){
     free(found);
 }
 
-/* 独立的主题加载：先查 theme.toml 映射，再按主题名加载配置并选择系统亮/暗。 */
+/* 独立的主题加载：先查 theme.toml 映射，再按主题名加载配置并应用切片设置。 */
 void sdlgui_theme_init(const char *theme){
     char *owned=NULL;
     const char *theme_path=sdlgui_theme_search_path(&owned);
 
-    char *name=sdlgui_resolve_theme_name(theme_path,theme);
-    if(name!=NULL){
-        sdlgui_load_theme_config(theme_path,name);
-        free(name);
+    char *file=confc_find_path(theme_path,"theme.toml");
+    confc_t config={0};
+    if(file!=NULL){
+        config=toml_load(file);
+        free(file);
     }
-    free(owned);
+    const char *key=theme!=NULL&&theme[0]!='\0'?theme:default_theme_name;
+    const char *mapped=confc_take_string(confc_find(config.root,key));
+    sdlgui_load_theme_config(theme_path,mapped!=NULL&&mapped[0]!='\0'?mapped:key);
 
-    /* 内置主题也跟随系统亮/暗；加载主题后 theme_set() 会再应用一次 */
-    theme_select_system();
+    confc_type_t *slice=confc_find(config.root,"slice");
+    const char *name=confc_take_string(slice);
+    int cover=confc_take_boolean(confc_find(config.root,"system_cover"))==1;
+    theme_apply_preferences(slice!=NULL&&name==NULL?"":name,cover);
+    confc_unload(&config);
+    free(owned);
 }
 
 /* 找资源文件：先按当前目录/绝对路径找，再找可执行文件旁边和上一级。
@@ -474,7 +460,7 @@ void sdlgui_init(const char *title,int width,int height,const char *iconpath,con
         exit(1);
     }
 
-    /* 独立的主题加载：theme.toml 映射 + 配置加载 + 系统亮/暗选择 */
+    /* 独立的主题加载：theme.toml 映射 + 配置加载 + 应用切片和配色设置 */
     sdlgui_theme_init(theme);
 
     ui_scale_locked=1;

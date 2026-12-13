@@ -1166,7 +1166,17 @@ widget_input_focus(search);                   // 直接聚焦
 
 ```toml
 default = "default"
+# slice = "dark"
+system_cover = false
 ```
+
+省略 `slice` 时跟随系统亮暗。指定切片名后固定使用该切片，名称不存在、为空或类型错误时
+使用主题 `config.toml` 的 `default`，系统亮暗变化不会改变该选择。
+
+`system_cover` 默认关闭。开启后，所有切片在读取 `color[0..3]` 时优先使用系统的窗口背景、
+视图背景、强调色和链接色，未取得的颜色保留原值。`text` 和控件专用颜色仍由切片定义。
+Linux 读取 KDE 的
+`kdeglobals`，其他平台保留切片颜色。
 
 也可以添加别名，例如 `Foo = "default"`。
 
@@ -1199,7 +1209,7 @@ macOS 的窗口图标 API 本身不生效，图标由应用包里的 `.icns` 提
 `description` 可写主题说明。`[slices]` 至少列出一个切片，键是名称，值是 TOML 文件路径。
 切片和图标的相对路径以 `config.toml` 所在目录为基准。`icon_path` 缺省为 `icon`。
 
-`default` 指定初始切片，省略时取按名称排序的第一个切片。系统能报告浅色或深色配色时，
+`default` 指定初始切片，省略时取按名称排序的第一个切片。未指定 `slice` 且系统能报告浅色或深色配色时，
 SDLGUI 会尝试选择 `light` 或 `dark`。对应切片存在时，系统配色变化也会切换当前切片。
 程序可通过 `theme_select_slice("dark")` 主动切换。
 

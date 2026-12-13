@@ -23,6 +23,7 @@
 #include <SDL3_ttf/SDL_ttf.h>
 #include <SDL3_image/SDL_image.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 #include <float.h>
 #include <limits.h>
@@ -54,6 +55,10 @@ typedef struct {
     theme_config_t config;
     theme_slice_t *slices;
     theme_slice_t *now_slice;
+    theme_slice_t *default_slice;
+    int fixed_slice;
+    int system_cover;
+    unsigned system_colors[4];
     size_t slice_size;
 
     char **fonts;
@@ -621,6 +626,7 @@ void theme_set(const char *path,const char *file){
     node=theme_find(&tmp.config,"default");
     tmp.now_slice=node==NULL?&tmp.slices[0]:
         theme_find_slice(tmp.slices,tmp.slice_size,confc_take_string(node));
+    tmp.default_slice=tmp.now_slice;
     if(tmp.now_slice==NULL){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      _("theme_set: default must name a configured slice"));
@@ -650,6 +656,57 @@ fail:
                  _("theme_set: %s failed validation; keeping the current theme"),file);
 }
 
+static void theme_system_colors(void){
+    unsigned *colors=theme.system_colors;
+    memset(colors,0,sizeof(theme.system_colors));
+    if(!theme.system_cover){
+        return;
+    }
+#if defined(__linux__)
+    const char *dir=SDL_getenv("XDG_CONFIG_HOME");
+    char *path=theme_join_path(dir&&*dir?dir:SDL_GetUserFolder(SDL_FOLDER_HOME),
+        dir&&*dir?"kdeglobals":".config/kdeglobals");
+    FILE *file=path!=NULL?fopen(path,"r"):NULL;
+    free(path);
+    if(file==NULL){
+        return;
+    }
+    const char *groups[]={"[Colors:Window]","[Colors:View]","[Colors:Selection]","[Colors:Window]"};
+    char line[512];
+    char group[512]="";
+    while(fgets(line,sizeof(line),file)){
+        if(line[0]=='['){
+            line[strcspn(line,"\r\n")]='\0';
+            SDL_strlcpy(group,line,sizeof(group));
+            continue;
+        }
+        unsigned r,g,b;
+        char key[64];
+        if(sscanf(line,"%63[^=]=%u,%u,%u",key,&r,&g,&b)!=4||r>255||g>255||b>255){
+            continue;
+        }
+        for(int i=0;i<4;i++){
+            if(strcmp(group,groups[i])==0&&strcmp(key,i==3?"ForegroundLink":"BackgroundNormal")==0){
+                colors[i]=(r<<24)|(g<<16)|(b<<8)|255u;
+            }
+        }
+    }
+    fclose(file);
+#endif
+}
+
+void theme_apply_preferences(const char *name,int cover){
+    theme.system_cover=cover;
+    theme.fixed_slice=name!=NULL;
+    theme.now_slice=theme.default_slice;
+    if(name==NULL){
+        theme_select_system();
+    }else{
+        theme_system_colors();
+        theme_select_slice(name);
+    }
+}
+
 int theme_select_slice(const char *name){
     theme_slice_t *slice=theme.slices!=NULL?
         theme_find_slice(theme.slices,theme.slice_size,name):
@@ -662,12 +719,16 @@ int theme_select_slice(const char *name){
 }
 
 int theme_select_system(void){
-    SDL_SystemTheme system_theme=SDL_GetSystemTheme();
-    if(system_theme==SDL_SYSTEM_THEME_DARK){
-        return theme_select_slice(theme.legacy?"Dark":"dark");
-    }
-    if(system_theme==SDL_SYSTEM_THEME_LIGHT){
-        return theme_select_slice(theme.legacy?"Bright":"light");
+    theme_system_colors();
+    if(!theme.fixed_slice){
+        SDL_SystemTheme mode=SDL_GetSystemTheme();
+        if(mode==SDL_SYSTEM_THEME_DARK&&theme_select_slice(theme.legacy?"Dark":"dark")){
+            return 1;
+        }
+        if(mode==SDL_SYSTEM_THEME_LIGHT&&theme_select_slice(theme.legacy?"Bright":"light")){
+            return 1;
+        }
+        theme.now_slice=theme.default_slice;
     }
     return 0;
 }
@@ -692,6 +753,12 @@ unsigned theme_color_or(const char *key,unsigned fallback){
 
     theme_slice_t *slice=theme_current_slice();
     unsigned color;
+    if(theme.system_cover&&strncmp(key,"color.",6)==0&&key[6]>='0'&&key[6]<='3'&&key[7]=='\0'){
+        color=theme.system_colors[key[6]-'0'];
+        if(color!=0){
+            return color;
+        }
+    }
     if(!theme.legacy&&theme_read_color(theme_find(&slice->config,key),&color)){
         return color;
     }

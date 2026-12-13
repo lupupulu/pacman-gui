@@ -57,7 +57,7 @@ typedef union SDL_Event SDL_Event;
  * 然后查找 <主题名>/config.toml，找不到再回退 default/config.toml，
  * 仍然找不到则使用内置主题。 */
 void sdlgui_init(const char *title,int width,int height,const char *iconpath,const char *theme);
-/* 独立的主题加载入口：theme.toml 映射 -> 加载主题配置 -> 系统亮/暗选择。
+/* 独立的主题加载入口：theme.toml 映射 -> 加载主题配置 -> 应用切片和配色设置。
  * 由 sdlgui_init() 调用；也可在 theme_init() 之后单独调用。 */
 void sdlgui_theme_init(const char *theme);
 void sdlgui_quit(void);

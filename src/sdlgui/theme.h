@@ -50,7 +50,7 @@ void theme_set(const char *path,const char *file);
 
 /* 按切片名切换当前配色；成功返回 1，找不到返回 0。 */
 int theme_select_slice(const char *name);
-/* 根据 SDL_GetSystemTheme() 选择 dark/light；未知或缺少对应切片时保持当前切片。 */
+/* 根据 SDL_GetSystemTheme() 选择 dark/light；固定切片时不切换，未知或缺少对应切片时回退到默认切片。 */
 int theme_select_system(void);
 
 /* 按点分键名查询。颜色来自当前切片，尺寸（px）和时长（ms）来自主配置。
