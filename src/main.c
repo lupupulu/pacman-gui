@@ -20,7 +20,9 @@
  */
 
 #include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
 #include <pthread.h>
+#include <stdlib.h>
 #include "sdlgui.h"
 #include "sdlgui_i18n.h"
 #include "pacman.h"
@@ -29,8 +31,13 @@
 #define WINDOW_TITLE "pacman-gui"
 #define WINDOW_W 960
 #define WINDOW_H 640
-#define WINDOW_MIN_W 640
-#define WINDOW_MIN_H 420
+#define WINDOW_MIN_W 360
+#define WINDOW_MIN_H 480
+
+#ifdef SDL_PLATFORM_ANDROID
+/* build/android/pacman_assets.c 由 tools/gen_android_assets.py 生成 */
+extern const char *const pacman_android_assets[];
+#endif
 
 #define TRUE 1
 #define FALSE 0
@@ -60,17 +67,36 @@ int main(int argc,char *argv[]){
      * 枚举放到 init_ui() 之后的后台线程，避免阻塞窗口出现。 */
     int backends_initialized=pacman_init_all();
 
-    sdlgui_init(WINDOW_TITLE,WINDOW_W,WINDOW_H,"assets/icon.svg",NULL);
+    const char *icon_path="assets/icon.svg";
+    char *icon_owned=NULL;
+#ifdef SDL_PLATFORM_ANDROID
+    /* APK 里的 assets 不能被 fopen 读取，先解压到内部存储。主题配置由
+     * CDS 用 fopen 加载，图标也走普通文件路径，所以都要用解压后的绝对路径。 */
+    SDL_Init(SDL_INIT_VIDEO);
+    char *asset_dir=sdlgui_prepare_assets("assets",pacman_android_assets);
+    if(asset_dir!=NULL){
+        setenv("SDLGUI_THEME_PATH",asset_dir,1);
+        if(SDL_asprintf(&icon_owned,"%s/icon.svg",asset_dir)>=0){
+            icon_path=icon_owned;
+        }
+        SDL_free(asset_dir);
+    }
+#endif
+
+    sdlgui_init(WINDOW_TITLE,WINDOW_W,WINDOW_H,icon_path,NULL);
+    SDL_free(icon_owned);
 
     if(backends_initialized<=0){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("No package backend initialized"));
     }
 
-    SDL_Window *window=sdlgui_get_window();
-    if(window==NULL||!SDL_SetWindowMinimumSize(window,WINDOW_MIN_W,WINDOW_MIN_H)){
-        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                    _("Failed to set minimum window size: %s"),SDL_GetError());
-    }
+    /* 窗口可以缩小到手机竖屏宽度，方便在窄窗口里检查紧凑侧栏布局 */
+    sdlgui_set_min_window_size(WINDOW_MIN_W,WINDOW_MIN_H);
+
+#ifdef SDL_PLATFORM_ANDROID
+    /* 手机上没有可拖动的标题栏，全屏沉浸式显示，系统栏不会压住界面 */
+    SDL_SetWindowFullscreen(sdlgui_get_window(),true);
+#endif
 
     if(!init_ui()){
         sdlgui_quit();

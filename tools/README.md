@@ -1,5 +1,37 @@
 # tools
 
+## `build_android.sh`
+
+构建 Android APK（默认 `x86_64`，模拟器用）。不使用 Gradle：用 NDK 交叉编译
+`libmain.so`，再调用 Android SDK 里的 aapt2、d8、zipalign、apksigner 打包。
+打包函数由 `src/sdlgui/tools/android/common.sh` 提供（SDL3 预编译包也在那里下载）。
+
+```sh
+make android                  # 等价于 sh tools/build_android.sh
+sh tools/build_android.sh arm64-v8a
+```
+
+需要 `ANDROID_SDK_ROOT`/`ANDROID_HOME`（含 ndk、build-tools、platforms），可用
+`ANDROID_NDK_HOME` 单独指定 NDK。首次构建会下载 SDL3、SDL3_ttf、SDL3_image 的
+Android 预编译包到 `build/android-deps/`。
+
+脚本会先同步 `src/sdlgui/` 的 `dev` 依赖，再编译 `src/*.c`（不含 alpm/Homebrew 后端）、
+SDLGUI 源码、CDS、嵌入字体和图标，最后生成 `build/android/pacman-gui-<abi>.apk`。
+APK 里的 assets 由 `gen_android_assets.py` 生成清单，`src/main.c` 启动时调用
+`sdlgui_prepare_assets()` 解压到内部存储后设置 `SDLGUI_THEME_PATH`。
+
+## `gen_android_assets.py`
+
+扫描 assets 目录，把文件相对路径生成成 C 字符串数组，供 Android 启动时按清单解压
+APK 资源（APK 里的 assets 不能用 fopen 读取，CDS 等库只认文件系统路径）。
+
+```sh
+python3 tools/gen_android_assets.py assets -o build/android/pacman_assets.c \
+  --symbol pacman_android_assets
+```
+
+`build_android.sh` 会自动调用；assets 增删文件后重新构建即可。
+
 ## `ttf_to_c.py`
 
 把 TTF/OTF 直接转成一个可编译的 C 文件：字体字节变成一个 `const unsigned char`

@@ -22,7 +22,7 @@ pacman-gui 是一个使用 C99 和 SDL3 编写的 Arch Linux 包管理器图形�
   - 包操作在后台线程执行，完成后重新枚举注册表并刷新 packages/installed 卡片。
   - 搜索、已安装列表和包操作的线程/注册表生命周期已做隔离。
 - **界面**
-  - SDL3 + SDL3_ttf + SDL3_image，支持 Linux 与 macOS，图标直接加载 SVG。
+  - SDL3 + SDL3_ttf + SDL3_image，支持 Linux、macOS 与 Android，图标直接加载 SVG。
   - 左侧导航即时切换探索、已安装和设置页。拖动右边缘可调整侧栏宽度，点击侧栏顶部按钮可收起或展开。
   - 探索与已安装页共用侧栏的来源和安装原因复选框。同组可多选，两组条件同时生效，也可叠加搜索词。勾选“全部”会选中本组所有项，取消则清空本组。逐项勾选也会同步更新全选状态。
   - packages 和 installed 页各有防抖搜索框；搜索结果按相关性排序，
@@ -33,6 +33,7 @@ pacman-gui 是一个使用 C99 和 SDL3 编写的 Arch Linux 包管理器图形�
   - 自带 Breeze 风格的 `default` 主题，支持跟随系统切换浅色和深色配色。可通过 TOML 配置字体、图标、控件尺寸和动画。
   - 非内置主题下界面跟随系统语言；仓库自带简体中文翻译（需要 gettext）。
   - macOS 可打包成 `.app`。
+  - Android 上按 dp 布局，单指拖动滚动列表，输入框自动弹出软键盘；横竖屏会自动重排（竖屏收起侧栏为图标栏）。
 
 详细实现说明见 [DEVELOPMENT.md](DEVELOPMENT.md)。
 
@@ -79,6 +80,23 @@ wine windows/app/pacman-gui.exe
 需要在 Windows 本机用 MinGW-w64 或 MSVC 构建时，见
 [tools/win32/README.md](tools/win32/README.md)：脚本会从可执行文件旁边的
 `assets/` 加载主题和图标，`windows/app/` 与 `windows/app-msvc/` 都是自包含的运行目录。
+
+### Android（实验性）
+
+在 Arch Linux 上用 Android SDK 构建 APK，不需要 Gradle 工程：
+
+```sh
+make android                 # build/android/pacman-gui-x86_64.apk（模拟器）
+make android ABI=arm64-v8a   # 真机
+adb install -r build/android/pacman-gui-x86_64.apk
+```
+
+需要 `ANDROID_SDK_ROOT`（内含 ndk、build-tools、platforms）和网络：首次构建下载
+SDL3/SDL3_ttf/SDL3_image 的 Android 预编译包到 `build/android-deps/`，之后可离线。
+详细说明见 [tools/README.md](tools/README.md) 的 `build_android.sh` 一节。
+
+Android 上没有 pacman/libalpm 等后端，启动后会提示没有可用后端，界面用于检查布局、
+主题和触摸交互；竖屏 411dp 宽时侧栏自动收成图标栏，横屏时展开。
 
 ### 构建与运行
 

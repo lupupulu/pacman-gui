@@ -31,7 +31,7 @@ prepare-sdlgui:
 
 SDLGUI_REV_FILE := build/sdlgui.mk
 ifeq ($(MAKE_RESTARTS),)
-SDLGUI_SKIP := clean debug compdb font locale prepare-cds prepare-sdlgui \
+SDLGUI_SKIP := clean debug compdb font locale prepare-cds prepare-sdlgui android apk \
                build/pacman_pixel_font.c build/lost_icon.c
 ifneq ($(filter-out $(SDLGUI_SKIP),$(or $(MAKECMDGOALS),all)),)
 $(SDLGUI_REV_FILE): prepare-sdlgui
@@ -198,7 +198,7 @@ CFLAGS  += -O0 -g3 -fsanitize=address,undefined
 LDFLAGS += -fsanitize=address,undefined
 endif
 
-.PHONY: all run debug clean font locale app run-app compdb prepare-cds
+.PHONY: all run debug clean font locale app run-app compdb prepare-cds android
 
 all: prepare-cds $(TARGET) $(LOCALE_MOS)
 
@@ -255,6 +255,10 @@ $(LOST_ICON_C): | $(LOST_ICON_GENERATOR)
 $(LOST_ICON_OBJ): $(LOST_ICON_C)
 	@mkdir -p $(dir $@) $(COMPDB_DIR)
 	$(CC) $(CFLAGS) $(COMPDB_ICON_FLAG) -c $(LOST_ICON_C) -o $@
+
+# Android APK：交叉编译 src/sdlgui 依赖副本 + 本项目源码，再用 aapt2/d8/apksigner 打包
+android:
+	@sh tools/build_android.sh $(if $(ABI),$(ABI),x86_64)
 
 run: $(TARGET) $(LOCALE_MOS)
 	./$(TARGET)

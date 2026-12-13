@@ -1338,6 +1338,29 @@ SDL_RenderTexture(renderer, tex, NULL, &dst);
 `/System/Library/Fonts/PingFang.ttc`，Linux 可用
 `/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc`。
 
+## Android
+
+Android 目标的编译入口是 `make android`（`tools/build_android.sh`），源文件与桌面相同，
+额外做四件事：
+
+- **按 dp 布局**：SDLGUI 在 Android 上把窗口像素尺寸除以屏幕密度作为逻辑尺寸，
+  字体按密度栅格化，所以 `assets/default/config.toml` 里的 pt/px 数值在手机和桌面上
+  观感一致；窗口最小尺寸由系统管理，`sdlgui_set_min_window_size()` 在 Android 上不生效。
+- **事件坐标**：触摸/鼠标事件在入队前换算成逻辑坐标；单指上下拖动由 SDLGUI 滚动
+  手指下的列表或整页，点击仍走合成的鼠标事件。输入框获得焦点时调用 SDL_StartTextInput
+  弹出软键盘。
+- **系统字体**：Android 没有 fontconfig，SDLGUI 的 Android 字体后端从 `/system/fonts`
+  选字体；主题里的 `sans-serif` 会解析到 Noto Sans CJK 的简体中文 face。
+- **assets 解压**：APK 里的 assets 只能通过 SDL_IOFromFile 读取，而 CDS 的 `confc_load`
+  用 fopen。构建时 `tools/gen_android_assets.py` 把 `assets/` 的文件清单生成
+  `build/android/pacman_assets.c`，`src/main.c` 启动时调用
+  `sdlgui_prepare_assets("assets", pacman_android_assets)` 解压到应用内部存储，
+  再把 `SDLGUI_THEME_PATH` 和窗口图标指向解压后的绝对路径。
+
+Android 上没有任何包管理器后端，`pacman_init_all()` 返回 0，界面只用于验证布局/主题/输入。
+APK 默认使用 x86_64（模拟器），真机用 `make android ABI=arm64-v8a`；签名使用
+`build/android-deps/debug.keystore` 里的调试密钥，仅用于开发。
+
 ## 后端扩展
 
 平台/包管理器差异都收在独立后端模块里，布局和绘制层不直接引用 `alpm_*` 或
