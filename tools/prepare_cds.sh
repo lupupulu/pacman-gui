@@ -19,9 +19,10 @@ elif [ -e "$CDS_DIR/.git" ]; then
     tag_commit=$(git -C "$CDS_DIR" rev-parse --verify --quiet "refs/tags/${CDS_TAG}^{commit}" || true)
     if [ "$head_commit" = "$tag_commit" ] && [ -f "$CDS_DIR/cds.c" ]; then
         echo "CDS 已在 ${CDS_TAG}，跳过拉取"
-        exit 0
+        CDS_SKIP_CHECKOUT=1
+    else
+        git -C "$CDS_DIR" fetch --tags "$CDS_REPO"
     fi
-    git -C "$CDS_DIR" fetch --tags "$CDS_REPO"
 elif [ -d "$CDS_DIR" ] && [ -z "$(ls -A "$CDS_DIR")" ]; then
     git clone "$CDS_REPO" "$CDS_DIR"
 else
@@ -29,6 +30,7 @@ else
     exit 1
 fi
 
+if [ "${CDS_SKIP_CHECKOUT:-0}" != 1 ]; then
 if ! git -C "$CDS_DIR" rev-parse --verify --quiet "refs/tags/${CDS_TAG}^{commit}" >/dev/null; then
     echo "CDS 仓库中不存在标签：$CDS_TAG" >&2
     exit 1
@@ -40,3 +42,14 @@ if [ ! -f "$CDS_DIR/cds.c" ]; then
 fi
 
 git -C "$CDS_DIR" checkout --detach "refs/tags/${CDS_TAG}"
+fi
+
+# Windows 的 long 是 32 位，TOML 里 0xRRGGBBAA 这样的颜色会超出范围；
+# 这个补丁把 TOML 整数解析改成 64 位（对 LP64 平台行为不变）。
+PATCH_FILE="$(cd "$(dirname "$0")" && pwd)/patches/cds-toml-int64.patch"
+if [ -f "$PATCH_FILE" ]; then
+    if git -C "$CDS_DIR" apply --check "$PATCH_FILE" 2>/dev/null; then
+        git -C "$CDS_DIR" apply "$PATCH_FILE"
+        echo "已应用 CDS TOML 64 位整数补丁"
+    fi
+fi

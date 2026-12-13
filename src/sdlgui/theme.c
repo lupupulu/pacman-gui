@@ -24,6 +24,10 @@
 #include <SDL3_image/SDL_image.h>
 #include <stdlib.h>
 #include <stdio.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <dwmapi.h>
+#endif
 #include <string.h>
 #include <float.h>
 #include <limits.h>
@@ -574,7 +578,7 @@ static theme_slice_t *theme_find_slice(theme_slice_t *slices,size_t count,const 
 }
 
 void theme_set(const char *path,const char *file){
-    char *found=confc_find_path(path,file);
+    char *found=sdlgui_find_file_in_path(path,file);
     if(found==NULL){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      _("theme_set: cannot find %s under %s"),file?file:"(null)",path?path:"(null)");
@@ -662,7 +666,22 @@ static void theme_system_colors(void){
     if(!theme.system_cover){
         return;
     }
-#if defined(__linux__)
+#ifdef _WIN32
+    /* 传统系统背景色在深色模式下仍为白色，仅在亮色模式或高对比度下采用。 */
+    HIGHCONTRASTW contrast={.cbSize=sizeof(contrast)};
+    SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(contrast),&contrast,0);
+    int keys[]={COLOR_BTNFACE,COLOR_WINDOW,COLOR_HIGHLIGHT,COLOR_HOTLIGHT};
+    int first=SDL_GetSystemTheme()==SDL_SYSTEM_THEME_DARK&&!(contrast.dwFlags&HCF_HIGHCONTRASTON)?2:0;
+    for(int i=first;i<4;i++){
+        DWORD c=GetSysColor(keys[i]);
+        colors[i]=((unsigned)GetRValue(c)<<24)|(GetGValue(c)<<16)|(GetBValue(c)<<8)|255u;
+    }
+    DWORD accent;
+    BOOL opaque;
+    if(!(contrast.dwFlags&HCF_HIGHCONTRASTON)&&SUCCEEDED(DwmGetColorizationColor(&accent,&opaque))){
+        colors[2]=(accent<<8)|255u;
+    }
+#elif defined(__linux__)
     const char *dir=SDL_getenv("XDG_CONFIG_HOME");
     char *path=theme_join_path(dir&&*dir?dir:SDL_GetUserFolder(SDL_FOLDER_HOME),
         dir&&*dir?"kdeglobals":".config/kdeglobals");
@@ -695,6 +714,12 @@ static void theme_system_colors(void){
 #endif
 }
 
+#ifdef _WIN32
+#include "theme_win32.h"
+#else
+static void theme_update_frame(void){}
+#endif
+
 void theme_apply_preferences(const char *name,int cover){
     theme.system_cover=cover;
     theme.fixed_slice=name!=NULL;
@@ -703,7 +728,9 @@ void theme_apply_preferences(const char *name,int cover){
         theme_select_system();
     }else{
         theme_system_colors();
-        theme_select_slice(name);
+        if(!theme_select_slice(name)){
+            theme_update_frame();
+        }
     }
 }
 
@@ -715,6 +742,7 @@ int theme_select_slice(const char *name){
         return 0;
     }
     theme.now_slice=slice;
+    theme_update_frame();
     return 1;
 }
 
@@ -730,6 +758,7 @@ int theme_select_system(void){
         }
         theme.now_slice=theme.default_slice;
     }
+    theme_update_frame();
     return 0;
 }
 

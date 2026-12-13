@@ -86,7 +86,90 @@ static char *sdlgui_strdup(const char *text){
     return copy;
 }
 
-/* 把一项追加到 ':' 分隔的搜索路径；失败返回 0，原指针保持有效 */
+/* 判断绝对路径：非 Windows 只看 '/'；Windows 还要认盘符和反斜杠开头的路径。 */
+static int sdlgui_path_is_absolute(const char *path){
+    if(path==NULL||path[0]=='\0'){
+        return 0;
+    }
+    if(path[0]=='/'){
+        return 1;
+    }
+#ifdef _WIN32
+    if(((path[0]>='A'&&path[0]<='Z')||(path[0]>='a'&&path[0]<='z'))&&path[1]==':'){
+        return 1;
+    }
+    if(path[0]=='\\'){
+        return 1;
+    }
+#endif
+    return 0;
+}
+
+/* 在路径列表里查找可读文件。列表分隔符与 sdlgui_path_list_add 一致：
+ * Windows 是 ';'，其他平台是 ':'。支持 "~/..." 展开到 HOME/USERPROFILE。
+ * 这替代了 confc_find_path：后者固定按 ':' 拆分，Windows 盘符会被误当成分隔符。 */
+char *sdlgui_find_file_in_path(const char *path_list,const char *target){
+    if(target==NULL||target[0]=='\0'){
+        return NULL;
+    }
+    if(sdlgui_path_is_absolute(target)){
+        return sdlgui_path_readable(target)?sdlgui_strdup(target):NULL;
+    }
+    if(path_list==NULL){
+        return NULL;
+    }
+
+#ifdef _WIN32
+    const char separator=';';
+#else
+    const char separator=':';
+#endif
+
+    const char *home=getenv("HOME");
+#ifdef _WIN32
+    if(home==NULL||home[0]=='\0'){
+        home=getenv("USERPROFILE");
+    }
+#endif
+
+    const char *entry=path_list;
+    while(*entry!='\0'){
+        const char *end=entry;
+        while(*end!='\0'&&*end!=separator){
+            end++;
+        }
+
+        char *dir=NULL;
+        if(*entry=='~'&&(entry[1]=='/'||entry[1]=='\0')&&home!=NULL&&home[0]!='\0'){
+            const char *rest=entry+1;
+            dir=sdlgui_join_path(home,rest[0]=='/'?rest+1:"");
+        }else{
+            size_t size=(size_t)(end-entry);
+            dir=malloc(size+1);
+            if(dir!=NULL){
+                memcpy(dir,entry,size);
+                dir[size]='\0';
+            }
+        }
+
+        if(dir!=NULL){
+            char *candidate=sdlgui_join_path(dir,target);
+            free(dir);
+            if(candidate!=NULL){
+                if(sdlgui_path_readable(candidate)){
+                    return candidate;
+                }
+                free(candidate);
+            }
+        }
+
+        entry=(*end!='\0')?end+1:end;
+    }
+    return NULL;
+}
+
+/* 把一项追加到搜索路径列表；Windows 用 ';' 分隔（绝对路径里带盘符冒号），
+ * 其他平台用 ':'。失败返回 0，原指针保持有效。 */
 static int sdlgui_path_list_add(char **list,const char *entry){
     if(entry==NULL||entry[0]=='\0'){
         return 1;
@@ -301,7 +384,7 @@ static char *sdlgui_find_theme_config(const char *theme_path,const char *name){
         return NULL;
     }
     snprintf(target,size,"%s/config.toml",name);
-    char *found=confc_find_path(theme_path,target);
+    char *found=sdlgui_find_file_in_path(theme_path,target);
     free(target);
     return found;
 }
@@ -363,7 +446,7 @@ void sdlgui_theme_init(const char *theme){
     char *owned=NULL;
     const char *theme_path=sdlgui_theme_search_path(&owned);
 
-    char *file=confc_find_path(theme_path,"theme.toml");
+    char *file=sdlgui_find_file_in_path(theme_path,"theme.toml");
     confc_t config={0};
     if(file!=NULL){
         config=toml_load(file);

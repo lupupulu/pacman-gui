@@ -30,6 +30,10 @@ void sdlgui_sync_render_geometry(void);
 void sdlgui_consume_wheel(void);
 void widget_messages_update(void);
 
+/* 在平台分隔符（Windows ';'、其他 ':'）的路径列表里查找可读文件；
+ * 支持 "~/..." 展开。theme.c 也需要它来按绝对/相对路径找配置文件。 */
+char *sdlgui_find_file_in_path(const char *path_list,const char *target);
+
 void theme_apply_preferences(const char *name,int cover);
 
 /* 读取可选的切片颜色，缺少键时使用控件原先的颜色。 */

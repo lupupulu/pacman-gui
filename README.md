@@ -72,6 +72,10 @@ wine windows/app/pacman-gui.exe
 其中包含 DLL、主题、图标和备用字体。Windows 的 `SDLGUI_THEME_PATH` 使用分号分隔路径。
 此版本仅供验证英文界面，未注册软件包后端，启动日志会提示没有可用后端。
 
+需要在 Windows 本机用 MinGW-w64 或 MSVC 构建时，见
+[tools/win32/README.md](tools/win32/README.md)：脚本会从可执行文件旁边的
+`assets/` 加载主题和图标，`windows/app/` 与 `windows/app-msvc/` 都是自包含的运行目录。
+
 ### 构建与运行
 
 ```sh

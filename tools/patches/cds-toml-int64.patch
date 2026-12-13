@@ -1,0 +1,167 @@
+diff --git a/confc.h b/confc.h
+index 3372223..3f07612 100644
+--- a/confc.h
++++ b/confc.h
+@@ -116,7 +116,7 @@ char *confc_ex_parse_esc_all(const char *str,size_t *n);
+  * @param[in] str 输入字符串
+  * @return 解析出的整数；解析失败返回 0
+  */
+-long confc_str_to_int(const char *str);
++long long confc_str_to_int(const char *str);
+
+ /**
+  * @brief 把字符串转成 long。
+@@ -132,7 +132,7 @@ long confc_str_to_int(const char *str);
+  * @param[in]  strict 非 0 表示启用 TOML 规则
+  * @return 解析出的整数（error 为 2 时返回已经解析到的部分）
+  */
+-long confc_ex_str_to_int(const char *str,size_t *n,int *error,int strict);
++long long confc_ex_str_to_int(const char *str,size_t *n,int *error,int strict);
+
+ /**
+  * @brief 把字符串转成 double，按 C 规则（strict=0）。
+@@ -264,9 +264,9 @@ char *confc_take_string(confc_type_t *tp);
+
+ typedef struct {
+     confc_type_t tp;
+-    long v;
++    long long v;
+ }confc_integer_t;
+-long confc_take_integer(confc_type_t *tp);
++long long confc_take_integer(confc_type_t *tp);
+
+ typedef struct {
+     confc_type_t tp;
+@@ -689,7 +689,7 @@ char *confc_take_string(confc_type_t *tp){
+     return ((confc_string_t *)tp)->str;
+ }
+
+-long confc_take_integer(confc_type_t *tp){
++long long confc_take_integer(confc_type_t *tp){
+     if(tp==NULL||*tp!=CONFC_INTEGER){
+         return 0;
+     }
+@@ -1455,7 +1455,7 @@ static size_t confc_int_suffix(const char *str,size_t used){
+     return used;
+ }
+
+-static long confc_parse_toml_int(const char *str,size_t *used,int *complete){
++static long long confc_parse_toml_int(const char *str,size_t *used,int *complete){
+     const char *p=str;
+     int neg=0;
+     if(*p=='+'||*p=='-'){
+@@ -1475,7 +1475,7 @@ static long confc_parse_toml_int(const char *str,size_t *used,int *complete){
+         p+=2;
+     }
+
+-    unsigned long acc=0;
++    unsigned long long acc=0;
+     size_t digits=0;
+     int overflow=0;
+     int underscore=0;
+@@ -1502,41 +1502,41 @@ static long confc_parse_toml_int(const char *str,size_t *used,int *complete){
+             break;
+         }
+         underscore=0;
+-        if(acc>(~0UL-(unsigned long)d)/(unsigned long)base){
++        if(acc>(~0ULL-(unsigned long long)d)/(unsigned long long)base){
+             overflow=1;
+         }
+-        acc=acc*(unsigned long)base+(unsigned long)d;
++        acc=acc*(unsigned long long)base+(unsigned long long)d;
+         digits++;
+         p++;
+     }
+
+-    long value=0;
++    long long value=0;
+     if(digits>0&&!underscore){
+         *used=(size_t)(p-str);
+         *complete=1;
+         if(neg){
+-            if(overflow||acc>((unsigned long)LONG_MAX)+1UL){
++            if(overflow||acc>((unsigned long long)LLONG_MAX)+1ULL){
+                 *complete=0;
+-                value=LONG_MIN;
++                value=LLONG_MIN;
+             }else{
+-                value=(long)(0-acc);
++                value=(long long)(0-acc);
+             }
+         }else{
+-            if(overflow||acc>(unsigned long)LONG_MAX){
++            if(overflow||acc>(unsigned long long)LLONG_MAX){
+                 *complete=0;
+-                value=LONG_MAX;
++                value=LLONG_MAX;
+             }else{
+-                value=(long)acc;
++                value=(long long)acc;
+             }
+         }
+     }
+     return value;
+ }
+
+-long confc_str_to_int(const char *str){
++long long confc_str_to_int(const char *str){
+     return confc_ex_str_to_int(str,NULL,NULL,0);
+ }
+-long confc_ex_str_to_int(const char *str,size_t *n,int *error,int strict){
++long long confc_ex_str_to_int(const char *str,size_t *n,int *error,int strict){
+     if(n!=NULL){
+         *n=0;
+     }
+@@ -1547,14 +1547,14 @@ long confc_ex_str_to_int(const char *str,size_t *n,int *error,int strict){
+         return 0;
+     }
+
+-    long value=0;
++    long long value=0;
+     size_t used=0;
+     int complete=0;
+
+     if(!strict){
+         errno=0;
+         char *end=NULL;
+-        value=strtol(str,&end,0);
++        value=strtoll(str,&end,0);
+         if(end!=str){
+             used=(size_t)(end-str);
+             complete=1;
+@@ -2686,7 +2686,7 @@ static confc_type_t *toml_parse_value(const char *file,size_t *i){
+     int err=0;
+
+     /* 整数 */
+-    long iv=confc_ex_str_to_int(&file[i],&n,&err,1);
++    long long iv=confc_ex_str_to_int(&file[i],&n,&err,1);
+     if(err!=2&&n>0&&toml_value_end(file[i+n])){
+         confc_integer_t *it;
+         CONFC_MALLOC(it,sizeof(confc_integer_t),return NULL);
+@@ -5199,7 +5199,7 @@ static void confc_toml_value(confc_out_t *out,confc_type_t *v){
+         confc_write_string(out,((confc_string_t *)v)->str,((confc_string_t *)v)->size,CONFC_QUOTE_TOML);
+         break;
+     case CONFC_INTEGER:
+-        confc_out_fmt(out,"%ld",((confc_integer_t *)v)->v);
++        confc_out_fmt(out,"%lld",((confc_integer_t *)v)->v);
+         break;
+     case CONFC_FLOAT:
+         confc_write_float(out,((confc_float_t *)v)->v,0);
+@@ -5313,7 +5313,7 @@ static void confc_yaml_inline(confc_out_t *out,confc_type_t *v){
+         confc_write_string(out,((confc_string_t *)v)->str,((confc_string_t *)v)->size,CONFC_QUOTE_YAML);
+         break;
+     case CONFC_INTEGER:
+-        confc_out_fmt(out,"%ld",((confc_integer_t *)v)->v);
++        confc_out_fmt(out,"%lld",((confc_integer_t *)v)->v);
+         break;
+     case CONFC_FLOAT:
+         confc_write_float(out,((confc_float_t *)v)->v,1);
+@@ -5468,7 +5468,7 @@ static void confc_json_value(confc_out_t *out,confc_type_t *v){
+         confc_write_string(out,((confc_string_t *)v)->str,((confc_string_t *)v)->size,CONFC_QUOTE_JSON);
+         break;
+     case CONFC_INTEGER:
+-        confc_out_fmt(out,"%ld",((confc_integer_t *)v)->v);
++        confc_out_fmt(out,"%lld",((confc_integer_t *)v)->v);
+         break;
+     case CONFC_FLOAT:
+         confc_write_float(out,((confc_float_t *)v)->v,0);

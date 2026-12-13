@@ -1175,8 +1175,9 @@ system_cover = false
 
 `system_cover` 默认关闭。开启后，所有切片在读取 `color[0..3]` 时优先使用系统的窗口背景、
 视图背景、强调色和链接色，未取得的颜色保留原值。`text` 和控件专用颜色仍由切片定义。
-Linux 读取 KDE 的
-`kdeglobals`，其他平台保留切片颜色。
+Windows 使用系统颜色和 DWM 强调色，深色模式下保留切片背景（高对比度模式除外）。
+Linux 读取 KDE 的 `kdeglobals`，其他平台保留切片颜色。Windows 标题栏和边框跟随最终的
+`color[0]`，忽略透明度。
 
 也可以添加别名，例如 `Foo = "default"`。
 
