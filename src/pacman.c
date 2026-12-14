@@ -1281,6 +1281,14 @@ fail:
     layout_delete(page);
 }
 
+static int package_event(void *p,layout_event_t ev,...){
+    switch(ev){
+    case LAYOUT_EV_DRAW: package_draw(p);return 0;
+    case LAYOUT_EV_UPDATE: package_update(p);return 0;
+    default: return LAYOUT_EVENT_UNHANDLED;
+    }
+}
+
 layout_rect_t *layout_package_create(package_t *package){
     if(package==NULL){
         return NULL;
@@ -1291,10 +1299,7 @@ layout_rect_t *layout_package_create(package_t *package){
         NULL,
         0.0f,
         PACKAGE_CARD_HEIGHT,
-        package_draw,
-        package_update,
-        NULL,
-        NULL,
+        package_event,
         ALIGN_POS_FREE,ALIGN_SIZE_FILL_WIDTH
     );
     if(card==NULL){

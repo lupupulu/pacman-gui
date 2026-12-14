@@ -33,9 +33,17 @@ static void clear_rows(void *scene){
     layout_list_clear(scene);
 }
 
+static int row_event(void *p,layout_event_t ev,...){
+    switch(ev){
+    case LAYOUT_EV_DRAW: layout_rect_draw(p);return 0;
+    case LAYOUT_EV_UPDATE: layout_update(p);return 0;
+    default: return LAYOUT_EVENT_UNHANDLED;
+    }
+}
+
 static int add_row(layout_list_t *list,TTF_Font *font,int index){
     layout_rect_t *row=layout_create(sizeof(*row),NULL,BENCH_WIDTH,BENCH_ROW_HEIGHT,
-        layout_rect_draw,layout_update,NULL,NULL,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
+        row_event,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
     if(row==NULL){
         return 0;
     }

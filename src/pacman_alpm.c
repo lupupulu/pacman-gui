@@ -1313,12 +1313,20 @@ static void description_update(void *p){
     }
 }
 
+static int description_event(void *p,layout_event_t ev,...){
+    switch(ev){
+    case LAYOUT_EV_UPDATE: description_update(p);return 0;
+    case LAYOUT_EV_CLEAR: description_clear(p);return 0;
+    default: return LAYOUT_EVENT_UNHANDLED;
+    }
+}
+
 static layout_t *alpm_create_description(package_t *pkg){
     if(!pkg||!alpm_name_valid(pkg->name)){
         return NULL;
     }
     alpm_description_t *page=layout_create(
-        sizeof(*page),NULL,1,1,NULL,description_update,description_clear,NULL,
+        sizeof(*page),NULL,1,1,description_event,
         ALIGN_POS_TOP_LEFT,ALIGN_SIZE_FILL
     );
     if(!page){

@@ -117,7 +117,7 @@ int main(void){
     assert(cb->start_progress==progress&&!cb->on&&changes==1);
     cb->l.animation_start=SDL_GetTicks()-1000;
     layout_root_update();
-    assert(cb->progress==0&&cb->l.animation==NULL);
+    assert(cb->progress==0&&!cb->l.animating);
 
     cb->animation_time=0;
     click(8,8);

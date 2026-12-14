@@ -528,16 +528,22 @@ static void packages_page_clear(void *p){
     }
 }
 
+static int packages_page_event(void *p,layout_event_t ev,...){
+    switch(ev){
+    case LAYOUT_EV_DRAW: packages_page_draw(p);return 0;
+    case LAYOUT_EV_UPDATE: packages_page_update(p);return 0;
+    case LAYOUT_EV_CLEAR: packages_page_clear(p);return 0;
+    default: return LAYOUT_EVENT_UNHANDLED;
+    }
+}
+
 static packages_page_t *packages_page_create(void){
     packages_page_t *page=layout_create(
         sizeof(*page),
         NULL,
         0.0f,
         0.0f,
-        packages_page_draw,
-        packages_page_update,
-        packages_page_clear,
-        NULL,
+        packages_page_event,
         ALIGN_POS_FREE,ALIGN_SIZE_FIXED
     );
     if(page==NULL){
@@ -861,16 +867,22 @@ static void installed_page_clear(void *p){
     }
 }
 
+static int installed_page_event(void *p,layout_event_t ev,...){
+    switch(ev){
+    case LAYOUT_EV_DRAW: installed_page_draw(p);return 0;
+    case LAYOUT_EV_UPDATE: installed_page_update(p);return 0;
+    case LAYOUT_EV_CLEAR: installed_page_clear(p);return 0;
+    default: return LAYOUT_EVENT_UNHANDLED;
+    }
+}
+
 static installed_page_t *installed_page_create(void){
     installed_page_t *page=layout_create(
         sizeof(*page),
         NULL,
         0.0f,
         0.0f,
-        installed_page_draw,
-        installed_page_update,
-        installed_page_clear,
-        NULL,
+        installed_page_event,
         ALIGN_POS_FREE,ALIGN_SIZE_FIXED
     );
     if(page==NULL){
@@ -1028,6 +1040,22 @@ static int package_filter_group(layout_t *panel,filter_group_t *group,TTF_Font *
     return 1;
 }
 
+static int package_filters_event(void *p,layout_event_t ev,...){
+    switch(ev){
+    case LAYOUT_EV_UPDATE: package_filters_update(p);return 0;
+    case LAYOUT_EV_CLEAR: package_filters_clear(p);return 0;
+    default: return LAYOUT_EVENT_UNHANDLED;
+    }
+}
+
+static int package_filters_fade_event(void *p,layout_event_t ev,...){
+    switch(ev){
+    case LAYOUT_EV_DRAW: package_filters_fade_draw(p);return 0;
+    case LAYOUT_EV_UPDATE: layout_update(p);return 0;
+    default: return LAYOUT_EVENT_UNHANDLED;
+    }
+}
+
 static package_filters_t *package_filters_create(widget_sidebar_t *sidebar){
     TTF_Font *font=theme_obtain_font(theme_get_font(TEXT_CONTEXT),theme_get_text_size(TEXT_CONTEXT));
     size_t backends=pacman_backend_count();
@@ -1049,7 +1077,7 @@ static package_filters_t *package_filters_create(widget_sidebar_t *sidebar){
     }
 
     package_filters_t *panel=layout_create(sizeof(*panel),&sidebar->l,132.0f,1.0f,
-        NULL,package_filters_update,package_filters_clear,NULL,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
+        package_filters_event,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
     if(panel!=NULL){
         const char *reasons[]={
             [PKG_REASON_UNKNOWN]=_("All packages"),
@@ -1061,7 +1089,7 @@ static package_filters_t *package_filters_create(widget_sidebar_t *sidebar){
                 reasons,sizeof(reasons)/sizeof(reasons[0]));
         layout_t *fade=layout_create(
             sizeof(layout_rect_t),&panel->l,0.0f,0.0f,
-            package_filters_fade_draw,layout_update,NULL,NULL,ALIGN_POS_CENTER,ALIGN_SIZE_FILL
+            package_filters_fade_event,ALIGN_POS_CENTER,ALIGN_SIZE_FILL
         );
         if(!ready||fade==NULL){
             layout_detach(&panel->l);
@@ -1142,6 +1170,14 @@ static void page_apply_header(layout_list_t *list){
     list->back_offset=8.0f;
 }
 
+static int settings_page_event(void *p,layout_event_t ev,...){
+    switch(ev){
+    case LAYOUT_EV_DRAW: settings_page_draw(p);return 0;
+    case LAYOUT_EV_UPDATE: layout_update(p);return 0;
+    default: return LAYOUT_EVENT_UNHANDLED;
+    }
+}
+
 int init_ui(void){
     layout_root_update();
     const widget_sidebar_item_t navigation[]={
@@ -1160,7 +1196,7 @@ int init_ui(void){
     packages_page_t *packages_page=packages_page_create();
     installed_page_t *installed_page=installed_page_create();
     layout_rect_t *settings_page=layout_create(sizeof(*settings_page),NULL,0.0f,0.0f,
-        settings_page_draw,layout_update,NULL,NULL,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
+        settings_page_event,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
     layout_t *pages[]={
         (layout_t *)packages_page,
         (layout_t *)installed_page,

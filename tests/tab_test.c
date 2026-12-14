@@ -4,26 +4,19 @@
 
 static int opened,closed,draws,events;
 
-static void draw(void *p){
-    (void)p;
-    draws++;
-}
-
-static void mouse(void *p){
-    (void)p;
-    events++;
-}
-
-static void clear(void *p){
-    (void)p;
-    closed++;
+static int description_event(void *p,layout_event_t ev,...){
+    switch(ev){
+    case LAYOUT_EV_UPDATE: layout_update(p);return 0;
+    case LAYOUT_EV_CLEAR: closed++;return 0;
+    default: return LAYOUT_EVENT_UNHANDLED;
+    }
 }
 
 static layout_t *description(package_t *pkg){
     assert(pkg->name);
     opened++;
     return layout_create(
-        sizeof(layout_t),NULL,1,1,NULL,layout_update,clear,NULL,
+        sizeof(layout_t),NULL,1,1,description_event,
         ALIGN_POS_TOP_LEFT,ALIGN_SIZE_FILL
     );
 }
@@ -42,19 +35,32 @@ static void finish(widget_tab_t *tab){
     layout_root_update();
 }
 
+static int child_event(void *p,layout_event_t ev,...){
+    switch(ev){
+    case LAYOUT_EV_DRAW: draws++;return 0;
+    case LAYOUT_EV_UPDATE: layout_update(p);return 0;
+    case LAYOUT_EV_MOUSE_UPDATE: events++;return 0;
+    case LAYOUT_EV_PARENT_UPDATE: return 42;
+    default: return LAYOUT_EVENT_UNHANDLED;
+    }
+}
+
 int main(void){
     SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER,"dummy",SDL_HINT_OVERRIDE);
     SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER,"software",SDL_HINT_OVERRIDE);
     sdlgui_init("Tab test",640,480,NULL,NULL);
     layout_t *host=layout_create(
-        sizeof(*host),layout_root_get_layout(),1,1,NULL,layout_update,NULL,NULL,
+        sizeof(*host),layout_root_get_layout(),1,1,NULL,
         ALIGN_POS_TOP_LEFT,ALIGN_SIZE_FILL
     );
     assert(host);
     layout_t *child=layout_create(
-        sizeof(*child),host,1,1,draw,layout_update,NULL,mouse,ALIGN_POS_TOP_LEFT,ALIGN_SIZE_FILL
+        sizeof(*child),host,1,1,child_event,ALIGN_POS_TOP_LEFT,ALIGN_SIZE_FILL
     );
     assert(child);
+    assert(layout_dispatch(NULL,LAYOUT_EV_DRAW)==LAYOUT_EVENT_UNHANDLED);
+    assert(layout_dispatch(host,LAYOUT_EV_DRAW)==LAYOUT_EVENT_UNHANDLED);
+    assert(layout_dispatch(child,LAYOUT_EV_PARENT_UPDATE)==42);
     sdlgui_set_mouse_pos(20,20);
     layout_root_update();
     host->active=host->enable=0;

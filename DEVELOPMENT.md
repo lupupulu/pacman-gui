@@ -213,9 +213,10 @@ build/         构建产物（已被 .gitignore 忽略）
   `SDL_RenderClear` / 绘制 / `SDL_RenderPresent`。`sdlgui_handle_event()` 封装了
   退出、Escape、窗口尺寸、系统主题、鼠标状态和输入框事件；返回 0 时退出主循环。
   `SDL_PollEvent` 本身仍留在 `main.c`。
-- 用 `layout_set_animation(layout,callback)` 登记或重启动画。自定义 update 调用
-  `layout_update(layout)` 时会先对齐布局，再把布局和已过的毫秒数传给动画回调。
-  每个布局同时保存一个动画回调，传入 `NULL` 即可停止。
+- 自定义布局在 `layout_create` 中传入一个事件处理函数，按 `layout_event_t` 分派更新、绘制、鼠标和清理。未处理的事件返回 `LAYOUT_EVENT_UNHANDLED`。
+- 用 `layout_set_animation(layout,1)` 启动或重启动画，传入 0 停止。
+  自定义更新调用 `layout_update(layout)` 后，布局先对齐，再分派 `LAYOUT_EV_ANIMATE`。
+  动画已过的毫秒数为 `SDL_GetTicks()-layout->animation_start`。
 - 窗口创建时带 `SDL_WINDOW_HIGH_PIXEL_DENSITY`：macOS 的 Retina 显示器上，
   窗口尺寸按“点”算，drawable 是它的 2 倍像素。布局、鼠标坐标统一用窗口逻辑尺寸，
   `SDL_SetRenderLogicalPresentation(..., SDL_LOGICAL_PRESENTATION_STRETCH)` 负责把
