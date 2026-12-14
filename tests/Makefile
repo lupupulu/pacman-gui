@@ -78,14 +78,19 @@ build/obj/backends_test.o: tests/backends_test.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-build/backends-test: build/obj/backends_test.o build/obj/backend_pacman.o build/obj/pacman_linux.o build/obj/pacman_flatpak.o $(TEST_SDLGUI_OBJS)
+build/obj/test_winget.o: src/pacman_windows.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -DTEST_WINGET -D_POSIX_C_SOURCE=200809L -c $< -o $@
+
+build/backends-test: build/obj/backends_test.o build/obj/test_winget.o build/obj/backend_pacman.o build/obj/pacman_linux.o build/obj/pacman_flatpak.o $(TEST_SDLGUI_OBJS)
 	$(CC) $^ -o $@ $(LDFLAGS) $(LDLIBS)
 
 test-backends: build/backends-test
 	$(PYTHON) tests/backends_test.py
+	$(PYTHON) tests/package_helper_test.py
 
 test: test-backends
--include build/obj/backend_pacman.d build/obj/backends_test.d
+-include build/obj/backend_pacman.d build/obj/backends_test.d build/obj/test_winget.d
 endif
 
 # 性能基准的 GTK/Qt 依赖仅在显式构建相应程序时检查。

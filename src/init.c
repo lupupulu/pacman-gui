@@ -640,7 +640,7 @@ static void packages_page_stop(packages_page_t *page){
         return;
     }
     if(page->searching){
-        /* 窗口关闭时不能无限等外部 pacman/yay 进程：先请求取消，
+        /* 窗口关闭时不能无限等外部 pacman 或 AUR 查询 进程：先请求取消，
          * 搜索线程会在命令轮询/后端循环里尽快退出。 */
         pacman_search_cancel();
         pthread_join(page->thread,NULL);

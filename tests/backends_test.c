@@ -3,6 +3,8 @@
 #include <string.h>
 #include "pacman.h"
 
+pacman_t *pacman_native(void);
+
 static void check_readonly(const char *backend,const char *name){
     pacman_t *from=pacman_backend_find((char *)backend);
     assert(from&&!from->official&&!from->install_package&&!from->update_package&&!from->uninstall_package);
@@ -48,6 +50,23 @@ int main(void){
     assert(strcmp(pacman_available_at(0)->name,"App")==0);
     assert(strcmp(pacman_available_at(1)->name,"App")==0);
     assert(strcmp(pacman_available_at(0)->meta_data,pacman_available_at(1)->meta_data)!=0);
+    package_t app={.from=flatpak,.name="QQ",.meta_data="com.qq.QQ",
+        .variant="system/flathub/x86_64/stable"};
+    run_action(&app,PACMAN_ACTION_INSTALL);
+    app.variant="user/flathub/x86_64/stable";
+    run_action(&app,PACMAN_ACTION_INSTALL);
+
+    pacman_t *winget=pacman_native();
+    winget->list_installed();
+    package_t *win=pacman_installed_find(winget,"示例 App");
+    assert(win&&strcmp(win->meta_data,"Demo.App")==0);
+    assert(!pacman_installed_find(winget,"Broken"));
+    pacman_available_clear();
+    winget->search("Demo Tool");
+    assert(pacman_available_count()==1);
+    run_action(pacman_available_at(0),PACMAN_ACTION_INSTALL);
+    run_action(win,PACMAN_ACTION_UPDATE);
+    run_action(win,PACMAN_ACTION_UNINSTALL);
     pacman_quit_all();
     SDL_Quit();
     return 0;

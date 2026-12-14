@@ -19,6 +19,11 @@ if [ ! -f "$sdlgui_dir/tools/android/common.sh" ]; then
 fi
 # shellcheck disable=SC1090
 . "$sdlgui_dir/tools/android/common.sh"
+# 部分发行版的 ANDROID_HOME 只有 tools，优先采用带 NDK 的完整 SDK。
+if [ -z "${ANDROID_SDK:-}" ] && [ ! -d "${ANDROID_SDK_ROOT:-}/ndk" ] &&
+    [ ! -d "${ANDROID_HOME:-}/ndk" ] && [ -d "$HOME/Android/Sdk/ndk" ]; then
+    ANDROID_SDK="$HOME/Android/Sdk"
+fi
 android_init
 android_ensure_deps "$root/build/android-deps"
 
@@ -60,6 +65,22 @@ done
 
 android_write_manifest build/android/AndroidManifest.xml \
     io.github.lupupulu.pacman_gui "pacman-gui"
+# 将原生软件管理入口与 SDLActivity 一起打包，保持依赖缓存不变。
+sed -i -e 's/org.libsdl.app.SDLActivity/io.github.lupupulu.pacman_gui.PackageActivity/' \
+    -e '/<application$/i\    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />\n    <queries><intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent></queries>' \
+    build/android/AndroidManifest.xml
+mkdir -p build/android/java build/android/deps/SDL3
+javac --release 8 -encoding UTF-8 -classpath "$ANDROID_JAR:$ANDROID_DEPS/SDL3/classes.jar" \
+    -d build/android/java packaging/android/PackageActivity.java
+cp "$ANDROID_DEPS/SDL3/classes.jar" build/android/deps/SDL3/classes.jar
+jar uf build/android/deps/SDL3/classes.jar -C build/android/java .
+ln -sfn "$ANDROID_DEPS/SDL3/aar" build/android/deps/SDL3/aar
+for lib in SDL3_image SDL3_ttf; do
+    ln -sfn "$ANDROID_DEPS/$lib" "build/android/deps/$lib"
+done
+android_debug_keystore >/dev/null
+ln -sfn "$ANDROID_DEPS/debug.keystore" build/android/deps/debug.keystore
+ANDROID_DEPS="$root/build/android/deps"
 android_package "$root/build/android/pacman-gui-$abi.apk" pacman-gui \
     io.github.lupupulu.pacman_gui build/android/AndroidManifest.xml \
     assets "build/android/libmain-$abi.so" "$abi"

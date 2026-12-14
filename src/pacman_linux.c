@@ -19,7 +19,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#ifdef __linux__
+#if defined(__linux__)&&!defined(__ANDROID__)
 #define _POSIX_C_SOURCE 200809L
 #include "pacman_linux.h"
 #include <dirent.h>

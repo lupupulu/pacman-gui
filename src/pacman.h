@@ -41,6 +41,8 @@ typedef enum{
 
 typedef struct pacman_t pacman_t;
 
+enum { PACMAN_CANCELLED=-1,PACMAN_DEFERRED=2 };
+
 typedef struct {
     pacman_t *from;  // 所属后端；来自 AUR 的包由 AUR 后端提供
     char *name;
@@ -82,12 +84,11 @@ struct pacman_t {
     char *name; // 管理器名
 
     /* 1 表示后端实现了安装/更新/删除，UI 可以显示操作按钮。
-     * AUR 等不提供这些能力的后端保持 0，只显示信息。 */
+     * 不提供这些能力的后端保持 0，只显示信息。 */
     unsigned official:1;
     unsigned update_only:1; /* 已安装项只支持更新，不提供重装 */
 
-    /* 1 表示后端能管理 foreign 包。alpm 在找到 yay/paru 等 AUR helper
-     * 时置 1，此时 AUR 包也可以显示安装/更新/删除按钮。 */
+    /* 1 表示后端能管理 foreign 包。alpm 通过内置 AUR 助手管理，此时 AUR 包也可以显示安装/更新/删除按钮。 */
     unsigned foreign_manageable:1;
 
     int (*init)(void);
@@ -113,7 +114,7 @@ struct pacman_t {
      * 命中时填充 stat/version/foreign，并清空 update 字段；返回 1。 */
     int (*query_installed)(package_t *pkg);
 
-    /* 只对官方/非 AUR 仓库实现；失败返回 0。 */
+    /* 返回 1 表示成功，0 表示失败，也可上报取消或转交系统。 */
     int (*install_package)(package_t *pkg);
     int (*update_package)(package_t *pkg);
     int (*uninstall_package)(package_t *pkg);
@@ -134,6 +135,7 @@ void pacman_list_installed_all(void);
 /* 清空已安装注册表并重新枚举所有后端，然后检查更新。
  * 调用前必须先清空引用旧 package_t 的 UI 卡片。 */
 void pacman_reload_installed_all(void);
+void pacman_clear_installed(void);
 /* 让支持 check_updates 的后端检查已安装包更新。 */
 void pacman_check_updates_all(void);
 /* 已安装注册表是否已经完整枚举并完成更新检查。装载期间 UI 不应启动
@@ -179,6 +181,8 @@ int pacman_search_done(void);
 /* 请求后台搜索尽快结束（窗口关闭时调用）；外部命令会被终止。 */
 void pacman_search_cancel(void);
 int pacman_search_is_cancelled(void);
+/* 在后台读取 CLI 输出。stop 为 NULL 时跟随搜索取消标记，返回值由调用方 free。 */
+char *pacman_read_command(const char *const *args,SDL_AtomicInt *stop);
 /* 清空可安装注册表。 */
 void pacman_available_clear(void);
 /* 接管 pkg 的字符串字段；按 from+name+meta_data+variant 去重，重复或失败时释放。
@@ -215,7 +219,7 @@ void pkg_del(package_t *pkg);
 void pkg_del_from(pacman_t *from);
 
 /* ---- 安装/更新/删除操作 ----
- * 这些操作由 package_t.from 指向的后端执行，只对 official（非 AUR）
+ * 这些操作由 package_t.from 指向的后端执行，只对 official
  * 后端开放。操作在后台线程里运行，主线程通过 pacman_action_poll() 收尾。 */
 typedef enum{
     PACMAN_ACTION_INSTALL,

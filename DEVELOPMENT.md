@@ -640,7 +640,7 @@ layout_label_t *label = layout_label_create(
 - `licenses` 为空时不创建许可证行
 - 只有 `package->from->official` 为 1，且
   `package->foreign == 0 || package->from->foreign_manageable == 1`
-  的卡片才创建按钮：alpm 找到 AUR helper 后 `foreign_manageable` 为 1，
+  的卡片才创建按钮：alpm 使用内置助手时 `foreign_manageable` 为 1，
   AUR 包也能操作；没有包管理能力的后端只显示信息。按钮通过
   `pacman_action_start()` 把操作交给后台线程，不会在回调里直接跑 pacman。
 - 内核、驱动、基础库等关键包在 `pkg_add()` / `pkg_available_add()` 时通过
@@ -761,7 +761,7 @@ for(size_t i=0;i<count;i++){
   搜索线程继续追加下一批结果时，旧快照里的 `package_t` 指针仍然有效；
 - 窗口关闭时先调用 `pacman_search_cancel()`，再 join 搜索/枚举线程；
   `alpm_run()` 用 `poll(...,100ms)` 轮询并在取消时 `SIGKILL` 子进程，
-  避免 `pacman`/`yay` 网络卡住导致窗口无法退出；
+  避免 `pacman`/AUR RPC 网络卡住导致窗口无法退出；
 - `pacman_installed_find(package->from,name)` 用来判断搜索结果是否已安装；
 - `pacman_quit_all()` 会一并释放可安装注册表。
 
@@ -807,7 +807,7 @@ Linux 下运行 `make test-backends`，测试用临时目录和模拟命令验�
 - `search(keyword)` 执行
   `pacman -Ss --color never -- <keyword>`，解析官方同步仓库的结果；
   每行的 `repo/name version` 变成 `package_t`，`from` 指向 alpm 后端，
-  `meta_data` 为 NULL，`stat = PKG_STAT_NULL`。之后如果找到了 AUR helper，
+  `meta_data` 为 NULL，`stat = PKG_STAT_NULL`。之后
   再追加 AUR 搜索（见下面的“AUR 支持”）。
 - `list_installed()` 结束后执行 `pacman -Qm --color never`，把不在官方同步
   仓库里的 AUR/手动安装包标记为 `foreign = 1`；`pacman -Qm` 失败时保守地
@@ -826,7 +826,7 @@ Linux 下运行 `make test-backends`，测试用临时目录和模拟命令验�
   继承管道的后台进程，如果等待 pipe EOF，包已经删掉但后台线程会一直不结束，
   主循环就不会重新枚举注册表。
 - `official = 1` 且（包本身不是 foreign，或后端的 `foreign_manageable = 1`）
-  时才允许这些操作；alpm 设置 official，并在找到 AUR helper 时设置
+  时才允许这些操作；alpm 设置 official，并设置
   `foreign_manageable`，把 foreign 包的安装/更新交给 helper。
 - 所有命令都在后台线程执行。`pacman_action_start()` 会复制包名等字段，
   不继续持有注册表里的 `package_t`；主循环用 `pacman_action_poll()` 等待
@@ -836,27 +836,11 @@ Linux 下运行 `make test-backends`，测试用临时目录和模拟命令验�
 
 ### AUR 支持
 
-AUR 没有独立的 libalpm 仓库，安装事务必须由 helper 完成；这里不新建一个
-会重复枚举 installed 的后端，而是让 alpm 后端在找到 helper 时获得
-`foreign_manageable = 1`：
+alpm 后端调用构建时内嵌的 `tools/package_helper.py`，使用 Python 隔离模式。搜索通过 RPC v5 查询，保留同名官方包的优先级。更新检查按每批最多 50 个外部包查询，只记录版本更高的结果。详情页取 RPC 元数据，网络不可用时仍可查看本地数据。
 
-- helper 按 `PACMAN_GUI_AUR_HELPER`、`yay`、`paru`、`pikaur` 的顺序查找，
-  常见目录和 `PATH` 都会检查；找不到时 AUR 搜索跳过，foreign 包保持只读；
-- `search()` 在 `pacman -Ss` 之后追加
-  `helper -Ss --aur --color never -- <keyword>`，解析 `aur/name version`
-  行；结果 `from` 仍指向 alpm 后端、`foreign = 1`、`meta_data = "aur"`，
-  同名官方结果已存在时跳过，避免重复卡片；
-- 卡片来源因此显示 `aur`，`foreign_manageable` 让 AUR 包也显示按钮；
-  `pacman_action_start()` 和 `package_update()` 使用同一条件判断；
-- `check_updates()` 在 pacman 官方更新之后追加
-  `helper -Qu --aur --color never`，只给 foreign 包写 `new_version`；
-- foreign 包的 install/update/reinstall 走
-  `helper -S [--needed|--rebuild] --noconfirm <name>`，由 helper 自己提权；
-  以 root 运行时拒绝执行（AUR 构建不能以 root 进行）；删除仍走
-  `pacman -R`，因为 AUR 包在 pacman 本地数据库里就是普通包；
-- helper 失败不会破坏注册表，主循环仍按原有流程重新枚举已安装包。
-- AUR helper 的安装/更新动作与 pacman 一样不捕获 stdout/stderr，避免提权
-  子进程继承管道导致操作线程永久等待；搜索和更新检查仍捕获输出并解析。
+安装和更新先将 PackageBase 对应的 Git 仓库克隆到私有临时目录，展示版本提交、哈希、PKGBUILD 和 .SRCINFO。取消或文件改变会中止操作。审核过的两个文件按包名和提交保存在 `$XDG_CACHE_HOME/pacman-gui/aur`（默认 `~/.cache/pacman-gui/aur`）。普通用户执行 makepkg，官方依赖通过 PACMAN_AUTH 调用 pkexec，最终仅将名称匹配的单个产物交给 pkexec pacman -U。构建没有沙箱，请只接受可信来源。删除沿用 pacman -R。
+
+`make test-backends` 使用临时命令替身验证 Flatpak 范围、WinGet 列解析和 AUR 确认流程，不触发真实安装。
 
 Makefile 通过 `pkg-config --exists libalpm` 做编译期判断：找到时定义
 `HAVE_LIBALPM=1`、编译 `pacman_alpm.c` 并链接 `-lalpm`；没找到时不把该源文件

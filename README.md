@@ -9,14 +9,12 @@ pacman-gui 是一个使用 C99 和 SDL3 编写的 Arch Linux 包管理器图形�
   - 通过 `pacman -Ss` 搜索官方同步仓库；Homebrew 环境下也会搜索 formula/cask。
   - Linux 上检测到 `flatpak` 时，可搜索、安装、更新和卸载应用。卡片标明用户级或系统级范围、仓库、架构和分支。搜索优先使用本地仓库缓存。
   - 在“已安装”页按来源选择 `wine` 或 `waydroid`，可只读查看 Wine 卸载注册表中的程序和 Waydroid 包名。Wine 使用 `WINEPREFIX`，默认读取 `~/.wine`。Waydroid 包含 Android 系统组件，无法读取包清单时仅展示导出的桌面入口。
-  - 检测到 `yay`/`paru`/`pikaur` 时同时搜索 AUR，AUR 包显示 `aur` 来源，
-    并可通过 helper 安装、重装、更新和删除（`PACMAN_GUI_AUR_HELPER` 可覆盖）。
-  - 通过 `pacman -Qu` 和 helper 的 `-Qu --aur` 检查更新，卡片版本显示为
-    `旧版本 -> 新版本`。
+  - 点击 Flathub 卡片查看开发者、许可、说明、版本和体积。`Install` 安装到系统，`Install for 用户名` 仅安装到当前账户。若目标范围缺少 Flathub，会先询问是否添加。
+  - 通过 AUR RPC 搜索和批量检查更新，点击卡片可以查看维护者、投票、依赖和上游地址。每次安装、重装或更新前，审核窗口都会显示完整 PKGBUILD 和 .SRCINFO。只有勾选信任并确认后才会开始构建。
+  - 官方包由 `pacman -Qu` 检查更新，AUR 版本使用 libalpm 比较。
   - 包卡片显示来源包管理器：alpm 的官方包显示 `pacman`，AUR/`pacman -Qm`
     标记的外部包显示 `aur`；Homebrew 等后端显示自己的名字。
-  - 对官方/非 AUR 包提供安装、更新、重装和删除；找到 AUR helper 后，
-    AUR/`pacman -Qm` 标记的外部包也可以操作。
+  - 对官方/非 AUR 包提供安装、更新、重装和删除；AUR 助手只构建能从 AUR 查到的包。
   - 内核、显卡/图形驱动、glibc/systemd 等关键包在安装、重装、更新或删除前
     需要二次确认：按钮先变成 `警告 + 原操作`，再点一次才会执行。
   - 包操作在后台线程执行，完成后重新枚举注册表并刷新 packages/installed 卡片。
@@ -51,8 +49,7 @@ Arch Linux：
 sudo pacman -S --needed base-devel git sdl3 sdl3_ttf sdl3_image fontconfig pacman pkgconf python
 ```
 
-可选：`gettext`（本地化）、`yay`/`paru`/`pikaur`
-（AUR 搜索和操作）。
+可选依赖包括本地化工具 `gettext` 和图形确认窗口 `zenity`。AUR 安装需要 Python 3、Git、base-devel、zenity、polkit 及桌面认证代理。构建使用当前账户执行第三方代码，安装包的钩子可能以 root 运行。请检查脚本和来源，只确认信任的包。缺少的官方依赖由 makepkg 处理，纯 AUR 依赖需要先分别审核和安装。
 
 macOS：
 
@@ -62,7 +59,7 @@ brew install git sdl3 sdl3_ttf sdl3_image pkgconf python gettext librsvg
 
 macOS 不需要 fontconfig；没有 `pkgconf` 时 Makefile 会回退到 Homebrew 前缀下的 include/lib。libalpm 后端只在能读取 `/var/lib/pacman/local` 时启用，Homebrew 后端只在找到 `brew` 时启用。
 
-### Windows x64 界面预览
+### Windows x64
 
 在 Arch Linux 上使用 MinGW-w64 交叉编译，准备好项目的资源生成工具，以及
 `mingw-w64-gcc`、`mingw-w64-winpthreads`、`noto-fonts`、`curl` 和 `wine`。
@@ -75,7 +72,7 @@ wine windows/app/pacman-gui.exe
 脚本下载并校验 SDL3、SDL3_image 和 SDL3_ttf 的 MinGW 开发包，解压到
 `windows/x86_64-w64-mingw32/`。运行时请保留整个 `windows/app/` 目录，
 其中包含 DLL、主题、图标和备用字体。Windows 的 `SDLGUI_THEME_PATH` 使用分号分隔路径。
-此版本仅供验证英文界面，未注册软件包后端，启动日志会提示没有可用后端。
+Windows 通过应用安装程序提供的 WinGet 枚举、搜索、安装、升级和卸载应用。请先确认 `winget --version` 可用，并启用应用执行别名。操作使用精确 ID，截断的 ID 会跳过。没有 WinGet 别名时，从注册表读取已安装应用，安装和更新打开 Microsoft Store 搜索，卸载转交系统的“应用和功能”页面。
 
 需要在 Windows 本机用 MinGW-w64 或 MSVC 构建时，见
 [tools/win32/README.md](tools/win32/README.md)：脚本会从可执行文件旁边的
@@ -95,8 +92,7 @@ adb install -r build/android/pacman-gui-x86_64.apk
 SDL3/SDL3_ttf/SDL3_image 的 Android 预编译包到 `build/android-deps/`，之后可离线。
 详细说明见 [tools/README.md](tools/README.md) 的 `build_android.sh` 一节。
 
-Android 上没有 pacman/libalpm 等后端，启动后会提示没有可用后端，界面用于检查布局、
-主题和触摸交互；竖屏 411dp 宽时侧栏自动收成图标栏，横屏时展开。
+Android 通过 PackageManager 枚举有启动入口的应用。搜索后点击安装会将关键字交给应用商店，更新打开对应商品页，删除交给系统确认。返回应用时会刷新列表。没有商店时会尝试打开 Google Play 网页。
 
 ### 构建与运行
 

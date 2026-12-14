@@ -36,8 +36,12 @@
 #include "pacman_homebrew.h"
 #endif
 
-#if defined(__linux__)&&!defined(PACMAN_NO_LINUX_BACKENDS)
+#if defined(__linux__)&&!defined(__ANDROID__)&&!defined(PACMAN_NO_LINUX_BACKENDS)
 #include "pacman_linux.h"
+#endif
+
+#if defined(__ANDROID__)||defined(_WIN32)
+pacman_t *pacman_native(void);
 #endif
 
 static pacman_t **backends=NULL;
@@ -354,6 +358,9 @@ static void register_default_backends(void){
         return;
     }
     defaults_registered=1;
+#if defined(__ANDROID__)||defined(_WIN32)
+    pacman_register(pacman_native());
+#endif
 #ifdef HAVE_LIBALPM
     if(pacman_alpm_available()){
         pacman_register(pacman_alpm());
@@ -364,7 +371,7 @@ static void register_default_backends(void){
         pacman_register(pacman_homebrew());
     }
 #endif
-#if defined(__linux__)&&!defined(PACMAN_NO_LINUX_BACKENDS)
+#if defined(__linux__)&&!defined(__ANDROID__)&&!defined(PACMAN_NO_LINUX_BACKENDS)
     pacman_register_linux();
 #endif
 }
@@ -436,20 +443,15 @@ void pacman_check_updates_all(void){
     }
 }
 
-void pacman_reload_installed_all(void){
-    register_default_backends();
+void pacman_clear_installed(void){
     SDL_SetAtomicInt(&installed_ready,0);
     SDL_SetAtomicInt(&installed_progress,0);
     pkg_registry_clear();
-    for(size_t i=0;i<backend_count;i++){
-        pacman_t *backend=backends[i];
-        if(backend!=NULL&&backend->list_installed!=NULL){
-            backend->list_installed();
-        }
-        SDL_AddAtomicInt(&installed_progress,1);
-    }
-    pacman_check_updates_all();
-    SDL_SetAtomicInt(&installed_ready,1);
+}
+
+void pacman_reload_installed_all(void){
+    pacman_clear_installed();
+    pacman_list_installed_all();
 }
 
 int pacman_installed_ready(void){
@@ -465,6 +467,56 @@ int pacman_query_installed(package_t *pkg){
         return 0;
     }
     return pkg->from->query_installed(pkg);
+}
+
+/* 仓库索引可能大于管道容量，边读边检查取消，避免关闭窗口时等网络。 */
+char *pacman_read_command(const char *const *args,SDL_AtomicInt *stop){
+    SDL_Process *process=SDL_CreateProcess(args,true);
+    if(process==NULL){
+        return NULL;
+    }
+    SDL_IOStream *stream=SDL_GetProcessOutput(process);
+    char *data=NULL;
+    size_t size=0,capacity=0;
+    int status=-1;
+    Uint64 start=SDL_GetTicks();
+    while(stream&&!(stop?SDL_GetAtomicInt(stop):pacman_search_is_cancelled())&&SDL_GetTicks()-start<30000){
+        if(capacity-size<8192){
+            if(capacity>=64*1024*1024){
+                break;
+            }
+            size_t next=capacity?capacity*2:16384;
+            char *grown=realloc(data,next);
+            if(grown==NULL){
+                break;
+            }
+            data=grown;
+            capacity=next;
+        }
+        size_t n=SDL_ReadIO(stream,data+size,capacity-size-1);
+        size+=n;
+        if(n>0){
+            continue;
+        }
+        if(SDL_GetIOStatus(stream)==SDL_IO_STATUS_EOF&&SDL_WaitProcess(process,false,&status)){
+            break;
+        }
+        if(SDL_GetIOStatus(stream)==SDL_IO_STATUS_ERROR){
+            break;
+        }
+        SDL_Delay(5);
+    }
+    if(status==-1){
+        SDL_KillProcess(process,true);
+        SDL_WaitProcess(process,true,NULL);
+    }
+    SDL_DestroyProcess(process);
+    if(status!=0||data==NULL){
+        free(data);
+        return NULL;
+    }
+    data[size]='\0';
+    return data;
 }
 
 /* ---- 后台安装/更新/删除 ---- */
@@ -501,10 +553,10 @@ static void *pacman_action_thread(void *data){
     }
 
     job->result=result;
-    if(result){
+    if(result==1){
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                     "package action %d on %s succeeded",(int)job->action,job->name);
-    }else{
+    }else if(!result){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "package action %d on %s failed",(int)job->action,job->name);
     }
@@ -600,12 +652,19 @@ int pacman_action_poll(void){
     }
     pthread_join(action_thread,NULL);
     action_running=0;
-    if(action_job.action==PACMAN_ACTION_INSTALL){
+    if(action_job.result==PACMAN_CANCELLED){
+        sdlgui_message_fmt(_("Operation cancelled"));
+        return 0;
+    }else if(action_job.result==PACMAN_DEFERRED){
+        sdlgui_message_fmt(_("Continue in the system installer"));
+    }else if(action_job.action==PACMAN_ACTION_INSTALL){
         if(action_job.result){
             sdlgui_message_fmt(_("Installed %s successfully"),action_job.name);
         }else{
             sdlgui_message_fmt(_("Failed to install %s"),action_job.name);
         }
+    }else if(!action_job.result){
+        sdlgui_message_fmt(_("Package operation failed for %s"),action_job.name);
     }
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                 "package action finished; refreshing registry");

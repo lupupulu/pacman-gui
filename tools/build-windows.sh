@@ -35,5 +35,5 @@ cp /usr/share/fonts/noto/NotoSans-Regular.ttf "$app/assets/"
 cp /usr/share/licenses/noto-fonts/LICENSE "$app/assets/NotoSans-LICENSE"
 "$cc" -std=c99 -O2 -mwindows -DWINVER=0x0A00 -D_WIN32_WINNT=0x0A00 -Wall -Wextra -Isrc -I"$gui" -I"$sdk/include" \
     -DSDLGUI_NO_GETTEXT -Itools/win32/compat-shared -include win_compat.h tools/win32/compat-shared/win_compat.c \
-    src/{main,init,pacman}.c src/CDS/cds.c "$gui"/*.c build/{pacman_pixel_font,lost_icon}.c \
+    src/{main,init,pacman,pacman_windows}.c src/CDS/cds.c "$gui"/*.c build/{pacman_pixel_font,lost_icon}.c \
     -L"$sdk/lib" -lSDL3_ttf -lSDL3_image -lSDL3 -ldwmapi -lcomctl32 -lgdi32 -static-libgcc -pthread -o "$app/pacman-gui.exe"

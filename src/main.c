@@ -135,9 +135,16 @@ int main(int argc,char *argv[]){
     }
 
     int running=TRUE;
+    int refresh_requested=0;
     while(running){
         SDL_Event ev;
         while(SDL_PollEvent(&ev)){
+#ifdef SDL_PLATFORM_ANDROID
+            /* 用户从商店或系统卸载界面返回后，重新查询真实安装状态。 */
+            if(ev.type==SDL_EVENT_WINDOW_FOCUS_GAINED&&loader_done){
+                refresh_requested=1;
+            }
+#endif
             if(!init_ui_handle_event(&ev)&&!sdlgui_handle_event(&ev)){
                 running=FALSE;
             }
@@ -172,20 +179,24 @@ int main(int argc,char *argv[]){
         }
 
         if(loader_done&&pacman_action_poll()){
-            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                        "package action completed; reloading installed registry");
-            /* 先清掉引用旧 package_t 的卡片，再清空并重建注册表。
-             * 第一轮 begin 只负责清空 UI，返回的快照会被 reload 覆盖。 */
+            refresh_requested=1;
+        }
+        if(loader_done&&refresh_requested&&!pacman_action_busy()){
+            refresh_requested=0;
+            /* 先释放卡片，再清空注册表和快照。网络更新检查仍在后台运行。 */
             init_ui_begin_refresh_packages();
-            pacman_reload_installed_all();
-            installed_progress_seen=pacman_installed_progress();
-            if(init_ui_begin_refresh_packages()){
-                packages_refreshing=1;
-            }else{
-                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                             _("Failed to refresh the installed package list"));
+            pacman_clear_installed();
+            init_ui_begin_refresh_packages();
+            packages_refreshing=0;
+            installed_progress_seen=0;
+            SDL_SetAtomicInt(&packages_ready,0);
+            loader_started=pthread_create(&loader,NULL,load_installed_packages,NULL)==0;
+            loader_done=!loader_started;
+            if(!loader_started){
+                pacman_list_installed_all();
+                packages_refreshing=init_ui_begin_refresh_packages();
+                init_ui_refresh_available_packages();
             }
-            init_ui_refresh_available_packages();
         }
 
         if(packages_refreshing&&!init_ui_refresh_packages_batch(PACKAGE_UI_BATCH)){
@@ -195,7 +206,7 @@ int main(int argc,char *argv[]){
         sdlgui_render_frame();
     }
 
-    /* 退出前先取消外部 pacman/yay 命令，再等待枚举线程；否则网络卡住时
+    /* 退出前先取消外部 pacman 或 AUR 查询 命令，再等待枚举线程；否则网络卡住时
      * 关闭窗口会一直卡在 pthread_join()。 */
     pacman_search_cancel();
     if(loader_started){

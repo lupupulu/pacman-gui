@@ -227,6 +227,12 @@ build/obj/sdlgui/%.o: $(SDLGUI_SRC)/%.c
 	@mkdir -p $(dir $@) $(COMPDB_DIR)
 	$(CC) $(CFLAGS) $(COMPDB_FLAG) -c $< -o $@
 
+# 内嵌助手，运行时不从工作目录查找可执行脚本。
+build/obj/pacman_alpm.o build/obj/pacman_flatpak.o: build/package_helper.h
+build/package_helper.h: tools/package_helper.py
+	@mkdir -p build
+	$(PYTHON) -c 'import json,sys; print("static char package_helper[]="+json.dumps(sys.stdin.read(),ensure_ascii=False)+";")' < $< > $@
+
 build/obj/%.o: $(SRCDIR)/%.c
 	@mkdir -p $(dir $@) $(COMPDB_DIR)
 	$(CC) $(CFLAGS) $(COMPDB_FLAG) -c $< -o $@

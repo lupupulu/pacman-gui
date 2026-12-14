@@ -19,9 +19,11 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#ifdef __linux__
+#if defined(__linux__)&&!defined(__ANDROID__)
 #define _POSIX_C_SOURCE 200809L
 #include "pacman_linux.h"
+#include <SDL3_image/SDL_image.h>
+#include "../build/package_helper.h"
 #include "sdlgui_i18n.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,51 +32,8 @@
 static pacman_t flatpak;
 static const char *scopes[]={"--user","--system"};
 
-/* 仓库索引可能大于管道容量，边读边检查取消，避免关闭窗口时等网络。 */
 static char *flatpak_output(const char *const *args){
-    SDL_Process *process=SDL_CreateProcess(args,true);
-    if(process==NULL){
-        return NULL;
-    }
-    SDL_IOStream *stream=SDL_GetProcessOutput(process);
-    char *data=NULL;
-    size_t size=0,capacity=0;
-    int status=-1;
-    Uint64 start=SDL_GetTicks();
-    while(stream&&!pacman_search_is_cancelled()&&SDL_GetTicks()-start<30000){
-        if(capacity-size<8192){
-            size_t next=capacity?capacity*2:16384;
-            char *grown=realloc(data,next);
-            if(grown==NULL){
-                break;
-            }
-            data=grown;
-            capacity=next;
-        }
-        size_t n=SDL_ReadIO(stream,data+size,capacity-size-1);
-        size+=n;
-        if(n>0){
-            continue;
-        }
-        if(SDL_GetIOStatus(stream)==SDL_IO_STATUS_EOF&&SDL_WaitProcess(process,false,&status)){
-            break;
-        }
-        if(SDL_GetIOStatus(stream)==SDL_IO_STATUS_ERROR){
-            break;
-        }
-        SDL_Delay(5);
-    }
-    if(status==-1){
-        SDL_KillProcess(process,true);
-        SDL_WaitProcess(process,true,NULL);
-    }
-    SDL_DestroyProcess(process);
-    if(status!=0||data==NULL){
-        free(data);
-        return NULL;
-    }
-    data[size]='\0';
-    return data;
+    return pacman_read_command(args,NULL);
 }
 
 /* 空版本列也占一个字段，不能用会跳过连续制表符的 strtok。 */
@@ -236,6 +195,47 @@ static int flatpak_query(package_t *pkg){
     return 1;
 }
 
+/* 只有目标范围缺少 Flathub 时才询问是否添加仓库，不隐式切换安装范围。 */
+static int flatpak_ensure_remote(const char *scope){
+    const char *list[]={"flatpak","remotes",scope,"--columns=name",NULL};
+    SDL_AtomicInt stop={0};
+    char *rows=pacman_read_command(list,&stop);
+    if(!rows){
+        return 0;
+    }
+    char *save=NULL;
+    for(char *row=strtok_r(rows,"\r\n",&save);row;row=strtok_r(NULL,"\r\n",&save)){
+        if(!strcmp(row,"flathub")){
+            free(rows);
+            return 1;
+        }
+    }
+    free(rows);
+    const char *ask[]={"/usr/bin/zenity","--question","--text",!strcmp(scope,"--user")?
+        _("Add the Flathub repository for the current user?"):
+        _("Add the Flathub repository for all users?"),NULL};
+    SDL_Process *prompt=SDL_CreateProcess(ask,false);
+    if(!prompt){
+        return 0;
+    }
+    int status=-1;
+    SDL_WaitProcess(prompt,true,&status);
+    SDL_DestroyProcess(prompt);
+    if(status!=0){
+        return PACMAN_CANCELLED;
+    }
+    const char *add[]={"flatpak","remote-add",scope,"--if-not-exists","flathub",
+        "https://flathub.org/repo/flathub.flatpakrepo",NULL};
+    SDL_Process *process=SDL_CreateProcess(add,false);
+    if(!process){
+        return 0;
+    }
+    status=-1;
+    SDL_WaitProcess(process,true,&status);
+    SDL_DestroyProcess(process);
+    return status==0;
+}
+
 static int flatpak_action(package_t *pkg,const char *action){
     if(!pkg||!valid_part(pkg->meta_data)||!pkg->variant||strlen(pkg->variant)>=1024){
         return 0;
@@ -258,6 +258,12 @@ static int flatpak_action(package_t *pkg,const char *action){
     const char *args[]={"flatpak",action,strcmp(scope,"user")==0?"--user":"--system",
         "--app","--noninteractive","--",ref,NULL,NULL};
     if(strcmp(action,"install")==0){
+        if(!strcmp(remote,"flathub")){
+            int result=flatpak_ensure_remote(args[2]);
+            if(result!=1){
+                return result;
+            }
+        }
         args[6]=remote;
         args[7]=ref;
     }
@@ -284,7 +290,310 @@ static int flatpak_remove(package_t *pkg){
     return flatpak_action(pkg,"uninstall");
 }
 
+/* 详情页不借用搜索注册表中的字符串，刷新或重新搜索时仍可使用。 */
+typedef struct {
+    layout_t l;
+    layout_tab_t *scroll;
+    char *name,*id,*variant,*version,*description,*fields;
+    SDL_Texture *icon,*preview;
+    float inset;
+    SDL_Thread *thread;
+    SDL_AtomicInt done,stop;
+    float width,scale;
+    int installed;
+}flatpak_page_t;
+
+static int SDLCALL flathub_load(void *data){
+    flatpak_page_t *page=data;
+    const char *args[]={"/usr/bin/python3","-I","-c",package_helper,"flathub",page->id,NULL};
+    page->fields=pacman_read_command(args,&page->stop);
+    SDL_SetAtomicInt(&page->done,1);
+    return 0;
+}
+
+static void flatpak_scope(flatpak_page_t *page,const char *scope){
+    const char *suffix=strchr(page->variant,'/');
+    char variant[1024];
+    if(!suffix||snprintf(variant,sizeof(variant),"%s%s",scope,suffix)>=(int)sizeof(variant)){
+        return;
+    }
+    package_t pkg={.from=&flatpak,.name=page->name,.variant=variant,.meta_data=page->id};
+    int update=pacman_installed_ready()&&pacman_installed_find_variant(&flatpak,page->name,page->id,variant);
+    if(!pacman_action_start(&pkg,update?PACMAN_ACTION_UPDATE:PACMAN_ACTION_INSTALL)){
+        sdlgui_message_fmt(_("Cannot start package operation"));
+    }
+}
+
+static void flatpak_system_click(int status,void *data){
+    if(status==BUTTON_STATUS_TRIGGER){
+        flatpak_scope(data,"system");
+    }
+}
+
+static void flatpak_user_click(int status,void *data){
+    if(status==BUTTON_STATUS_TRIGGER){
+        flatpak_scope(data,"user");
+    }
+}
+
+static void flathub_open(int status,void *data){
+    if(status==BUTTON_STATUS_TRIGGER){
+        flatpak_page_t *page=data;
+        char url[1200];
+        snprintf(url,sizeof(url),"https://flathub.org/apps/%s",page->id);
+        SDL_OpenURL(url);
+    }
+}
+
+typedef struct {
+    layout_t l;
+    SDL_Texture *texture; /* 由详情页持有 */
+}flatpak_picture_t;
+
+static int picture_event(void *p,layout_event_t ev,...){
+    flatpak_picture_t *pic=p;
+    if(ev==LAYOUT_EV_UPDATE){
+        layout_update(p);
+        return 0;
+    }
+    if(ev==LAYOUT_EV_DRAW){
+        SDL_FRect box={.x=pic->l.x,.y=pic->l.y,.w=pic->l.width,.h=pic->l.height};
+        SDL_RenderTexture(sdlgui_get_renderer(),pic->texture,NULL,&box);
+        return 0;
+    }
+    return LAYOUT_EVENT_UNHANDLED;
+}
+
+static float picture_add(flatpak_page_t *page,SDL_Texture *texture,float x,float y,float width){
+    if(!texture||width<=0){
+        return 0;
+    }
+    float height=width*texture->h/texture->w;
+    flatpak_picture_t *pic=layout_create(sizeof(*pic),&page->scroll->to_draw,width,height,
+        picture_event,ALIGN_POS(ALIGN_START,ALIGN_START,x,y),ALIGN_SIZE_FIXED);
+    if(!pic){
+        return 0;
+    }
+    pic->texture=texture;
+    return height;
+}
+
+/* 图片附在文本末尾，解码就地完成。渲染器资源只在主线程创建和销毁。 */
+static SDL_Texture *picture_decode(char *hex){
+    if(!hex){
+        return NULL;
+    }
+    size_t length=strlen(hex);
+    if(!length||length%2||length>4194304){
+        return NULL;
+    }
+    for(size_t i=0;i<length;i+=2){
+        int hi=hex[i]>='a'?hex[i]-'a'+10:hex[i]-'0';
+        int lo=hex[i+1]>='a'?hex[i+1]-'a'+10:hex[i+1]-'0';
+        if(hi<0||lo<0||hi>15||lo>15){
+            return NULL;
+        }
+        hex[i/2]=(char)(hi*16+lo);
+    }
+    SDL_IOStream *stream=SDL_IOFromConstMem(hex,length/2);
+    if(!stream){
+        return NULL;
+    }
+    SDL_Surface *image=IMG_LoadPNG_IO(stream);
+    SDL_CloseIO(stream);
+    if(!image){
+        return NULL;
+    }
+    SDL_Texture *texture=SDL_CreateTextureFromSurface(sdlgui_get_renderer(),image);
+    SDL_DestroySurface(image);
+    return texture;
+}
+
+static void flatpak_media(flatpak_page_t *page){
+    char *line=page->fields;
+    while(line&&*line){
+        if(!strncmp(line,"icon\t",5)||!strncmp(line,"preview\t",8)){
+            char *media=line;
+            if(line!=page->fields){
+                line[-1]=0;
+            }
+            while(media&&*media){
+                char *value=take_field(&media,'\n');
+                char *key=take_field(&value,'\t');
+                if(!strcmp(key,"icon")){
+                    page->icon=picture_decode(value);
+                }else if(!strcmp(key,"preview")){
+                    page->preview=picture_decode(value);
+                }
+            }
+            if(line==page->fields){
+                *line=0;
+            }
+            break;
+        }
+        line=strchr(line,'\n');
+        if(line){
+            line++;
+        }
+    }
+}
+
+static float flatpak_text(flatpak_page_t *page,float y,const char *text,theme_text_t style){
+    TTF_Font *font=theme_obtain_font(theme_get_font(style),theme_get_text_size(style));
+    if(font&&!TTF_FontHasGlyph(font,0x4e2d)){
+        TTF_Font *fallback=theme_obtain_font("Noto Sans CJK SC",theme_get_text_size(style));
+        if(fallback&&fallback!=font&&TTF_FontHasGlyph(fallback,0x4e2d)){
+            TTF_AddFallbackFont(font,fallback);
+        }
+    }
+    float width=page->width-48-page->inset;
+    int w,h;
+    if(!font||!text||!*text||width<1||
+        !TTF_GetStringSizeWrapped(font,text,0,(int)(width*page->scale),&w,&h)){
+        return y;
+    }
+    float height=SDL_ceilf(h/page->scale)+4;
+    layout_label_create(&page->scroll->to_draw,width,height,ALIGN_POS(ALIGN_START,ALIGN_START,24+page->inset,y),
+        ALIGN_SIZE_FIXED,ALIGN_POS_TOP_LEFT,font,text,theme_get_text_color(style));
+    return y+height+6;
+}
+
+static void flatpak_build(flatpak_page_t *page){
+    layout_tab_clear(page->scroll);
+    if(page->icon&&page->width>=325){
+        picture_add(page,page->icon,24,12,72);
+        page->inset=88;
+    }
+    float y=flatpak_text(page,12,page->id,TEXT_TITLE);
+    y=flatpak_text(page,y,page->variant,TEXT_SUBTITLE);
+    y=flatpak_text(page,y,page->version,TEXT_CONTEXT);
+    page->inset=0;
+    y=SDL_max(100.0f,y);
+    const char *user=getenv("USER");
+    char label[256];
+    snprintf(label,sizeof(label),page->installed&1?_("Update for %s"):_("Install for %s"),
+        user&&*user?user:_("current user"));
+    float width=SDL_min(210.0f,page->width-48);
+    widget_button_create(&page->scroll->to_draw,110,ALIGN_POS(ALIGN_START,ALIGN_START,24,y),
+        ALIGN_SIZE_FIXED,page->installed&2?_("Update"):_("Install"),flatpak_system_click,page);
+    float x=144;
+    if(page->width<width+168){
+        x=24;
+        y+=42;
+    }
+    widget_button_create(&page->scroll->to_draw,width,ALIGN_POS(ALIGN_START,ALIGN_START,x,y),
+        ALIGN_SIZE_FIXED,label,flatpak_user_click,page);
+    y+=50;
+    int wide=page->width>=570;
+    widget_button_create(&page->scroll->to_draw,175,ALIGN_POS(ALIGN_START,ALIGN_START,wide?366:24,wide?y-50:y),
+        ALIGN_SIZE_FIXED,_("View on Flathub"),flathub_open,page);
+    y=flatpak_text(page,wide?y:y+52,page->description,TEXT_SUBTITLE);
+    if(page->preview){
+        float w=SDL_min(550.0f,page->width-48);
+        y+=picture_add(page,page->preview,(page->width-w)/2,y,w)+12;
+    }
+    if(page->thread||!page->fields){
+        flatpak_text(page,y,page->thread?_("Loading package information…"):
+            _("Additional package information unavailable"),TEXT_CONTEXT);
+        return;
+    }
+    const struct {const char *key,*label;} titles[]={
+        {"permission",_("Sandbox permissions")},{"name",_("Application")},{"developer_name",_("Developer")},{"summary",_("Summary")},
+        {"project_license",_("License")},{"runtime",_("Runtime")},{"description",_("Description")},
+        {"homepage",_("Homepage")},{"release",_("Release")},{"changes",_("Changes")},
+        {"download_size",_("Download size")},{"installed_size",_("Installed size")},
+        {"arches",_("Architecture")},{"branch",_("Branch")},{"categories",_("Categories")}
+    };
+    char *copy=strdup(page->fields),*cursor=copy;
+    while(cursor&&*cursor){
+        char *line=take_field(&cursor,'\n');
+        char *key=take_field(&line,'\t');
+        for(size_t i=0;line&&i<SDL_arraysize(titles);i++){
+            if(!strcmp(key,titles[i].key)){
+                y=flatpak_text(page,y+6,titles[i].label,TEXT_SUBTITLE);
+                y=flatpak_text(page,y,line,TEXT_CONTEXT);
+                break;
+            }
+        }
+    }
+    free(copy);
+}
+
+static int flatpak_page_event(void *p,layout_event_t ev,...){
+    flatpak_page_t *page=p;
+    if(ev==LAYOUT_EV_CLEAR){
+        if(page->thread){
+            SDL_SetAtomicInt(&page->stop,1);
+            SDL_WaitThread(page->thread,NULL);
+        }
+        free(page->name);
+        free(page->variant);
+        free(page->id);
+        free(page->version);
+        free(page->description);
+        SDL_DestroyTexture(page->icon);
+        SDL_DestroyTexture(page->preview);
+        free(page->fields);
+        return 0;
+    }
+    if(ev!=LAYOUT_EV_UPDATE){
+        return LAYOUT_EVENT_UNHANDLED;
+    }
+    layout_update(p);
+    int ready=page->thread&&SDL_GetAtomicInt(&page->done);
+    if(ready){
+        SDL_WaitThread(page->thread,NULL);
+        page->thread=NULL;
+        flatpak_media(page);
+    }
+    int installed=page->installed;
+    if(pacman_installed_ready()){
+        installed=0;
+        for(size_t i=0;i<2;i++){
+            char variant[1024];
+            snprintf(variant,sizeof(variant),"%s%s",scopes[i]+2,strchr(page->variant,'/'));
+            if(pacman_installed_find_variant(&flatpak,page->name,page->id,variant)){
+                installed|=1<<i;
+            }
+        }
+    }
+    if(ready||page->width!=page->l.width||page->scale!=sdlgui_get_scale()||installed!=page->installed){
+        page->installed=installed;
+        page->width=page->l.width;
+        page->scale=sdlgui_get_scale();
+        float offset=page->scroll->now;
+        flatpak_build(page);
+        page->scroll->now=offset;
+    }
+    return 0;
+}
+
+static layout_t *flatpak_details(package_t *pkg){
+    const char *remote=pkg&&pkg->variant?strchr(pkg->variant,'/'):NULL;
+    if(!remote||strncmp(remote,"/flathub/",9)||!valid_part(pkg->meta_data)){
+        return NULL;
+    }
+    flatpak_page_t *page=layout_create(sizeof(*page),NULL,1,1,flatpak_page_event,
+        ALIGN_POS_TOP_LEFT,ALIGN_SIZE_FILL);
+    if(!page){
+        return NULL;
+    }
+    page->name=strdup(pkg->name);
+    page->id=strdup(pkg->meta_data);
+    page->variant=strdup(pkg->variant);
+    page->version=strdup(pkg->version?pkg->version:"-");
+    page->description=pkg->description?strdup(pkg->description):NULL;
+    page->scroll=layout_tab_create(page,1,1,ALIGN_POS_TOP_LEFT,ALIGN_SIZE_FILL,0.0,NULL);
+    if(!page->name||!page->id||!page->variant||!page->scroll){
+        layout_delete(&page->l);
+        return NULL;
+    }
+    page->thread=SDL_CreateThread(flathub_load,"flathub-info",page);
+    return &page->l;
+}
+
 static pacman_t flatpak={
+    .create_description=flatpak_details,
     .name="flatpak",.official=1,.update_only=1,.list_installed=flatpak_list,
     .query_installed=flatpak_query,.search=flatpak_search,.check_updates=flatpak_updates,.install_package=flatpak_install,
     .update_package=flatpak_update,.uninstall_package=flatpak_remove

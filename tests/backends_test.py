@@ -10,7 +10,7 @@ with tempfile.TemporaryDirectory() as tmp:
     flatpak.write_text(r"""#!/bin/sh
 case "$1" in
     list) printf 'org.example.App/x86_64/stable\tdemo\t1.0\n' ;;
-    remotes) printf 'demo\nignored\tno-enumerate\n' ;;
+    remotes) case "$*" in *--columns=name) printf 'flathub\n'; exit 0 ;; esac; printf 'demo\nignored\tno-enumerate\n' ;;
     remote-ls)
         case "$*" in
             *ignored*) exit 1 ;;
@@ -34,10 +34,24 @@ esac
     packages = root / "waydroid/data/system/packages.list"
     packages.parent.mkdir(parents=True)
     packages.write_text("org.example.Mobile 10100 0\n")
+    winget = root / "winget.exe"
+    winget.write_text(r"""#!/bin/sh
+case "$1" in
+    list|search)
+        printf 'Name        Id             Version\n------------------------------------\n'
+        printf '示例 App    Demo.App       1.0\nBroken      Truncated…     2.0\n' ;;
+    *) printf '%s\n' "$*" >> "$HOME/actions" ;;
+esac
+""")
+    winget.chmod(0o755)
     env = dict(os.environ, HOME=tmp, WINEPREFIX=tmp, XDG_DATA_HOME=tmp, PATH=tmp)
     subprocess.run(["./build/backends-test"], env=env, check=True, timeout=15)
     assert (root / "actions").read_text().splitlines() == [
         "install --user --app --noninteractive -- demo app/org.example.New/x86_64/beta",
         "update --user --app --noninteractive -- app/org.example.App/x86_64/stable",
         "uninstall --system --app --noninteractive -- app/org.example.App/x86_64/stable",
+        "install --system --app --noninteractive -- flathub app/com.qq.QQ/x86_64/stable",
+        "install --user --app --noninteractive -- flathub app/com.qq.QQ/x86_64/stable",
+        *[f"{action} --id Demo.App --exact --source winget --disable-interactivity --interactive"
+          for action in ("install", "upgrade", "uninstall")],
     ]
