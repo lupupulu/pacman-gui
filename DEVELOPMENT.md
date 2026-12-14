@@ -340,7 +340,7 @@ int on = sw->on;
 
 点击回调的参数是切换后的状态（0/1），不是 `button_status_t`。
 
-开关总长由 `switch.width` 控制，高度沿用 `button.height`，圆角取 `switch.rrect`。
+开关总长由 `switch.width` 控制，高度取 `switch.height`，圆角取 `switch.rrect`。
 旋钮图标边长由 `switch.icon_height` 控制，`0` 表示跟随轨道高度。
 轨道从当前切片读取 `switch.off` 和 `switch.on`。
 

@@ -57,7 +57,7 @@ sudo pacman -S --needed base-devel git sdl3 sdl3_ttf sdl3_image fontconfig pacma
 macOS：
 
 ```sh
-brew install git sdl3 sdl3_ttf sdl3_image pkgconf python gettext
+brew install git sdl3 sdl3_ttf sdl3_image pkgconf python gettext librsvg
 ```
 
 macOS 不需要 fontconfig；没有 `pkgconf` 时 Makefile 会回退到 Homebrew 前缀下的 include/lib。libalpm 后端只在能读取 `/var/lib/pacman/local` 时启用，Homebrew 后端只在找到 `brew` 时启用。

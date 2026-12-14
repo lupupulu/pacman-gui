@@ -17,3 +17,6 @@ __pycache__/
 .DS_Store
 
 windows
+
+# SVG 导出的位图
+*.[pP][nN][gG]

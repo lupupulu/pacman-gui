@@ -304,8 +304,11 @@ $(APP_BIN): $(TARGET)
 	@mkdir -p $(dir $@)
 	cp $< $@
 
-# 优先用高分辨率母版；老检出里没有 icon-1024.png 时退回 256px 图标
-ICON_SOURCE := $(if $(wildcard assets/icon-1024.png),assets/icon-1024.png,assets/icon.png)
+ICON_SOURCE := build/icon-1024.png
+
+$(ICON_SOURCE): assets/icon.svg
+	@mkdir -p $(dir $@)
+	rsvg-convert -w 1024 -h 1024 -o $@ $<
 
 $(ICNS): $(ICON_SOURCE) tools/make_icns.sh
 	@mkdir -p $(dir $@)
