@@ -90,6 +90,54 @@ static void check_filters(void){
     init_ui_stop_threads();
 }
 
+/* 直接给界面层发送鼠标事件，用于验证窄窗口下的侧栏抽屉行为。 */
+static int send_click(float x,float y){
+    SDL_Event ev={0};
+    ev.type=SDL_EVENT_MOUSE_BUTTON_DOWN;
+    ev.button.button=SDL_BUTTON_LEFT;
+    ev.button.down=true;
+    ev.button.x=x;
+    ev.button.y=y;
+    ev.button.windowID=SDL_GetWindowID(sdlgui_get_window());
+    int handled=init_ui_handle_event(&ev);
+    ev.type=SDL_EVENT_MOUSE_BUTTON_UP;
+    ev.button.down=false;
+    handled|=init_ui_handle_event(&ev);
+    layout_root_update();
+    return handled;
+}
+
+static void check_narrow_drawer(void){
+    assert(SDL_SetWindowSize(sdlgui_get_window(),360,640));
+    layout_root_update();
+    widget_sidebar_t *sidebar=(widget_sidebar_t *)layout_root_get()->sons[0];
+    sidebar->animation_time=0;
+    layout_t *pane=&sidebar->tabs->l;
+    layout_t *panel=sidebar->controls;
+    assert(sidebar->compact&&pane->enable);
+    float width=layout_root_width();
+
+    /* 紧凑栏里的展开按钮在可用宽度不足时无法被侧栏自己命中。 */
+    assert(send_click(sidebar->l.x+20.0f,sidebar->l.y+28.0f));
+    layout_root_update();
+    assert(layout_root_width()==width*2.0f);
+    assert(sidebar->sidebar_width>52.0f);
+    assert(!pane->enable&&!pane->active);
+
+    /* 页面禁用后筛选控件仍可点击。 */
+    widget_checkbox_t *row=(widget_checkbox_t *)panel->sons[1];
+    int before=row->on;
+    click(row->l.x+8.0f,row->l.y+8.0f);
+    assert(row->on!=before);
+
+    /* 点击展开后的切换按钮收回侧栏，根布局和页面恢复正常。 */
+    float toggle_x=sidebar->l.x+sidebar->sidebar_width-44.0f+16.0f;
+    float toggle_y=sidebar->l.y+12.0f+16.0f;
+    assert(send_click(toggle_x,toggle_y));
+    assert(layout_root_width()==width);
+    assert(sidebar->compact&&pane->enable&&pane->active);
+}
+
 int main(void){
     SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER,"dummy",SDL_HINT_OVERRIDE);
     SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER,"software",SDL_HINT_OVERRIDE);
@@ -134,6 +182,7 @@ int main(void){
     layout_detach(&cb->l);
     layout_delete(&cb->l);
     check_filters();
+    check_narrow_drawer();
     sdlgui_quit();
     init_ui_quit();
     return 0;
