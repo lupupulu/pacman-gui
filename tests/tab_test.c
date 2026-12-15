@@ -3,6 +3,15 @@
 #include "pacman.h"
 
 static int opened,closed,draws,events;
+static layout_label_t *website;
+static int launches;
+
+/* 测试时拦截浏览器调用，核对真正交给 SDL 的地址。 */
+bool SDLCALL SDL_OpenURL(const char *url){
+    assert(SDL_strcmp(url,"https://example.org/demo")==0);
+    launches++;
+    return true;
+}
 
 static int description_event(void *p,layout_event_t ev,...){
     switch(ev){
@@ -15,10 +24,35 @@ static int description_event(void *p,layout_event_t ev,...){
 static layout_t *description(package_t *pkg){
     assert(pkg->name);
     opened++;
-    return layout_create(
+    layout_t *body=layout_create(
         sizeof(layout_t),NULL,1,1,description_event,
         ALIGN_POS_TOP_LEFT,ALIGN_SIZE_FILL
     );
+    TTF_Font *font=theme_obtain_font(theme_get_font(TEXT_CONTEXT),theme_get_text_size(TEXT_CONTEXT));
+    website=layout_label_create(body,360,30,ALIGN_POS_TOP_LEFT,ALIGN_SIZE_FIXED,ALIGN_POS_LEFT,
+        font,"https://example.org/demo",theme_get_text_color(TEXT_CONTEXT));
+    assert(website);
+    package_detail_text(website);
+    return body;
+}
+
+static void check_link(SDL_Keymod mod,int drag){
+    draft_text_t *text=&website->text;
+    float x=text->x+2,y=text->y+text->height/2;
+    SDL_SetModState(mod);
+    sdlgui_set_mouse_pos(x,y);
+    sdlgui_set_mouse_button(1,0,0,0,0);
+    sdlgui_render_frame();
+    if(drag){
+        sdlgui_set_mouse_pos(x+60,y);
+        sdlgui_render_frame();
+    }
+    sdlgui_set_mouse_button(0,0,0,0,0);
+    sdlgui_render_frame();
+    SDL_SetModState(0);
+    if(drag){
+        assert(draft_text_selection_range(text,NULL,NULL));
+    }
 }
 
 static void click(float x,float y){
@@ -111,6 +145,16 @@ int main(void){
     tab=(widget_tab_t *)host->overlay;
     finish(tab);
     layout_root_draw();
+    layout_t *page=&tab->l.l;
+    layout_label_t *title=(layout_label_t *)page->sons[page->son_size-1];
+    assert(title->text.selectable&&SDL_strcmp(title->text.context,pkg.name)==0);
+    assert(website->text.url_highlight);
+    check_link(0,0);
+    check_link(SDL_KMOD_CTRL,1);
+    assert(launches==0);
+    check_link(SDL_KMOD_CTRL,0);
+    check_link(SDL_KMOD_GUI,0);
+    assert(launches==2);
     click(100,40);
     assert(opened==1&&!closed);
     click(30,26);

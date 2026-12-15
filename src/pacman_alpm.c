@@ -1026,10 +1026,11 @@ static float description_text(alpm_description_t *page,float x,float y,float wid
         return 0;
     }
     float height=SDL_ceilf(h/page->scale)+4;
-    layout_label_create(
+    layout_label_t *label=layout_label_create(
         &page->scroll->to_draw,width,height,ALIGN_POS(ALIGN_START,ALIGN_START,x,y),
         ALIGN_SIZE_FIXED,ALIGN_POS_TOP_LEFT,font,text,theme_get_text_color(style)
     );
+    package_detail_text(label);
     return height;
 }
 
@@ -1082,7 +1083,9 @@ static void description_build(alpm_description_t *page){
         {"PackageBase",_("Package base"),NULL},
         {"Version",_("Version"),page->version},
         {"Description",_("Description"),page->description},
+        {"Author",_("Author"),NULL},
         {"Maintainer",_("Maintainer"),NULL},
+        {"Contributors",_("Contributors"),NULL},
         {"Submitter",_("Submitter"),NULL},
         {"NumVotes",_("Votes"),NULL},
         {"Popularity",_("Popularity"),NULL},

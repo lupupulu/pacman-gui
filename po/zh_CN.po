@@ -186,6 +186,33 @@ msgstr "描述"
 msgid "Upstream URL"
 msgstr "上游网址"
 
+msgid "Author"
+msgstr "作者"
+
+msgid "Contributors"
+msgstr "贡献者"
+
+msgid "Developer"
+msgstr "开发者"
+
+msgid "Maintainer"
+msgstr "维护者"
+
+msgid "Submitter"
+msgstr "提交者"
+
+msgid "Homepage"
+msgstr "主页"
+
+msgid "Git clone URL"
+msgstr "Git 克隆地址"
+
+msgid "Package base"
+msgstr "基础包名"
+
+msgid "License"
+msgstr "许可证"
+
 msgid "Licenses"
 msgstr "许可证"
 

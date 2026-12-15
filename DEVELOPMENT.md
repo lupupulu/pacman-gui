@@ -28,7 +28,7 @@ brew install sdl3 sdl3_ttf sdl3_image # 必需
 brew install pkgconf gettext      # 可选：pkg-config；gettext 用于本地化
 ```
 
-macOS 不需要 fontconfig：`src/sdlgui/src/sdlgui/fontlookup.c` 直接调用系统 CoreText，
+macOS 不需要 fontconfig：`src/sdlgui/src/fontlookup.c` 直接调用系统 CoreText，
 还能把 `monospace` / `sans-serif` / `serif` 这类通用族名映射到 Menlo、SF Pro、
 Times New Roman。没有 gettext 时 `_()` 会退化成英文原文，程序照常编译运行。
 
@@ -170,7 +170,7 @@ src/pacman_linux.c/.h     Linux 后端注册及 Wine、Waydroid 只读枚举
 src/pacman_flatpak.c      Flatpak 应用枚举、搜索和操作
 src/pacman_alpm.c/.h      libalpm 已安装包后端
 src/pacman_homebrew.c/.h  Homebrew 后端（已安装枚举与可安装包搜索）
-src/sdlgui/src/sdlgui/
+src/sdlgui/src/
   sdlgui.c/.h       窗口、鼠标、绘制、事件循环与高 DPI 处理
   layout.c/.h       布局树、draft、label、list、tab、bbox 与 layout button
   input.c/.h        layout_input 与输入框控件 widget_input
@@ -1291,7 +1291,7 @@ text = [0x232629FF, 0x4E5964FF, 0x232629FF]
   gettext，界面跟随系统语言。仓库自带 `po/zh_CN.po`，`LANG=zh_CN.UTF-8`
   时显示简体中文；其他语言可以按同样方式添加 `po/<lang>.po`。
 
-macOS 默认没有 `libintl`。`src/sdlgui/src/sdlgui/sdlgui_i18n.h` 检测不到 `<libintl.h>` 时会把
+macOS 默认没有 `libintl`。`src/sdlgui/src/sdlgui_i18n.h` 检测不到 `<libintl.h>` 时会把
 `gettext` / `bindtextdomain` 换成空操作，界面回退英文；装了 Homebrew gettext 后
 Makefile 会自动加 `-lintl` 和对应头文件路径。
 

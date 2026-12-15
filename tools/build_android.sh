@@ -39,7 +39,7 @@ mkdir -p "$objdir"
 
 # shellcheck disable=SC2046
 cflags="-std=c99 -O2 -g -fPIC -Wno-typedef-redefinition -D__ANDROID__=1 -DSDLGUI_NO_GETTEXT=1 \
- -Isrc -I$sdlgui_dir/src/sdlgui $(android_headers)"
+ -Isrc -I$sdlgui_dir/src $(android_headers)"
 
 sources=""
 for src in src/*.c; do
@@ -48,7 +48,7 @@ for src in src/*.c; do
     esac
     sources="$sources $src"
 done
-sources="$sources $sdlgui_dir/src/sdlgui/*.c src/CDS/cds.c \
+sources="$sources $sdlgui_dir/src/*.c src/CDS/cds.c \
  build/pacman_pixel_font.c build/lost_icon.c build/android/pacman_assets.c"
 
 for src in $sources; do

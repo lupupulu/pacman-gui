@@ -1,4 +1,5 @@
 """隔离外部命令，验证 AUR 审核、提权与分包选择。"""
+import io
 import os
 from pathlib import Path
 import subprocess
@@ -9,6 +10,21 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import package_helper as helper
+
+
+class CreditsTest(unittest.TestCase):
+    def test_credits(self):
+        header = b"# Author: Ada\n# Contributor: Bo\n# Contributor: Bo\n# Contributor: Cy\npkgname=demo\n# Author: ignored"
+        with patch.object(helper, "urlopen", return_value=io.BytesIO(header)), \
+                patch("sys.stdout", new_callable=io.StringIO) as out:
+            helper.aur_credits("demo")
+            self.assertEqual(out.getvalue(), "Author: Ada\nContributors: Bo, Cy\n")
+
+    def test_missing_header(self):
+        with patch.object(helper, "urlopen", side_effect=TimeoutError), \
+                patch("sys.stdout", new_callable=io.StringIO) as out:
+            helper.aur_credits("demo")
+            self.assertEqual(out.getvalue(), "")
 
 
 class ReviewTest(unittest.TestCase):

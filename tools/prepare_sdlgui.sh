@@ -37,7 +37,7 @@ else
     fi
 fi
 
-if [ ! -f "$dir/src/sdlgui/sdlgui.c" ] || [ ! -f "$dir/src/sdlgui/sdlgui.h" ]; then
-    echo "SDLGUI dev 缺少 src/sdlgui 源文件：$dir" >&2
+if [ ! -f "$dir/src/sdlgui.c" ] || [ ! -f "$dir/src/sdlgui.h" ]; then
+    echo "SDLGUI dev 缺少 src 下的 SDLGUI 源文件：$dir" >&2
     exit 1
 fi

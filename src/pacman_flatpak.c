@@ -453,8 +453,11 @@ static float flatpak_text(flatpak_page_t *page,float y,const char *text,theme_te
         return y;
     }
     float height=SDL_ceilf(h/page->scale)+4;
-    layout_label_create(&page->scroll->to_draw,width,height,ALIGN_POS(ALIGN_START,ALIGN_START,24+page->inset,y),
-        ALIGN_SIZE_FIXED,ALIGN_POS_TOP_LEFT,font,text,theme_get_text_color(style));
+    layout_label_t *label=layout_label_create(
+        &page->scroll->to_draw,width,height,ALIGN_POS(ALIGN_START,ALIGN_START,24+page->inset,y),
+        ALIGN_SIZE_FIXED,ALIGN_POS_TOP_LEFT,font,text,theme_get_text_color(style)
+    );
+    package_detail_text(label);
     return y+height+6;
 }
 
@@ -499,7 +502,7 @@ static void flatpak_build(flatpak_page_t *page){
     }
     const struct {const char *key,*label;} titles[]={
         {"permission",_("Sandbox permissions")},{"name",_("Application")},{"developer_name",_("Developer")},{"summary",_("Summary")},
-        {"project_license",_("License")},{"runtime",_("Runtime")},{"description",_("Description")},
+        {"contributors",_("Contributors")},{"project_license",_("License")},{"runtime",_("Runtime")},{"description",_("Description")},
         {"homepage",_("Homepage")},{"release",_("Release")},{"changes",_("Changes")},
         {"download_size",_("Download size")},{"installed_size",_("Installed size")},
         {"arches",_("Architecture")},{"branch",_("Branch")},{"categories",_("Categories")}

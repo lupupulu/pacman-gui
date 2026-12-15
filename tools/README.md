@@ -157,7 +157,7 @@ python3 tools/gen_lost_icon.py -o build/lost_icon.c
 加 `--png` 可以同时输出一份 PNG 副本；默认主题运行时优先直接加载
 `assets/default/icon/lost.svg`，一般不需要再用这个参数覆盖它。
 
-生成的数据由 `src/sdlgui/src/sdlgui/theme.c` 通过 `SDL_CreateSurfaceFrom()` 直接使用，
+生成的数据由 `src/sdlgui/src/theme.c` 通过 `SDL_CreateSurfaceFrom()` 直接使用，
 作为没有外部主题图标时的最终回退。
 
 ## `gen_switch_icon.py`

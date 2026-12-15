@@ -6,7 +6,7 @@ popd
 cd /d "%ROOT%"
 call tools\win32\prepare-sdlgui.bat
 if errorlevel 1 exit /b 1
-set "GUI=%ROOT%\src\sdlgui\src\sdlgui"
+set "GUI=%ROOT%\src\sdlgui\src"
 set "SDK=%ROOT%\windows\x86_64-w64-mingw32"
 set "COMPAT=%ROOT%\tools\win32\compat-shared"
 set "APP=%ROOT%\windows\app"

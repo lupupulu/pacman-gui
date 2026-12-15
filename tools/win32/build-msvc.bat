@@ -6,7 +6,7 @@ popd
 cd /d "%ROOT%"
 call tools\win32\prepare-sdlgui.bat
 if errorlevel 1 exit /b 1
-set "GUI=%ROOT%\src\sdlgui\src\sdlgui"
+set "GUI=%ROOT%\src\sdlgui\src"
 if "%SDL3VC%"=="" set "SDL3VC=%ROOT%\windows\sdl3vc"
 set "COMPAT=%ROOT%\tools\win32\compat"
 set "COMPAT_SHARED=%ROOT%\tools\win32\compat-shared"

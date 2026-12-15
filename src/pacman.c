@@ -1279,6 +1279,21 @@ static void package_remove_click(int status,void *data){
     }
 }
 
+void package_detail_text(layout_label_t *label){
+    if(!label){
+        return;
+    }
+    draft_text_t *text=&label->text;
+    text->selectable=1;
+    /* 远程包元数据只能打开网页，避免把本地文件地址交给系统。 */
+    if((SDL_strcasestr(text->context,"https://")||SDL_strcasestr(text->context,"http://"))&&
+        !SDL_strcasestr(text->context,"file:///")){
+        text->url_highlight=1;
+        text->url_jump=1;
+        text->url_ctrl_jump=1;
+    }
+}
+
 static void package_back(int status,void *data){
     if(status==BUTTON_STATUS_TRIGGER){
         widget_tab_disable(data);
@@ -1331,6 +1346,7 @@ static void package_open(int status,void *data){
         goto fail;
     }
     title->fade_end=1;
+    package_detail_text(title);
     tab->delete_on_close=1;
     widget_tab_enable(tab);
     return;

@@ -6,7 +6,7 @@ target=x86_64-w64-mingw32
 cc=$target-gcc
 sdk=windows/$target
 app=windows/app
-gui=src/sdlgui/src/sdlgui
+gui=src/sdlgui/src
 mkdir -p "$app"
 
 fetch_sdl(){

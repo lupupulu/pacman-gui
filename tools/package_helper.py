@@ -52,6 +52,31 @@ def lookup(name):
     return pkg
 
 
+def aur_credits(base):
+    # RPC 不提供历史贡献者。只读 PKGBUILD 开头的注释，不加载或执行脚本。
+    url = AUR + "/cgit/aur.git/plain/PKGBUILD?" + urlencode({"h": base})
+    try:
+        with urlopen(url, timeout=4) as response:
+            header = response.read(16384).decode("utf-8", "replace")
+    except OSError:
+        return
+    credits = {"author": [], "contributor": []}
+    for line in header.splitlines():
+        if not line.strip():
+            continue
+        if not line.lstrip().startswith("#"):
+            break
+        match = re.match(r"\s*#\s*(author|contributor)\s*:\s*(.+)", line, re.I)
+        if match:
+            values = credits[match[1].lower()]
+            person = clean(match[2])
+            if person and person not in values:
+                values.append(person)
+    for key, label in (("author", "Author"), ("contributor", "Contributors")):
+        if credits[key]:
+            print(label + ": " + clean(credits[key]))
+
+
 def aur_details(name):
     pkg = lookup(name)
     for key in ("Version", "PackageBase", "Description", "URL", "License", "Maintainer",
@@ -66,6 +91,7 @@ def aur_details(name):
         if value is not None and value != []:
             print(labels.get(key, key) + ": " + clean(value))
     print("Git: " + AUR + "/" + pkg["PackageBase"] + ".git")
+    aur_credits(pkg["PackageBase"])
 
 
 def media(key, url):
@@ -86,7 +112,7 @@ def media(key, url):
 
 def flathub_details(app):
     data = fetch(FLATHUB + "/appstream/" + quote(app, safe=""))
-    for key in ("name", "developer_name", "summary", "project_license", "runtime", "categories"):
+    for key in ("name", "developer_name", "contributors", "summary", "project_license", "runtime", "categories"):
         field(key, data.get(key))
     description = data.get("description") or ""
     field("description", html.unescape(re.sub("<[^>]+>", " ", description)))
