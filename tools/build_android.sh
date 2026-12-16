@@ -10,9 +10,10 @@ cd "$root"
 abi=${1:-x86_64}
 api=${ANDROID_MIN_API:-21}
 sdlgui_dir=${SDLGUI_DEP_DIR:-src/sdlgui}
+sdlgui_tag=v0.0.3
 
-# SDLGUI 源码走 dev 分支的依赖副本，Android 打包函数也由它提供。
-sh tools/prepare_sdlgui.sh "$sdlgui_dir"
+# SDLGUI 源码走 v0.0.3 标签的依赖副本，Android 打包函数也由它提供。
+sh tools/prepare_sdlgui.sh "$sdlgui_dir" "$sdlgui_tag"
 if [ ! -f "$sdlgui_dir/tools/android/common.sh" ]; then
     echo "android: $sdlgui_dir 太旧，缺少 tools/android/common.sh" >&2
     exit 1

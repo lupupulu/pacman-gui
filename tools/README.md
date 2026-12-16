@@ -15,7 +15,7 @@ sh tools/build_android.sh arm64-v8a
 `ANDROID_NDK_HOME` 单独指定 NDK。首次构建会下载 SDL3、SDL3_ttf、SDL3_image 的
 Android 预编译包到 `build/android-deps/`。
 
-脚本会先同步 `src/sdlgui/` 的 `dev` 依赖，再编译 `src/*.c`（不含 alpm/Homebrew 后端）、
+脚本会先同步 `src/sdlgui/` 的 `v0.0.3` 依赖，再编译 `src/*.c`（不含 alpm/Homebrew 后端）、
 SDLGUI 源码、CDS、嵌入字体和图标，最后生成 `build/android/pacman-gui-<abi>.apk`。
 APK 里的 assets 由 `gen_android_assets.py` 生成清单，`src/main.c` 启动时调用
 `sdlgui_prepare_assets()` 解压到内部存储后设置 `SDLGUI_THEME_PATH`。

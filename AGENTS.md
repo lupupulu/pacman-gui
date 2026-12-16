@@ -102,13 +102,13 @@
 make
 make app
 make compdb
-make test-input
 make OPT=-O2 LTO=1
 make OPT=-Os LTO=1
 make OPT=-O3 LTO=1
 ```
 
 - 主程序入口和事件循环在 `src/main.c`；界面创建在 `src/init.c`。
-- 输入框交互测试在 `tests/input_test.c`。
+- 包管理器后端测试在 `tests/backends_test.c`、`tests/backends_test.py` 和
+  `tests/package_helper_test.py`，用 `make test` 运行。
 - 修改后至少验证默认构建，涉及构建选项时再验证 LTO 组合。
 - 提交前运行 `git diff --check`。

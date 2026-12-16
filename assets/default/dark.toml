@@ -31,7 +31,6 @@ selected = 0x204C63FF
 hover = 0x2A2E32FF
 selected = 0x3DAEE9FF
 selected_text = 0xFCFCFCFF
-grip = 0x929BA4FF
 
 [slider]
 normal = 0x8E9091FF

@@ -43,10 +43,6 @@
 #define PAGE_CARD_BUDGET_NS 4000000ull
 /* 停止输入多久后才发起后端搜索，避免每敲一个字符都起一个 brew 进程 */
 #define PACKAGES_SEARCH_DELAY 350
-/* 与 SDLGUI 的 SIDEBAR_MIN_WIDTH 保持一致：可用宽度不足时侧栏只能停在
- * 紧凑栏，无法自行展开。 */
-#define UI_SIDEBAR_MIN_WIDTH 148.0f
-
 /* 通过 pacman.c 的统一包视图生成列表。 */
 static layout_list_t *package_list_create(layout_t *parent){
     layout_list_t *list=layout_list_create(
@@ -1109,112 +1105,8 @@ static package_filters_t *package_filters_create(widget_sidebar_t *sidebar){
 
 static widget_sidebar_t *main_sidebar=NULL;
 
-typedef struct {
-    unsigned active:1;  /* 竖直窄窗口下临时加宽根布局的侧栏抽屉状态 */
-}ui_drawer_t;
-
-static ui_drawer_t ui_drawer;
-static layout_event_func ui_root_event_prev=NULL;
-
-static int ui_sidebar_narrow(void){
-    if(main_sidebar==NULL){
-        return 0;
-    }
-    return main_sidebar->l.width-main_sidebar->content_min_width<UI_SIDEBAR_MIN_WIDTH;
-}
-
-/* 抽屉打开时，根布局每帧按窗口宽度的两倍计算，页面被推到窗口外；关闭动画
- * 结束后再恢复原来的宽度和页面。窄窗口里侧栏因宽度门槛无法展开，必须
- * 在这里改根布局宽度，而不是只改窗口或侧栏自身的尺寸。 */
-static int ui_root_event(void *p,layout_event_t ev,...){
-    layout_t *root=p;
-    if(ev!=LAYOUT_EV_UPDATE){
-        return LAYOUT_EVENT_UNHANDLED;
-    }
-    layout_update(root);
-    if(!ui_drawer.active){
-        return 0;
-    }
-    if(main_sidebar==NULL){
-        ui_drawer.active=0;
-        return 0;
-    }
-
-    widget_sidebar_t *sidebar=main_sidebar;
-    layout_t *pane=&sidebar->tabs->l;
-    if(sidebar->collapsed&&!sidebar->animating&&sidebar->compact){
-        /* 收回动画结束：恢复页面交互并让根布局回到窗口宽度 */
-        ui_drawer.active=0;
-        pane->enable=1;
-        pane->active=1;
-        return 0;
-    }
-    if(!sidebar->collapsed&&!sidebar->animating&&sidebar->compact){
-        /* 加宽后仍不足以让侧栏展开（窗口极窄）：放弃抽屉，恢复页面 */
-        ui_drawer.active=0;
-        pane->enable=1;
-        pane->active=1;
-        return 0;
-    }
-
-    root->width*=2.0f;
-    pane->active=0;
-    /* 打开动画期间保留页面绘制，让内容随侧栏一起被挤出窗口；展开完成后
-     * 再禁用页面。收回时反过来，先恢复页面绘制再让侧栏缩回。 */
-    pane->enable=sidebar->collapsed||sidebar->animating||
-        sidebar->expand_progress<1.0f;
-    return 0;
-}
-
-static void ui_sidebar_drawer_open(void){
-    if(ui_drawer.active||main_sidebar==NULL){
-        return;
-    }
-    layout_input_blur();
-    ui_drawer.active=1;
-    if(main_sidebar->tabs!=NULL){
-        main_sidebar->tabs->l.active=0;
-    }
-    /* 窄窗口的侧栏可能还停在 collapsed=0 的紧凑态，先指定展开目标；
-     * 下一帧根布局加宽后，sidebar_update() 会按新宽度播放展开动画。 */
-    main_sidebar->collapsed=0;
-    main_sidebar->expand_from_progress=main_sidebar->expand_progress;
-    main_sidebar->animating=1;
-    layout_set_animation(&main_sidebar->l,1);
-}
-
-static int ui_sidebar_drawer_capture(const SDL_Event *event){
-    if(ui_drawer.active||main_sidebar==NULL||!ui_sidebar_narrow()){
-        return 0;
-    }
-    if(layout_root_get_layout()->overlay!=NULL){
-        return 0;
-    }
-    if(event->type!=SDL_EVENT_MOUSE_BUTTON_DOWN||event->button.button!=SDL_BUTTON_LEFT){
-        return 0;
-    }
-    SDL_Window *window=sdlgui_get_window();
-    if(window==NULL||SDL_GetWindowFromEvent(event)!=window){
-        return 0;
-    }
-    /* 紧凑栏里的导航行仍由侧栏自己消费；剩下的点击落到展开按钮或空白处，
-     * 此时侧栏的命中检测因宽度不足不会响应，由这里把抽屉打开。 */
-    const layout_t *l=&main_sidebar->l;
-    float x=event->button.x;
-    float y=event->button.y;
-    return x>=l->x&&x<=l->x+main_sidebar->sidebar_width&&
-        y>=l->y&&y<=l->y+l->height;
-}
-
 int init_ui_handle_event(const SDL_Event *event){
-    if(widget_sidebar_handle_event(main_sidebar,event)){
-        return 1;
-    }
-    if(ui_sidebar_drawer_capture(event)){
-        ui_sidebar_drawer_open();
-        return 1;
-    }
-    return 0;
+    return widget_sidebar_handle_event(main_sidebar,event);
 }
 
 int init_ui_begin_refresh_packages(void){
@@ -1262,12 +1154,6 @@ void init_ui_stop_threads(void){
 }
 
 void init_ui_quit(void){
-    layout_t *root=layout_root_get_layout();
-    if(root->event==ui_root_event){
-        root->event=ui_root_event_prev;
-    }
-    ui_root_event_prev=NULL;
-    ui_drawer.active=0;
     filters=NULL;
     main_sidebar=NULL;
     packages_page_view=NULL;
@@ -1345,11 +1231,6 @@ int init_ui(void){
     main_sidebar=sidebar;
     packages_page_view=packages_page;
     installed_page_view=installed_page;
-    layout_t *root=layout_root_get_layout();
-    if(root->event!=ui_root_event){
-        ui_root_event_prev=root->event;
-        root->event=ui_root_event;
-    }
     layout_root_update();
     return 1;
 

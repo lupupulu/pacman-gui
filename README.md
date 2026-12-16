@@ -21,7 +21,7 @@ pacman-gui 是一个使用 C99 和 SDL3 编写的 Arch Linux 包管理器图形�
   - 搜索、已安装列表和包操作的线程/注册表生命周期已做隔离。
 - **界面**
   - SDL3 + SDL3_ttf + SDL3_image，支持 Linux、macOS 与 Android，图标直接加载 SVG。
-  - 左侧导航即时切换探索、已安装和设置页。拖动右边缘可调整侧栏宽度，点击侧栏顶部按钮可收起或展开。
+  - 左侧导航即时切换探索、已安装和设置页。点击侧栏顶部按钮可收起或展开；窗口较窄时展开的侧栏会占满页面，收起后恢复内容。
   - 探索与已安装页共用侧栏的来源和安装原因复选框。同组可多选，两组条件同时生效，也可叠加搜索词。勾选“全部”会选中本组所有项，取消则清空本组。逐项勾选也会同步更新全选状态。
   - packages 和 installed 页各有防抖搜索框；搜索结果按相关性排序，
     每个后端/子批次完成就先显示，不必等所有管理器结束；探索页显示符合筛选条件、
@@ -39,9 +39,9 @@ pacman-gui 是一个使用 C99 和 SDL3 编写的 Arch Linux 包管理器图形�
 
 ### 依赖
 
-首次构建会把 [SDLGUI](https://github.com/lupupulu/sdlgui) 的 `dev` 分支克隆到
-`src/sdlgui/`。每次构建前都会拉取最新提交，拉取失败时停止构建。
-如需使用本地仓库，可运行 `make SDLGUI_REPO=../sdlgui`，只会读取该仓库的 `dev` 已提交内容。
+首次构建优先从同级 `../sdlgui` 的 `v0.0.3` 标签同步到 `src/sdlgui/`，
+没有同级仓库时从 [SDLGUI](https://github.com/lupupulu/sdlgui) 克隆该标签；
+拉取失败时停止构建。也可用 `SDLGUI_REPO` 指定其他 Git 地址或本地路径。
 
 Arch Linux：
 
@@ -112,8 +112,7 @@ make
 make run                 # 编译并运行
 make debug               # ASan/UBSan 调试版本
 make OPT=-O3 LTO=1       # 优化 + LTO
-make test                # SDLGUI、GTK 4、Qt 6 的离屏内存基准
-make test-input          # 交互式输入框测试
+make test                # 包管理器后端测试
 make locale              # 只编译 po/*.po 翻译
 make app                 # macOS 应用包
 make clean
@@ -140,7 +139,7 @@ pacman-gui 使用 **GNU Lesser General Public License, version 3 or later**（`L
 
    ```sh
    make
-   make test-input
+   make test
    make debug          # 涉及内存/生命周期时
    git diff --check
    ```

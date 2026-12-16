@@ -5,9 +5,7 @@
 #    make debug  带 ASan/UBSan 与调试信息编译
 #    make app    （macOS）生成 build/pacman-gui.app
 #    make compdb 生成 compile_commands.json（VS Code / clangd 用）
-#    make test  构建测试并比较 GUI 内存占用
-#    make test-input 编译并运行输入框测试程序
-#    make benchmark  比较 SDLGUI、GTK 4 与 Qt 6 Widgets 的离屏绘制
+#    make test  运行包管理器后端测试
 #    make OPT=-O3 LTO=1  开启链接时优化（也支持 -Os/-O2）
 #    make clean  清理构建产物
 #    make font   重新生成 build/pacman_pixel_font.c
@@ -20,14 +18,15 @@ CDS_REPO ?= $(if $(wildcard ../CDS/.git),$(abspath ../CDS),https://github.com/lu
 CDS_TAG := v0.4.1
 CDS_SRC := $(CDS_DIR)/cds.c
 SDLGUI_DEP_DIR := $(SRCDIR)/sdlgui
-export SDLGUI_REPO ?= https://github.com/lupupulu/sdlgui.git
+export SDLGUI_REPO ?= $(if $(wildcard ../sdlgui/.git),$(abspath ../sdlgui),https://github.com/lupupulu/sdlgui.git)
+SDLGUI_TAG := v0.0.3
 SDLGUI_SRC := $(SDLGUI_DEP_DIR)/src
-# 在展开源码列表前同步 dev。提交变化时让 make 重读规则，首次克隆及
+# 在展开源码列表前同步依赖。提交变化时让 make 重读规则，首次克隆及
 # 增删源文件都能在同一次并行构建中生效。清理、资源生成不需要联网。
 .DEFAULT_GOAL := all
 .PHONY: prepare-sdlgui
 prepare-sdlgui:
-	@sh tools/prepare_sdlgui.sh "$(SDLGUI_DEP_DIR)"
+	@sh tools/prepare_sdlgui.sh "$(SDLGUI_DEP_DIR)" "$(SDLGUI_TAG)"
 
 SDLGUI_REV_FILE := build/sdlgui.mk
 ifeq ($(MAKE_RESTARTS),)

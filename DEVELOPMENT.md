@@ -6,7 +6,7 @@
 ## 依赖
 
 - C99 编译器（gcc / clang）
-- SDLGUI（构建前通过 Git 同步 `dev` 分支）
+- SDLGUI（构建前通过 Git 同步 `v0.0.3` 标签）
 - SDL3 + SDL3_ttf + SDL3_image 开发包
 - make
 - git（首次构建时克隆 CDS v0.4.1）
@@ -53,10 +53,12 @@ make OPT=-O3 LTO=1
 首次构建用 Git 从同级 `../CDS` 或上游克隆 CDS `v0.4.1` 到 `src/CDS/`，可用 `CDS_REPO` 指定来源；
 如果当前提交已经是 `v0.4.1`，`prepare-cds` 会跳过拉取。
 
-`make prepare-sdlgui` 可单独同步 SDLGUI。普通构建会从
-`https://github.com/lupupulu/sdlgui.git` 获取最新的 `dev`，也可用 `SDLGUI_REPO` 指定其他 Git 地址或本地路径。
-请在独立仓库开发，`src/sdlgui/` 是构建副本。有未提交修改或无法获取分支时会停止构建。
-`build/sdlgui.mk` 记录本次使用的提交，版本变化时 Make 会重新收集源文件。`make clean` 无需联网。
+`make prepare-sdlgui` 可单独同步 SDLGUI。普通构建优先同步同级 `../sdlgui` 的
+`v0.0.3` 标签，没有同级仓库时从 `https://github.com/lupupulu/sdlgui.git` 获取该标签；
+也可用 `SDLGUI_REPO` 指定其他 Git 地址或本地路径。请在独立仓库开发，
+`src/sdlgui/` 是构建副本。有未提交修改或无法获取标签时会停止构建。
+已有目标标签时允许离线构建。`build/sdlgui.mk` 记录本次使用的提交，
+版本变化时 Make 会重新收集源文件。`make clean` 无需联网。
 
 `make` 在 macOS 上没有装 pkg-config 也能工作：Makefile 会退回
 `$(brew --prefix)` 下的 `include/` 和 `lib/`；装了 pkg-config 则自动使用
@@ -83,50 +85,6 @@ Dock 图标、菜单栏名称和高分屏支持都来自这个包；直接运行
 开发和测试。要分发到没有 Homebrew 的机器，需要用 `dylibbundler` 或
 `install_name_tool` 把依赖的 `.dylib` 放进 `Contents/Frameworks/` 并改写
 install name，然后做正式签名/公证。
-
-## GUI 性能基准
-
-`make test` 使用 `tests/Makefile` 构建输入框测试程序和三套 GUI 基准，并自动输出
-SDLGUI、GTK 4 和 Qt 6 Widgets 的内存对比。交互式输入测试仍可用 `make test-input` 启动。
-`make benchmark` 同时输出耗时与内存。GTK 与 Qt 开发包通过
-`pkg-config` 的 `gtk4` 和 `Qt6Widgets` 模块查找，Qt 还需要 C++17 编译器。
-GTK 需要显示服务来创建隐藏窗口，Linux 可以在桌面会话或 Xvfb 中运行。
-
-```sh
-make test
-make -C tests
-GDK_BACKEND=x11 xvfb-run -a make test
-make test BENCH_ARGS='--rows 100 1000 5000 10000 --frames 90 --repeats 5'
-
-make benchmark-build
-python3 tests/benchmark/run.py --memory --memory-metric uss
-python3 tests/benchmark/run.py --rows 100 1000 5000 10000 --frames 90 --repeats 5 --json
-```
-
-三套程序都在 800×480 的视口内滚动相同的非虚拟化列表。每行高 40 px，包含一个
-文字标签和一个按钮。滚动从列表中段开始，每帧移动 17 px。基准先校验滚动前后的
-像素，再预热 24 帧。SDLGUI 使用 SDL 软件渲染器，GTK 使用 Cairo 绘制快照，
-Qt Widgets 渲染到 QImage。三者均同步绘制到内存，测量范围不包含窗口合成和 VSync。
-
-每轮使用独立进程，在空视口、建表、首帧、滚动和销毁列表行后取样。
-滚动耗时只测连续移动，随后再访问全列表中均匀分布的 48 个位置，并取滚动后的内存。
-内存表的 `Growth` 是同一进程的滚动后读数减去空视口读数，可用于估算列表增量开销。
-保留空视口时测得的 `Cleared` 包括框架缓存和分配器尚未归还的内存。
-
-Linux 从 `/proc/self/smaps_rollup` 读取 RSS、PSS 和 USS。PSS 按共享比例分摊驻留页，
-USS 是私有干净页与私有脏页之和。表格优先显示 PSS，缺少时使用 RSS。
-可用 `--memory-metric` 切换，`--json` 保留所有阶段、匿名 PSS 和逐轮数据。
-峰值 RSS 取系统高水位和各阶段 RSS 的最大值。macOS 报告 RSS。
-[Linux 内核的进程内存指标说明](https://docs.kernel.org/filesystems/proc.html)
-
-报告轮换工具包的执行顺序，表格取各轮指标的中位数。耗时表给出从初始化到空视口
-首次绘制、建表、首个列表画面以及连续滚动单帧的 P50、P95。评估首次出现列表的
-耗时，可以合看初始化、建表和首个列表画面三段。
-
-结果适用于这组完整控件和 CPU 绘制路径。GPU 运行、GTK/Qt 的模型视图列表、
-SDLGUI 实际包卡片和后端搜索属于不同工作负载。
-[GTK 渲染接口](https://docs.gtk.org/gsk4/method.RenderNode.draw.html) ·
-[Qt Widgets 渲染接口](https://doc.qt.io/qt-6/qwidget.html#render)
 
 ## VS Code / clangd
 
@@ -250,11 +208,12 @@ build/         构建产物（已被 .gitignore 忽略）
 
 默认界面使用 Breeze 风格的侧栏、固定搜索工具栏和独立滚动列表；
 默认窗口为 960×640，最小为 640×420。窄窗口中的软件包来源会移到包名下方，
-避免与名称重叠。侧栏通过 `widget_tabs_select()` 即时切换页面。拖动侧栏右边缘
-可调整宽度，剩余内容区至少保留 400 px。顶部按钮可切换到图标模式；再次展开时恢复
-之前的宽度。应用通过 `widget_sidebar_create()` 定义导航项，再给侧栏的 tabs 挂接对应页面。
-侧栏的尺寸和配色由独立的 `[sidebar]` 表配置，`sidebar.width` 设置首次展开宽度，
-`sidebar.animation_time` 控制展开/紧凑切换的动画时长。`[slider]` 配置列表滚动条。
+避免与名称重叠。侧栏通过 `widget_tabs_select()` 即时切换页面。顶部按钮可切换到图标模式；
+侧栏展开宽度固定，不提供拖动调整。剩余内容区至少保留 400 px，放不下时展开的侧栏会
+通过 `layout_set_overlay()` 占满父布局并隐藏页面，收回后恢复。应用通过
+`widget_sidebar_create()` 定义导航项，再给侧栏的 tabs 挂接对应页面。侧栏的尺寸和配色
+由独立的 `[sidebar]` 表配置，`sidebar.width` 设置展开宽度，`sidebar.animation_time`
+控制展开/紧凑切换的动画时长。`[slider]` 配置列表滚动条。
 
 ## 主题图标
 
@@ -390,7 +349,7 @@ if(cb!=NULL){
 固定尺寸下默认显示一个方框。带文字的行可用 `ALIGN_SIZE_FILL_WIDTH` 给标签留出空间。
 `widget_checkbox_set_text()` 复制文字，传入 NULL 清除。点击整行触发一次切换并回调新状态。
 `widget_checkbox_set()` 只设置状态并启动动画。快速反向切换会从当前进度继续。
-设置 `controllable=0` 可禁止用户切换。运行 `make test-checkbox` 检查绘制、点击和动画。
+设置 `controllable=0` 可禁止用户切换。
 
 勾号使用主题图标 `check`，默认文件为 `assets/default/icon/check.svg`，颜色由 `checkbox.check` 指定。
 侧栏每组默认全选。点击第一项可全选或清空本组，逐项勾选时第一项同步反映是否全选。
@@ -707,7 +666,7 @@ Homebrew 或其他后端全部结束；后续后端完成时再取新快照重�
   还没搜索时显示输入提示
 
 两个包页面使用独立的工具栏与滚动视口。`page_update_view()` 按搜索框的实际高度
-计算列表顶部，并让滚动条跟随视口。拖动或收起侧栏时，当前页面内容与工具栏同步调整。
+计算列表顶部，并让滚动条跟随视口。展开或收起侧栏时，当前页面内容与工具栏同步调整。
 
 ## 包管理器后端
 
@@ -1120,26 +1079,6 @@ widget_input_focus(search);                   // 直接聚焦
 背景/悬停/聚焦色、边框色、文字/占位/光标/清除按钮颜色和动画时长全部由
 调用方传入，适合嵌到自定义配色的面板里。
 
-## 输入框测试程序
-
-仓库里有一个可交互的输入框测试程序：
-
-- 源文件：`tests/input_test.c`
-- 构建并运行：`make test-input`
-- 测试布局只绘制文字，背景、边框和文字光标由测试程序绘制
-- 初始文本包含中文，用于验证中文渲染
-- 自动优先使用 `PingFang SC` 等 CJK 字体，找不到时回退主题字体
-- 初始文本较长，用于验证横向滚轮滑动
-- 最大字节数为 96
-
-运行后可以：
-
-- 点击输入框聚焦并输入，可使用系统输入法
-- 输入法候选窗会锚定在文字光标附近
-- 文字溢出时用横向滚轮滑动
-- `Enter` 在日志中打印提交内容
-- `Esc` 先失焦，再按一次退出
-
 ## 主题与资源搜索路径
 
 `sdlgui_init(..., theme_name)` 先读取主题搜索路径中的 `theme.toml`：
@@ -1213,7 +1152,7 @@ SDLGUI 会尝试选择 `light` 或 `dark`。对应切片存在时，系统配色
 | `switch.width`、`switch.icon_height` | 轨道宽度和旋钮图标尺寸，单位为 px。图标尺寸为 0 时跟随轨道高度。 |
 | `checkbox.size`、`checkbox.rrect`、`checkbox.animation_time` | 方框边长、圆角半径和开关动画时长，默认 16 px、4 px 和 180 ms。时长为 0 时立即切换。 |
 | `selector.item_width` | 设置行选择器的每项宽度，单位为 px。 |
-| `sidebar.width`、`sidebar.animation_time` | 主窗口侧栏首次展开的宽度和展开/紧凑切换时长，宽度单位为 px、时长单位为 ms。宽度默认 192 px，可拖动调整；默认主题时长 500 ms，未配置时回退 180 ms，0 表示立即切换。 |
+| `sidebar.width`、`sidebar.animation_time` | 主窗口侧栏展开的宽度和展开/紧凑切换时长，宽度单位为 px、时长单位为 ms。宽度默认 192 px，不可拖动调整；默认主题时长 500 ms，未配置时回退 180 ms，0 表示立即切换。 |
 | `slider.width`、`slider.least_height` | 滑块厚度和最小长度，单位为 px。 |
 | `message.max_width_offset` | 消息最大宽度占窗口宽度的比例，默认 0.9。 |
 | `message.animation_time`、`message.last_time` | 消息淡入和淡出各用 100 ms，中间停留 1000 ms。两项均可设为 0。 |
@@ -1248,7 +1187,6 @@ text = [0x232629FF, 0x4E5964FF, 0x232629FF]
 | `switch.off`、`switch.on` | 开关的关闭和打开轨道色。 |
 | `selector.track`、`selector.selected` | 选择器的轨道和选中滑块颜色。省略时沿用对应的开关颜色。 |
 | `sidebar.hover`、`sidebar.selected`、`sidebar.selected_text` | 主侧栏导航的悬停/选中背景和选中项文字颜色。省略时沿用按钮悬停色、选择器选中配色和白字。 |
-| `sidebar.grip` | 分隔线的拖动把手颜色。省略时沿用副标题颜色。 |
 | `slider.normal`、`slider.highlight` | 滚动滑块的常态和拖动颜色。 |
 
 按钮底色、开关颜色和滚动滑块颜色省略时使用对应的内置配色。
@@ -1265,7 +1203,6 @@ text = [0x232629FF, 0x4E5964FF, 0x232629FF]
 在 UI 线程调用 `sdlgui_message(text)` 或 `sdlgui_message_fmt(format,...)`。
 后者使用 printf 格式。两者都向 stdout 输出消息，并将消息控件挂到根布局。
 多条消息从窗口底部向上排列，显示期结束后自动释放。
-运行 `make test-message` 可离屏验证消息绘制和模拟安装结果。
 
 ## 本地化
 
