@@ -36,7 +36,11 @@ python3 tools/gen_android_assets.py assets \
 cc=$(android_cc)
 objdir=build/android/obj-$abi
 rm -rf "$objdir"
-mkdir -p "$objdir"
+mkdir -p "$objdir/sdlgui"
+
+# 仅修补 Android 构建目录中的 SDLGUI，保持固定标签的依赖副本干净。
+cp "$sdlgui_dir/src/sdlgui.c" "$sdlgui_dir/src/layout.c" "$objdir/sdlgui/"
+patch -s -d "$objdir/sdlgui" -p1 < tools/patches/sdlgui-android-touch.patch
 
 # shellcheck disable=SC2046
 cflags="-std=c99 -O2 -g -fPIC -Wno-typedef-redefinition -D__ANDROID__=1 -DSDLGUI_NO_GETTEXT=1 \
@@ -53,6 +57,9 @@ sources="$sources $sdlgui_dir/src/*.c src/CDS/cds.c \
  build/pacman_pixel_font.c build/lost_icon.c build/android/pacman_assets.c"
 
 for src in $sources; do
+    case "$src" in
+        "$sdlgui_dir/src/sdlgui.c"|"$sdlgui_dir/src/layout.c") src="$objdir/sdlgui/${src##*/}" ;;
+    esac
     name=$(basename "$src" .c)
     if [ -f "$objdir/$name.o" ]; then
         name="$name-$(basename "$(dirname "$src")")"

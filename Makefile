@@ -1,5 +1,5 @@
 # ============================================================
-#  SDL3 项目模板 Makefile
+#  pacman-gui Makefile
 #    make        默认使用 -O2 和 LTO 编译到 build/pacman-gui
 #    make run    编译并运行
 #    make debug  带 ASan/UBSan 与调试信息编译
@@ -11,6 +11,7 @@
 #    make font   重新生成 build/pacman_pixel_font.c
 # ============================================================
 
+PREFIX ?= /usr/local
 TARGET  := build/pacman-gui
 SRCDIR  := src
 CDS_DIR := $(SRCDIR)/CDS
@@ -30,7 +31,7 @@ prepare-sdlgui:
 
 SDLGUI_REV_FILE := build/sdlgui.mk
 ifeq ($(MAKE_RESTARTS),)
-SDLGUI_SKIP := clean debug compdb font locale prepare-cds prepare-sdlgui android apk \
+SDLGUI_SKIP := uninstall clean debug compdb font locale prepare-cds prepare-sdlgui android apk \
                build/pacman_pixel_font.c build/lost_icon.c
 ifneq ($(filter-out $(SDLGUI_SKIP),$(or $(MAKECMDGOALS),all)),)
 $(SDLGUI_REV_FILE): prepare-sdlgui
@@ -119,6 +120,11 @@ OPT      ?= -O2
 LTO      ?= $(if $(filter debug,$(BUILD)),0,1)
 
 CFLAGS  += -std=c99 -Wall -Wextra -Wshadow $(OPT) -g -MMD -MP -I$(SRCDIR) -I$(SDLGUI_SRC)
+ifeq ($(UNAME_S),Linux)
+  CFLAGS += -DSDLGUI_LOCALEDIR='"$(PREFIX)/share/locale"' \
+            -DSDLGUI_THEME_PATH='"/etc/sdlgui:~/.config/sdlgui:~/.local/share/sdlgui:$(PREFIX)/share/pacman-gui:/usr/share/sdlgui"' \
+            -DPACMAN_GUI_ICON='"$(PREFIX)/share/icons/hicolor/scalable/apps/pacman-gui.svg"'
+endif
 LDFLAGS +=
 LDLIBS  +=
 
@@ -128,12 +134,14 @@ ifeq ($(LTO),1)
 endif
 
 # OPT/LTO/BUILD 改变时自动重建，避免把不同优化级别的 .o 混在一起。
-BUILD_FLAGS      := $(SDLGUI_SRC)|$(CDS_TAG)|$(CC)|$(OPT)|$(LTO)|$(BUILD)|$(HAVE_LIBALPM)|$(HAVE_HOMEBREW)
+BUILD_FLAGS      := $(SDLGUI_SRC)|$(CDS_TAG)|$(CC)|$(OPT)|$(LTO)|$(BUILD)|$(HAVE_LIBALPM)|$(HAVE_HOMEBREW)|$(PREFIX)
 BUILD_FLAGS_FILE := build/.build-flags
 BUILD_FLAGS_OLD  := $(shell cat $(BUILD_FLAGS_FILE) 2>/dev/null)
+ifneq ($(MAKECMDGOALS),uninstall)
 ifneq ($(BUILD_FLAGS_OLD),$(BUILD_FLAGS))
   $(info build flags changed; rebuilding objects)
   $(shell mkdir -p build; rm -rf build/obj; printf '%s\n' '$(BUILD_FLAGS)' > $(BUILD_FLAGS_FILE))
+endif
 endif
 
 ifeq ($(UNAME_S),Darwin)
@@ -215,6 +223,36 @@ prepare-cds:
 $(TARGET): $(OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(OBJS) -o $@ $(LDFLAGS) $(LDLIBS)
+
+# DESTDIR 仅用于打包，运行时路径由 PREFIX 决定。
+THEME_FILES := assets/theme.toml $(wildcard assets/default/*.toml assets/default/icon/*.svg)
+DATA_ROOT := $(DESTDIR)$(PREFIX)/share
+.PHONY: install uninstall
+install: all
+	install -Dm755 $(TARGET) "$(DESTDIR)$(PREFIX)/bin/pacman-gui"
+	install -Dm644 packaging/pacman-gui.desktop "$(DATA_ROOT)/applications/pacman-gui.desktop"
+	install -Dm644 assets/icon.svg "$(DATA_ROOT)/icons/hicolor/scalable/apps/pacman-gui.svg"
+	install -Dm644 LICENSE "$(DATA_ROOT)/licenses/pacman-gui/LICENSE"
+	install -Dm644 $(CDS_DIR)/LICENSE "$(DATA_ROOT)/licenses/pacman-gui/CDS-LICENSE"
+	@set -e; for file in $(THEME_FILES); do \
+		install -Dm644 "$$file" "$(DATA_ROOT)/pacman-gui/$${file#assets/}"; \
+	done
+	@set -e; for file in $(LOCALE_MOS); do \
+		install -Dm644 "$$file" "$(DATA_ROOT)/$${file#build/}"; \
+	done
+
+uninstall:
+	rm -f "$(DESTDIR)$(PREFIX)/bin/pacman-gui" "$(DATA_ROOT)/applications/pacman-gui.desktop" \
+		"$(DATA_ROOT)/icons/hicolor/scalable/apps/pacman-gui.svg" "$(DATA_ROOT)/licenses/pacman-gui/LICENSE" \
+		"$(DATA_ROOT)/licenses/pacman-gui/CDS-LICENSE"
+	@set -e; for file in $(THEME_FILES); do \
+		rm -f "$(DATA_ROOT)/pacman-gui/$${file#assets/}"; \
+	done
+	@set -e; for lang in $(basename $(notdir $(PO_FILES))); do \
+		rm -f "$(DATA_ROOT)/locale/$$lang/LC_MESSAGES/pacman-gui.mo"; \
+	done
+	@rmdir "$(DATA_ROOT)/pacman-gui/default/icon" "$(DATA_ROOT)/pacman-gui/default" \
+		"$(DATA_ROOT)/pacman-gui" "$(DATA_ROOT)/licenses/pacman-gui" 2>/dev/null || :
 
 locale: $(LOCALE_MOS)
 

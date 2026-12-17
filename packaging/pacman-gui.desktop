@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=pacman-gui
+GenericName=Package Manager
+GenericName[zh_CN]=软件包管理器
+Comment=Search, install and update packages
+Comment[zh_CN]=搜索、安装和更新软件包
+Exec=pacman-gui
+Icon=pacman-gui
+Terminal=false
+Categories=Settings;PackageManager;
+Keywords=software;packages;pacman;AUR;Flatpak;
+Keywords[zh_CN]=软件;软件包;更新;pacman;AUR;Flatpak;

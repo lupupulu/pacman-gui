@@ -798,7 +798,7 @@ Linux 下运行 `make test-backends`，测试用临时目录和模拟命令验�
 
 alpm 后端调用构建时内嵌的 `tools/package_helper.py`，使用 Python 隔离模式。搜索通过 RPC v5 查询，保留同名官方包的优先级。更新检查按每批最多 50 个外部包查询，只记录版本更高的结果。详情页取 RPC 元数据，网络不可用时仍可查看本地数据。
 
-安装和更新先将 PackageBase 对应的 Git 仓库克隆到私有临时目录，展示版本提交、哈希、PKGBUILD 和 .SRCINFO。取消或文件改变会中止操作。审核过的两个文件按包名和提交保存在 `$XDG_CACHE_HOME/pacman-gui/aur`（默认 `~/.cache/pacman-gui/aur`）。普通用户执行 makepkg，官方依赖通过 PACMAN_AUTH 调用 pkexec，最终仅将名称匹配的单个产物交给 pkexec pacman -U。构建没有沙箱，请只接受可信来源。删除沿用 pacman -R。
+安装和更新先将 PackageBase 对应的 Git 仓库克隆到私有临时目录，展示版本提交、哈希、PKGBUILD 和 .SRCINFO。取消或文件改变会中止操作。审核过的两个文件按包名和提交保存在 `$XDG_CACHE_HOME/pacman-gui/aur`（默认 `~/.cache/pacman-gui/aur`）。普通用户执行 makepkg，官方依赖通过 PACMAN_AUTH 调用 pkexec，单包操作仅将名称匹配的产物交给 pkexec pacman -U。批量更新按 PackageBase 合并构建，只安装名称匹配且版本高于本机已安装版本的分包。构建没有沙箱，请只接受可信来源。删除沿用 pacman -R。
 
 `make test-backends` 使用临时命令替身验证 Flatpak 范围、WinGet 列解析和 AUR 确认流程，不触发真实安装。
 

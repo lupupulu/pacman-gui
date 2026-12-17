@@ -1,0 +1,41 @@
+pkgname=pacman-gui
+pkgver=0.0.3
+pkgrel=1
+pkgdesc="SDL3 graphical package manager for pacman, AUR, Flatpak and Homebrew"
+arch=('x86_64')
+url="https://github.com/lupupulu/pacman-gui"
+license=('LGPL-3.0-or-later' 'MIT')
+depends=('glibc' 'pacman' 'sdl3' 'sdl3_image' 'sdl3_ttf' 'fontconfig' 'python')
+makedepends=('git' 'gettext' 'pkgconf')
+checkdepends=('desktop-file-utils')
+optdepends=('polkit: graphical authentication for package operations'
+            'base-devel: build AUR packages'
+            'git: clone AUR package sources'
+            'zenity: review AUR builds and confirm adding Flathub'
+            'flatpak: manage Flatpak applications')
+options=('!debug')
+source=("$pkgname::git+$url.git#tag=v$pkgver"
+        'CDS::git+https://github.com/lupupulu/CDS.git#tag=v0.4.1'
+        'sdlgui::git+https://github.com/lupupulu/sdlgui.git#tag=v0.0.3')
+sha256sums=('SKIP'
+            '25c0bd7c007709906df86bc564fd7cc6dded9a3f020336a884a0f20c95dac304'
+            '3d35ed2871d16bad8fd9e1c96b159d4248def3b37f9e8fdbbab6fed4c5812148')
+
+# 依赖由 makepkg 预取。构建机不必安装 brew，运行时再检测。
+_build() {
+    make -C "$srcdir/$pkgname" PREFIX=/usr HAVE_HOMEBREW=1 \
+        CDS_REPO="$srcdir/CDS" SDLGUI_REPO="$srcdir/sdlgui" "$@"
+}
+
+build() {
+    _build
+}
+
+check() {
+    desktop-file-validate "$srcdir/$pkgname/packaging/pacman-gui.desktop"
+    _build test
+}
+
+package() {
+    _build DESTDIR="$pkgdir" install
+}

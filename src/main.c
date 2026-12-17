@@ -61,13 +61,18 @@ int main(int argc,char *argv[]){
     (void)argv;
 
     /* 应用名/版本/标识符；macOS 的菜单栏和包信息会用到 */
-    SDL_SetAppMetadata(WINDOW_TITLE,"0.0.2","io.github.lupupulu.pacman-gui");
+    SDL_SetAppMetadata(WINDOW_TITLE,"0.0.3","io.github.lupupulu.pacman-gui");
 
     /* 包管理器先于 SDL 和窗口初始化；这里只打开后端，不枚举软件包。
      * 枚举放到 init_ui() 之后的后台线程，避免阻塞窗口出现。 */
     int backends_initialized=pacman_init_all();
 
     const char *icon_path="assets/icon.svg";
+#ifdef PACMAN_GUI_ICON
+    if(SDL_GetPathInfo(PACMAN_GUI_ICON,NULL)){
+        icon_path=PACMAN_GUI_ICON;
+    }
+#endif
     char *icon_owned=NULL;
 #ifdef SDL_PLATFORM_ANDROID
     /* APK 里的 assets 不能被 fopen 读取，先解压到内部存储。主题配置由

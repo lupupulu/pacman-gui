@@ -9,8 +9,8 @@
 - 函数、`if`、`for`、`while`、`switch` 的左花括号放在同一行：
 
   ```c
-  static void package_update(void *p){
-      if(card==NULL){
+  static void package_filter_changed(int on,void *data){
+      if(data==NULL){
           return;
       }else{
           ...
@@ -20,18 +20,18 @@
 
 - `else` 紧跟在右花括号后：`}else{`、`}else if(...){`。
 - 控制关键字和括号之间不加空格：`if(...)`、`for(...)`、`while(...)`、`switch(...)`。
-- 函数调用、参数列表、数组下标中逗号后不加空格：`ALIGN_POS(ALIGN_START,ALIGN_START,0,0)`、`layout_create(a,b,c)`。
+- 函数调用、参数列表、数组下标中逗号后不加空格：`pacman_action_start(pkg,PACMAN_ACTION_UPDATE)`。
 - 二元运算符、赋值、比较、三元运算符两侧不加空格：
 
   ```c
-  float width=parent->width*0.5f;
-  if(item==NULL||width<=0.0f){
+  package_t *pkg=pacman_package_at(index);
+  if(pkg==NULL||pkg->name==NULL){
       return NULL;
   }
   ```
 
-- 指针星号靠近类型：`layout_t *l`、`char *name`、`const char *text`。
-- 强制类型转换写成 `(layout_t *)card`。
+- 指针星号靠近类型：`package_t *pkg`、`char *name`、`const char *text`。
+- 强制类型转换写成 `(package_t *)data`。
 - 结构体初始化使用指定初始化器，`=` 两侧不留空格：
 
   ```c
@@ -39,7 +39,7 @@
       {
           .name="pacman",
           .version="6.1.0",
-          .installed=1
+          .stat=PKG_STAT_INSTALLED
       }
   };
   ```
@@ -47,31 +47,29 @@
 - 多行函数调用保持 4 空格续行，末尾 `);` 单独一行：
 
   ```c
-  layout_list_t *list=layout_list_create(
-      parent,
-      0.0f,
-      0.0f,
-      ALIGN_POS_FREE,ALIGN_SIZE_FILL,
-      0,
-      (layout_t *)cards[0],
-      NULL
+  package_t *pkg=pacman_installed_find_variant(
+      backend,
+      name,
+      meta,
+      variant
   );
   ```
 
 - 长条件可以在 `||` / `&&` 后换行，续行统一缩进 4 个空格。
 - 空行用于分隔逻辑段落；同一函数内不要把每个语句都用空行隔开。
 
-## 命名与接口
+## pacman-gui 命名与接口
 
-- 类型使用 `_t` 后缀：`layout_t`、`widget_selector_t`、`layout_input_t`。
-- 布局构造函数使用 `layout_<控件>_create`：`layout_list_create`、
-  `layout_label_create`、`layout_input_create`、`layout_package_create`。
-- 控件构造函数沿用现有前缀：
-  - `widget_<控件>_create`：主题版本
-  - `widget_<控件>_create_raw`：显式传入尺寸/字体/颜色的 raw 版本
-  - `widget_*_set_*`：控件属性设置
-- 内部辅助函数使用 `static`，命名为 `xxx_yyy`；文件内部状态也用 `_` 分隔。
-- 公开函数和结构体字段要能表达用途；已有公开 API 不要随意改名。
+- 类型名使用小写下划线和 `_t` 后缀，例如 `package_t`、`pacman_t`、`installed_page_t`。
+- `src/pacman.c` 中的公共接口用 `pacman_` 前缀，按用途分为 `pacman_search_*`、
+  `pacman_action_*` 和 `pacman_installed_*` 等。注册表写入沿用 `pkg_add`、`pkg_available_add`、`pkg_del`。
+- 后端放在 `src/pacman_<后端或平台>.c`。公开入口沿用 `pacman_alpm()`、
+  `pacman_homebrew()` 等形式。文件内函数用后端名开头，例如 `flatpak_list`、`winget_query`。
+- 页面入口使用 `init_ui_*`，页面内部函数使用 `packages_page_*`、`installed_page_*`、
+  `maintenance_*` 等前缀。包卡片和管理器卡片分别由 `layout_package_create` 和
+  `layout_manager_create` 创建。
+- 枚举常量沿用 `PKG_STAT_*`、`PKG_REASON_*`、`PACMAN_ACTION_*`。内部辅助函数与状态使用
+  `static`，已有公开 API 不随意改名。
 
 ## 注释与日志
 
@@ -102,6 +100,9 @@
 make
 make app
 make compdb
+make test
+make install DESTDIR="$PWD/build/stage" PREFIX=/usr
+make uninstall DESTDIR="$PWD/build/stage" PREFIX=/usr
 make OPT=-O2 LTO=1
 make OPT=-Os LTO=1
 make OPT=-O3 LTO=1
