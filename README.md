@@ -18,7 +18,7 @@ pacman-gui 是用 C99 和 SDL3 编写的图形化软件包管理器。它以 Arc
 已有本地软件包时，在文件所在目录安装。安装后从应用菜单打开 **pacman-gui**，或在终端运行 `pacman-gui`。请用普通用户启动程序。
 
 ```sh
-sudo pacman -U ./pacman-gui-0.0.3-1-x86_64.pkg.tar.zst
+sudo pacman -U ./pacman-gui-0.0.3-2-x86_64.pkg.tar.zst
 ```
 
 也可以用仓库中的 [PKGBUILD](packaging/arch/PKGBUILD) 构建。它从 Git 获取当前发行标签及固定版本的依赖，运行测试并打包。用普通用户执行下列命令。
@@ -56,7 +56,7 @@ make
 
 ### 从源码安装
 
-Linux 下 `make install` 默认安装到 `/usr/local`，包含程序、桌面入口、图标、主题和翻译。安装和卸载使用同一个 `PREFIX`。例如安装到当前用户的目录：
+Linux 下 `make install` 默认安装到 `/usr/local`，包含程序、桌面入口、图标、主题和翻译。翻译由 gettext 的 `msgfmt` 生成，缺少工具且没有已编译翻译时，安装会在写入文件前停止。安装和卸载使用同一个 `PREFIX`。例如安装到当前用户的目录：
 
 ```sh
 make PREFIX="$HOME/.local" install

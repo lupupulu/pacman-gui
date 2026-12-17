@@ -69,12 +69,12 @@ PYTHON   ?= python3
 MSGFMT   ?= msgfmt
 
 # 翻译目录：po/*.po 编译成 build/locale/<lang>/LC_MESSAGES/pacman-gui.mo。
-# 运行时优先从可执行文件旁边的 locale 目录读取；没有 msgfmt 时跳过，
-# 界面回退英文（内建主题本来也不启用 gettext）。
+# 普通开发构建允许缺少 gettext；安装时必须提供全部翻译，避免静默漏装。
 PO_FILES := $(wildcard po/*.po)
+INSTALL_MOS := $(patsubst po/%.po,build/locale/%/LC_MESSAGES/pacman-gui.mo,$(PO_FILES))
 HAVE_MSGFMT := $(shell command -v $(MSGFMT) >/dev/null 2>&1 && echo 1)
 ifeq ($(HAVE_MSGFMT),1)
-LOCALE_MOS := $(patsubst po/%.po,build/locale/%/LC_MESSAGES/pacman-gui.mo,$(PO_FILES))
+LOCALE_MOS := $(INSTALL_MOS)
 else
 LOCALE_MOS :=
 endif
@@ -228,7 +228,7 @@ $(TARGET): $(OBJS)
 THEME_FILES := assets/theme.toml $(wildcard assets/default/*.toml assets/default/icon/*.svg)
 DATA_ROOT := $(DESTDIR)$(PREFIX)/share
 .PHONY: install uninstall
-install: all
+install: all $(INSTALL_MOS) packaging/pacman-gui.desktop assets/icon.svg $(THEME_FILES)
 	install -Dm755 $(TARGET) "$(DESTDIR)$(PREFIX)/bin/pacman-gui"
 	install -Dm644 packaging/pacman-gui.desktop "$(DATA_ROOT)/applications/pacman-gui.desktop"
 	install -Dm644 assets/icon.svg "$(DATA_ROOT)/icons/hicolor/scalable/apps/pacman-gui.svg"
@@ -237,7 +237,7 @@ install: all
 	@set -e; for file in $(THEME_FILES); do \
 		install -Dm644 "$$file" "$(DATA_ROOT)/pacman-gui/$${file#assets/}"; \
 	done
-	@set -e; for file in $(LOCALE_MOS); do \
+	@set -e; for file in $(INSTALL_MOS); do \
 		install -Dm644 "$$file" "$(DATA_ROOT)/$${file#build/}"; \
 	done
 
@@ -248,15 +248,18 @@ uninstall:
 	@set -e; for file in $(THEME_FILES); do \
 		rm -f "$(DATA_ROOT)/pacman-gui/$${file#assets/}"; \
 	done
-	@set -e; for lang in $(basename $(notdir $(PO_FILES))); do \
-		rm -f "$(DATA_ROOT)/locale/$$lang/LC_MESSAGES/pacman-gui.mo"; \
+	@set -e; for file in $(INSTALL_MOS); do \
+		rm -f "$(DATA_ROOT)/$${file#build/}"; \
 	done
 	@rmdir "$(DATA_ROOT)/pacman-gui/default/icon" "$(DATA_ROOT)/pacman-gui/default" \
 		"$(DATA_ROOT)/pacman-gui" "$(DATA_ROOT)/licenses/pacman-gui" 2>/dev/null || :
 
-locale: $(LOCALE_MOS)
+locale: $(INSTALL_MOS)
 
 build/locale/%/LC_MESSAGES/pacman-gui.mo: po/%.po
+ifeq ($(HAVE_MSGFMT),)
+	$(error 缺少 $(MSGFMT)，请安装 gettext 后重新生成翻译)
+endif
 	@mkdir -p $(dir $@)
 	$(MSGFMT) --check --check-format -o $@ $<
 

@@ -63,6 +63,11 @@ int main(int argc,char *argv[]){
     /* 应用名/版本/标识符；macOS 的菜单栏和包信息会用到 */
     SDL_SetAppMetadata(WINDOW_TITLE,"0.0.3","io.github.lupupulu.pacman-gui");
 
+#if defined(__linux__)&&!defined(__ANDROID__)
+    /* 让桌面环境按 pacman-gui.desktop 匹配窗口和应用图标。 */
+    SDL_SetHint(SDL_HINT_APP_ID,"pacman-gui");
+#endif
+
     /* 包管理器先于 SDL 和窗口初始化；这里只打开后端，不枚举软件包。
      * 枚举放到 init_ui() 之后的后台线程，避免阻塞窗口出现。 */
     int backends_initialized=pacman_init_all();
@@ -90,6 +95,16 @@ int main(int argc,char *argv[]){
 
     sdlgui_init(WINDOW_TITLE,WINDOW_W,WINDOW_H,icon_path,NULL);
     SDL_free(icon_owned);
+
+#if defined(__linux__)&&defined(SDLGUI_HAVE_GETTEXT)
+    /* SDLGUI v0.0.3 只检查路径可读性，可能误选 /usr/bin/locale 命令。
+     * 保留开发目录中的有效翻译目录，其他情况回退到安装前缀。 */
+    const char *locale_dir=bindtextdomain(SDLGUI_TEXT_DOMAIN,NULL);
+    SDL_PathInfo info;
+    if(!locale_dir||!SDL_GetPathInfo(locale_dir,&info)||info.type!=SDL_PATHTYPE_DIRECTORY){
+        bindtextdomain(SDLGUI_TEXT_DOMAIN,SDLGUI_LOCALEDIR);
+    }
+#endif
 
     if(backends_initialized<=0){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("No package backend initialized"));

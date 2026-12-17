@@ -1,6 +1,6 @@
 pkgname=pacman-gui
 pkgver=0.0.3
-pkgrel=1
+pkgrel=2
 pkgdesc="SDL3 graphical package manager for pacman, AUR, Flatpak and Homebrew"
 arch=('x86_64')
 url="https://github.com/lupupulu/pacman-gui"
