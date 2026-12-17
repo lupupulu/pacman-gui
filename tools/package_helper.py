@@ -146,20 +146,20 @@ def output(args, cwd):
     return subprocess.check_output(args, cwd=cwd, text=True, timeout=60).strip()
 
 
-def review(repo, name, revision):
+def review(repo, names, revision):
     script = repo / "PKGBUILD"
     metadata = repo / ".SRCINFO"
     if any(f.is_symlink() or not f.is_file() for f in (script, metadata)):
         raise ValueError("invalid PKGBUILD or .SRCINFO")
     raw = script.read_bytes()
     src = metadata.read_text()
-    if name not in re.findall(r"^\s*pkgname\s*=\s*(\S+)", src, re.M):
+    if not set(names).issubset(re.findall(r"^\s*pkgname\s*=\s*(\S+)", src, re.M)):
         raise ValueError("package missing from .SRCINFO")
     text = raw.decode()
     if not text.strip() or "\0" in text:
         raise ValueError("invalid PKGBUILD")
     digest = hashlib.sha256(raw).hexdigest()
-    preview = f"{name} @ {revision}\nSHA256: {digest}\n\nPKGBUILD\n{text}\n\n.SRCINFO\n{src}"
+    preview = f"{', '.join(names)} @ {revision}\nSHA256: {digest}\n\nPKGBUILD\n{text}\n\n.SRCINFO\n{src}"
     result = subprocess.run(["/usr/bin/zenity", "--text-info", "--width=900", "--height=720",
                              "--title=Review AUR build scripts", "--font=Monospace 11",
                              "--checkbox=I trust this package and its build and installation scripts",
@@ -170,7 +170,7 @@ def review(repo, name, revision):
     if script.is_symlink() or script.read_bytes() != raw or metadata.read_text() != src:
         raise ValueError("reviewed files changed")
     cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-    history = cache / "pacman-gui" / "aur" / name / revision
+    history = cache / "pacman-gui" / "aur" / names[0] / revision
     history.mkdir(mode=0o700, parents=True, exist_ok=True)
     for key, value in (("PKGBUILD", raw), (".SRCINFO", src.encode())):
         with tempfile.NamedTemporaryFile(dir=history, delete=False) as tmp:
@@ -182,7 +182,37 @@ def review(repo, name, revision):
 def install(name):
     if os.geteuid() == 0:
         raise PermissionError("AUR builds must run as a normal user")
-    base = lookup(name)["PackageBase"]
+    return build(lookup(name)["PackageBase"], [name])
+
+
+def upgrade():
+    if os.geteuid() == 0:
+        raise PermissionError("AUR builds must run as a normal user")
+    result = subprocess.run(["/usr/bin/pacman", "-Qm", "--color", "never"],
+                            capture_output=True, text=True, timeout=60)
+    if result.returncode == 1 and not result.stdout and not result.stderr:
+        return 0
+    result.check_returncode()
+    installed = dict(line.split() for line in result.stdout.splitlines() if line.strip())
+    names = [name for name in installed if NAME.fullmatch(name)]
+    groups = {}
+    # 先完成所有查询，避免 RPC 中途失败时只升级一部分。
+    for start in range(0, len(names), 50):
+        batch = names[start:start + 50]
+        for pkg in info(batch):
+            name, base = pkg["Name"], pkg["PackageBase"]
+            if name not in batch or not NAME.fullmatch(base):
+                raise ValueError("invalid AUR package")
+            if int(output(["/usr/bin/vercmp", pkg["Version"], installed[name]], None)) > 0:
+                groups.setdefault(base, {})[name] = installed[name]
+    for base, targets in groups.items():
+        status = build(base, list(targets), targets)
+        if status:
+            return status
+    return 0
+
+
+def build(base, names, installed=None):
     with tempfile.TemporaryDirectory(prefix="pacman-gui-aur-") as work:
         repo = Path(work) / "source"
         subprocess.run(["/usr/bin/git", "-c", "core.hooksPath=/dev/null", "clone", "--depth=1",
@@ -191,29 +221,37 @@ def install(name):
         revision = output(["/usr/bin/git", "rev-parse", "HEAD"], repo)
         if not re.fullmatch("[0-9a-f]{40,64}", revision):
             raise ValueError("invalid revision")
-        if not review(repo, name, revision):
+        if not review(repo, names, revision):
             return 2
         # 不让 makepkg 自行选择 sudo。仅将 pacman 事务交给图形授权代理。
         env = dict(os.environ, PACMAN_AUTH="/usr/bin/pkexec", PKGDEST=str(repo))
         subprocess.run(["/usr/bin/makepkg", "--syncdeps", "--noconfirm"], cwd=repo,
                        check=True, env=env, stdin=subprocess.DEVNULL)
         # split package 只安装用户选中的产物，不能把同目录的任意文件交给 root。
-        matches = []
+        matches = {}
         for path in repo.glob("*.pkg.tar.*"):
             if path.is_symlink() or not path.is_file() or path.suffix == ".sig":
                 continue
-            if output(["/usr/bin/pacman", "-Qp", "--", str(path)], repo).split()[0] == name:
-                matches.append(str(path))
-        if len(matches) != 1:
-            raise ValueError("expected one matching package archive")
+            name, version = output(["/usr/bin/pacman", "-Qp", "--", str(path)], repo).split()
+            if name not in names:
+                continue
+            if name in matches:
+                raise ValueError("duplicate package archive")
+            if installed and int(output(["/usr/bin/vercmp", version, installed[name]], None)) <= 0:
+                raise ValueError("built package is not newer: " + name)
+            matches[name] = str(path)
+        if set(matches) != set(names):
+            raise ValueError("missing package archive")
         subprocess.run(["/usr/bin/pkexec", "/usr/bin/pacman", "-U", "--noconfirm", "--",
-                        matches[0]], check=True)
+                        *(matches[name] for name in names)], check=True)
     return 0
 
 
 def main(command, *args):
     if command == "install":
         return install(*args)
+    if command == "upgrade":
+        return upgrade()
     if command == "aur":
         aur_details(*args)
     elif command == "flathub":
@@ -234,6 +272,6 @@ if __name__ == "__main__":
         sys.exit(main(*sys.argv[1:]))
     except Exception as err:
         print(err, file=sys.stderr)
-        if sys.argv[1] == "install":
+        if sys.argv[1] in ("install", "upgrade"):
             subprocess.run(["/usr/bin/zenity", "--error", "--no-markup", "--text=" + str(err)])
         sys.exit(1)

@@ -579,7 +579,7 @@ static int homebrew_update(void){
 }
 
 static int homebrew_update_all(void){
-    if(!pacman_homebrew_available()){
+    if(!homebrew_update()){
         return 0;
     }
     const char *binary=homebrew_binary();

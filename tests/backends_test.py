@@ -44,7 +44,16 @@ case "$1" in
 esac
 """)
     winget.chmod(0o755)
-    env = dict(os.environ, HOME=tmp, WINEPREFIX=tmp, XDG_DATA_HOME=tmp, PATH=tmp)
+    msys = root / "usr/bin/pacman.exe"
+    msys.parent.mkdir(parents=True)
+    msys.write_text(r"""#!/bin/sh
+case "$1" in
+    -Q) printf 'bash 5.2-1\r\n' ;;
+    *) printf '%s\n' "$*" >> "$HOME/actions" ;;
+esac
+""")
+    msys.chmod(0o755)
+    env = dict(os.environ, MSYS2_ROOT=tmp, HOME=tmp, WINEPREFIX=tmp, XDG_DATA_HOME=tmp, PATH=tmp)
     subprocess.run(["./build/backends-test"], env=env, check=True, timeout=15)
     assert (root / "actions").read_text().splitlines() == [
         "install --user --app --noninteractive -- demo app/org.example.New/x86_64/beta",
@@ -52,6 +61,10 @@ esac
         "uninstall --system --app --noninteractive -- app/org.example.App/x86_64/stable",
         "install --system --app --noninteractive -- flathub app/com.qq.QQ/x86_64/stable",
         "install --user --app --noninteractive -- flathub app/com.qq.QQ/x86_64/stable",
+        "update --appstream --noninteractive", "update --noninteractive",
+        "-Sy --noconfirm", "-Syu --noconfirm",
+        "source update --disable-interactivity", "source update --disable-interactivity",
+        "upgrade --all --disable-interactivity",
         *[f"{action} --id Demo.App --exact --source winget --disable-interactivity --interactive"
           for action in ("install", "upgrade", "uninstall")],
     ]

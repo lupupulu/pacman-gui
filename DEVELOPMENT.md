@@ -45,7 +45,8 @@ make locale   # 编译 po/*.po 到 build/locale
 make clean    # 清理
 
 # 优化级别 / 链接时优化；切换时 Makefile 会自动重建对象文件
-make OPT=-O2 LTO=1
+make OPT=-O2 LTO=1  # 等同于 make
+make LTO=0          # 关闭链接时优化
 make OPT=-Os LTO=1
 make OPT=-O3 LTO=1
 ```

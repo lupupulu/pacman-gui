@@ -197,6 +197,8 @@ void pacman_search_all(const char *keyword);
 
 /* 生成一张软件包卡片（首页 packages/installed 共用）。 */
 layout_rect_t *layout_package_create(package_t *package);
+layout_rect_t *layout_manager_create(pacman_t *backend,const char *name,
+    button_callback_func sources,button_callback_func upgrade);
 void package_detail_text(layout_label_t *label);
 
 /* 卡片上显示的来源包管理器名：普通后端用 pacman_t.name；alpm 后端里
@@ -234,6 +236,7 @@ typedef enum{
 int pacman_action_start(package_t *pkg,pacman_action_t action);
 /* 是否有操作仍在运行。 */
 int pacman_action_busy(void);
+int pacman_maintenance_start(pacman_t *backend,int all);
 /* 主线程轮询：操作完成并 join 后返回 1，调用方应据此重建 UI。 */
 int pacman_action_poll(void);
 

@@ -72,7 +72,11 @@ wine windows/app/pacman-gui.exe
 脚本下载并校验 SDL3、SDL3_image 和 SDL3_ttf 的 MinGW 开发包，解压到
 `windows/x86_64-w64-mingw32/`。运行时请保留整个 `windows/app/` 目录，
 其中包含 DLL、主题、图标和备用字体。Windows 的 `SDLGUI_THEME_PATH` 使用分号分隔路径。
-Windows 通过应用安装程序提供的 WinGet 枚举、搜索、安装、升级和卸载应用。请先确认 `winget --version` 可用，并启用应用执行别名。操作使用精确 ID，截断的 ID 会跳过。没有 WinGet 别名时，从注册表读取已安装应用，安装和更新打开 Microsoft Store 搜索，卸载转交系统的“应用和功能”页面。
+Windows 的“已安装”页面可按来源分别查看 Windows 注册表卸载项、WinGet 和 MSYS2，同一应用可能出现在多个来源。WinGet 需要启用应用执行别名，截断的 ID 会跳过。没有 WinGet 时仍可通过 Microsoft Store 搜索应用，并从系统设置卸载。MSYS2 默认检测 `C:\msys64`，其他位置请将 `MSYS2_ROOT` 设为包含 `usr\bin\pacman.exe` 的安装根目录。
+
+### 软件包维护
+
+“软件包”页面仅显示可用的更新操作。pacman 和 MSYS2 分别执行 `-Sy`、`-Syu`，不包含 AUR。单独同步后请先完整升级再安装软件包。AUR 卡片单独提供“更新所有软件包”，按 `pacman -Qm` 和 AUR RPC 版本筛选，跳过未收录或没有新版的外部包。每个包基（PackageBase）只审核、构建一次，取消或失败会停止后续更新，已完成的安装会保留。Homebrew 执行 `brew update` 或先同步再执行 `brew upgrade`。Flatpak 可刷新 AppStream 数据或更新应用及运行时。WinGet 可刷新源或先刷新再执行 `winget upgrade --all`。操作结束后自动重新读取已安装列表。
 
 需要在 Windows 本机用 MinGW-w64 或 MSVC 构建时，见
 [tools/win32/README.md](tools/win32/README.md)：脚本会从可执行文件旁边的
@@ -111,7 +115,9 @@ make
 ```sh
 make run                 # 编译并运行
 make debug               # ASan/UBSan 调试版本
-make OPT=-O3 LTO=1       # 优化 + LTO
+make                     # 默认使用 -O2 和 LTO
+make LTO=0               # 关闭链接时优化
+make OPT=-O3             # 使用 -O3 和 LTO
 make test                # 包管理器后端测试
 make locale              # 只编译 po/*.po 翻译
 make app                 # macOS 应用包

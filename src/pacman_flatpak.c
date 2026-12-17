@@ -236,6 +236,18 @@ static int flatpak_ensure_remote(const char *scope){
     return status==0;
 }
 
+static int flatpak_execute(const char *const *args);
+
+static int flatpak_sources(void){
+    const char *args[]={"flatpak","update","--appstream","--noninteractive",NULL};
+    return flatpak_execute(args);
+}
+
+static int flatpak_all(void){
+    const char *args[]={"flatpak","update","--noninteractive",NULL};
+    return flatpak_execute(args);
+}
+
 static int flatpak_action(package_t *pkg,const char *action){
     if(!pkg||!valid_part(pkg->meta_data)||!pkg->variant||strlen(pkg->variant)>=1024){
         return 0;
@@ -267,6 +279,10 @@ static int flatpak_action(package_t *pkg,const char *action){
         args[6]=remote;
         args[7]=ref;
     }
+    return flatpak_execute(args);
+}
+
+static int flatpak_execute(const char *const *args){
     SDL_Process *process=SDL_CreateProcess(args,false);
     if(!process){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("Failed to start Flatpak: %s"),SDL_GetError());
@@ -597,7 +613,7 @@ static layout_t *flatpak_details(package_t *pkg){
 
 static pacman_t flatpak={
     .create_description=flatpak_details,
-    .name="flatpak",.official=1,.update_only=1,.list_installed=flatpak_list,
+    .name="flatpak",.update=flatpak_sources,.update_all=flatpak_all,.official=1,.update_only=1,.list_installed=flatpak_list,
     .query_installed=flatpak_query,.search=flatpak_search,.check_updates=flatpak_updates,.install_package=flatpak_install,
     .update_package=flatpak_update,.uninstall_package=flatpak_remove
 };

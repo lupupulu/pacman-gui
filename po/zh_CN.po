@@ -257,3 +257,34 @@ msgstr "已安装文件"
 
 msgid "Show more files"
 msgstr "显示更多文件"
+
+msgid "Packages"
+msgstr "软件包"
+
+msgid "Update sources"
+msgstr "更新源"
+
+msgid "No package updates supported"
+msgstr "当前没有支持更新操作的包管理器"
+
+msgid "Please wait for the current operation to finish"
+msgstr "请等待当前操作完成"
+
+#, c-format
+msgid "Updating %s…"
+msgstr "正在更新 %s…"
+
+#, c-format
+msgid "Could not start update for %s"
+msgstr "无法启动 %s 更新"
+
+#, c-format
+msgid "%s update completed"
+msgstr "%s 更新完成"
+
+#, c-format
+msgid "%s update failed"
+msgstr "%s 更新失败"
+
+msgid "Update all"
+msgstr "更新所有软件包"

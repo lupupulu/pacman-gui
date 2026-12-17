@@ -1,12 +1,12 @@
 # ============================================================
 #  SDL3 项目模板 Makefile
-#    make        编译到 build/pacman-gui
+#    make        默认使用 -O2 和 LTO 编译到 build/pacman-gui
 #    make run    编译并运行
 #    make debug  带 ASan/UBSan 与调试信息编译
 #    make app    （macOS）生成 build/pacman-gui.app
 #    make compdb 生成 compile_commands.json（VS Code / clangd 用）
 #    make test  运行包管理器后端测试
-#    make OPT=-O3 LTO=1  开启链接时优化（也支持 -Os/-O2）
+#    make LTO=0  关闭链接时优化
 #    make clean  清理构建产物
 #    make font   重新生成 build/pacman_pixel_font.c
 # ============================================================
@@ -116,7 +116,7 @@ DEPS    := $(OBJS:.o=.d)
 BREW_PREFIX ?= $(shell brew --prefix 2>/dev/null || (test -d /opt/homebrew && echo /opt/homebrew || echo /usr/local))
 
 OPT      ?= -O2
-LTO      ?= 0
+LTO      ?= $(if $(filter debug,$(BUILD)),0,1)
 
 CFLAGS  += -std=c99 -Wall -Wextra -Wshadow $(OPT) -g -MMD -MP -I$(SRCDIR) -I$(SDLGUI_SRC)
 LDFLAGS +=
@@ -124,7 +124,7 @@ LDLIBS  +=
 
 ifeq ($(LTO),1)
   CFLAGS  += -flto
-  LDFLAGS += -flto
+  LDFLAGS += $(OPT) -flto
 endif
 
 # OPT/LTO/BUILD 改变时自动重建，避免把不同优化级别的 .o 混在一起。

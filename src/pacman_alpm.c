@@ -614,29 +614,60 @@ static int alpm_check_updates(void){
 }
 
 /* 安装与更新共用审核流程，绝不以 root 身份构建。 */
-static int alpm_run_aur_action(package_t *pkg,int action){
-    (void)action;
-    if(geteuid()==0||!pkg||!alpm_name_valid(pkg->name)){
+static int aur_run(const char *command,char *name){
+    if(geteuid()==0){
         return 0;
     }
     if(getenv("PACMAN_GUI_DRY_RUN")){
-        SDL_Log("AUR: review and build %s",pkg->name);
+        SDL_Log("AUR: %s %s",command,name?name:"");
         return 1;
     }
-    char *args[]={"/usr/bin/python3","-I","-c",package_helper,"install",pkg->name,NULL};
+    char *args[]={"/usr/bin/python3","-I","-c",package_helper,(char *)command,name,NULL};
     SDL_AtomicInt stop={0};
     int status=alpm_run_cancelable(args,NULL,&stop);
     return status==2?PACMAN_CANCELLED:status==0;
 }
 
+static int alpm_run_aur_action(package_t *pkg,int action){
+    (void)action;
+    if(!pkg||!alpm_name_valid(pkg->name)){
+        return 0;
+    }
+    return aur_run("install",pkg->name);
+}
+
+static int aur_update_all(void){
+    return aur_run("upgrade",NULL);
+}
+
+/* 已安装包和搜索仍由 alpm 统一提供，避免重复枚举。 */
+pacman_t *pacman_aur(void){
+    static pacman_t aur={.name="aur"};
+    const char *tools[]={"python3","git","makepkg","pacman","vercmp","zenity","pkexec"};
+    aur.update_all=NULL;
+    if(geteuid()!=0){
+        for(size_t i=0;i<SDL_arraysize(tools);i++){
+            char path[64];
+            snprintf(path,sizeof(path),"/usr/bin/%s",tools[i]);
+            if(access(path,X_OK)!=0){
+                return &aur;
+            }
+        }
+        aur.update_all=aur_update_all;
+    }
+    return &aur;
+}
+
 /* 非 AUR 官方仓库的包操作。需要 root，优先使用 pkexec 触发 polkit；
  * 没有图形认证代理时退回到无交互 sudo -n。 */
 static int alpm_run_package_action(package_t *pkg,int action){
-    if(pkg==NULL||!alpm_name_valid(pkg->name)){
-        return 0;
-    }
-    if(pkg->foreign&&action!=2){
-        return alpm_run_aur_action(pkg,action);
+    if(action<3){
+        if(pkg==NULL||!alpm_name_valid(pkg->name)){
+            return 0;
+        }
+        if(pkg->foreign&&action!=2){
+            return alpm_run_aur_action(pkg,action);
+        }
     }
 
     const char *pacman=alpm_find_tool("pacman");
@@ -658,8 +689,11 @@ static int alpm_run_package_action(package_t *pkg,int action){
         operation[operation_count++]="-S";
         operation[operation_count++]="--asexplicit";
         operation[operation_count++]="--noconfirm";
-    }else{
+    }else if(action==2){
         operation[operation_count++]="-R";
+        operation[operation_count++]="--noconfirm";
+    }else{
+        operation[operation_count++]=action==3?"-Sy":"-Syu";
         operation[operation_count++]="--noconfirm";
     }
 
@@ -686,8 +720,10 @@ static int alpm_run_package_action(package_t *pkg,int action){
     for(size_t i=0;i<operation_count&&used+3<sizeof(argv)/sizeof(argv[0]);i++){
         argv[used++]=(char *)operation[i];
     }
-    argv[used++]="--";
-    argv[used++]=(char *)pkg->name;
+    if(pkg){
+        argv[used++]="--";
+        argv[used++]=(char *)pkg->name;
+    }
     argv[used]=NULL;
 
     if(getenv("PACMAN_GUI_DRY_RUN")!=NULL){
@@ -714,9 +750,17 @@ static int alpm_run_package_action(package_t *pkg,int action){
     int ok=status==0;
     if(!ok){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "alpm: operation on %s failed (%d)",pkg->name,status);
+                     "alpm: operation on %s failed (%d)",pkg?pkg->name:operation[0],status);
     }
     return ok;
+}
+
+static int alpm_update_sources(void){
+    return alpm_run_package_action(NULL,3);
+}
+
+static int alpm_update_all(void){
+    return alpm_run_package_action(NULL,4);
 }
 
 static int alpm_install_package(package_t *pkg){
@@ -906,6 +950,10 @@ static int alpm_init(void){
     }
     if(!alpm_open()){
         return 0;
+    }
+    if(alpm_find_tool("pacman")){
+        alpm_self()->update=alpm_update_sources;
+        alpm_self()->update_all=alpm_update_all;
     }
     alpm_self()->foreign_manageable=1;
     return 1;

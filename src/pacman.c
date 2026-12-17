@@ -40,7 +40,9 @@
 #include "pacman_linux.h"
 #endif
 
-#if defined(__ANDROID__)||defined(_WIN32)
+#ifdef _WIN32
+void pacman_register_windows(void);
+#elif defined(__ANDROID__)
 pacman_t *pacman_native(void);
 #endif
 
@@ -358,12 +360,15 @@ static void register_default_backends(void){
         return;
     }
     defaults_registered=1;
-#if defined(__ANDROID__)||defined(_WIN32)
+#ifdef _WIN32
+    pacman_register_windows();
+#elif defined(__ANDROID__)
     pacman_register(pacman_native());
 #endif
 #ifdef HAVE_LIBALPM
     if(pacman_alpm_available()){
         pacman_register(pacman_alpm());
+        pacman_register(pacman_aur());
     }
 #endif
 #ifdef HAVE_HOMEBREW
@@ -530,6 +535,7 @@ typedef struct {
     pacman_t *backend;
     pacman_action_t action;
     int result;
+    int (*maintenance)(void);
 }action_job_t;
 
 static action_job_t action_job;
@@ -542,7 +548,9 @@ static void *pacman_action_thread(void *data){
     int result=0;
 
     if(job->backend!=NULL){
-        if(job->action==PACMAN_ACTION_INSTALL&&job->backend->install_package!=NULL){
+        if(job->maintenance){
+            result=job->maintenance();
+        }else if(job->action==PACMAN_ACTION_INSTALL&&job->backend->install_package!=NULL){
             result=job->backend->install_package(&job->pkg);
         }else if(job->action==PACMAN_ACTION_UPDATE&&job->backend->update_package!=NULL){
             result=job->backend->update_package(&job->pkg);
@@ -573,6 +581,33 @@ static void pacman_action_wait(void){
 
 int pacman_action_busy(void){
     return action_running;
+}
+
+static int action_launch(void){
+    SDL_SetAtomicInt(&action_done,0);
+    action_running=1;
+    if(pthread_create(&action_thread,NULL,pacman_action_thread,&action_job)!=0){
+        action_running=0;
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "Failed to create package action thread");
+        return 0;
+    }
+    return 1;
+}
+
+int pacman_maintenance_start(pacman_t *backend,int all){
+    if(!backend||action_running||!pacman_installed_ready()){
+        return 0;
+    }
+    int (*run)(void)=all?backend->update_all:backend->update;
+    if(!run){
+        return 0;
+    }
+    memset(&action_job,0,sizeof(action_job));
+    action_job.backend=backend;
+    action_job.maintenance=run;
+    snprintf(action_job.name,sizeof(action_job.name),"%s",backend->name);
+    return action_launch();
 }
 
 int pacman_action_start(package_t *pkg,pacman_action_t action){
@@ -635,15 +670,7 @@ int pacman_action_start(package_t *pkg,pacman_action_t action){
     action_job.backend=backend;
     action_job.action=action;
 
-    SDL_SetAtomicInt(&action_done,0);
-    action_running=1;
-    if(pthread_create(&action_thread,NULL,pacman_action_thread,&action_job)!=0){
-        action_running=0;
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "Failed to create package action thread");
-        return 0;
-    }
-    return 1;
+    return action_launch();
 }
 
 int pacman_action_poll(void){
@@ -654,9 +681,12 @@ int pacman_action_poll(void){
     action_running=0;
     if(action_job.result==PACMAN_CANCELLED){
         sdlgui_message_fmt(_("Operation cancelled"));
-        return 0;
+        /* 批量更新取消时，前面通过审核的包可能已安装。 */
+        return action_job.maintenance!=NULL;
     }else if(action_job.result==PACMAN_DEFERRED){
         sdlgui_message_fmt(_("Continue in the system installer"));
+    }else if(action_job.maintenance){
+        sdlgui_message_fmt(action_job.result?_("%s update completed"):_("%s update failed"),action_job.name);
     }else if(action_job.action==PACMAN_ACTION_INSTALL){
         if(action_job.result){
             sdlgui_message_fmt(_("Installed %s successfully"),action_job.name);
@@ -994,7 +1024,6 @@ void pacman_search_all(const char *keyword){
 #define PACKAGE_MARGIN 16.0f
 #define PACKAGE_BUTTON_GAP 8.0f
 #define PACKAGE_PRIMARY_WIDTH 120.0f
-#define PACKAGE_DELETE_WIDTH PACKAGE_PRIMARY_WIDTH
 #define PACKAGE_SOURCE_WIDTH 150.0f
 
 typedef struct {
@@ -1008,7 +1037,7 @@ typedef struct {
     layout_label_t *license;
 
     widget_button_t *primary;
-    widget_button_t *remove;
+    widget_button_t *secondary;
 
     char primary_text[160];   /* 按钮原始文字，确认后恢复/拼接用 */
     char remove_text[64];
@@ -1127,8 +1156,7 @@ static void package_update(void *p){
         return;
     }
 
-    package_t *package=card->package;
-    int installed=package!=NULL&&package->stat!=PKG_STAT_NULL;
+    int paired=card->primary!=NULL&&card->secondary!=NULL;
     float info_width=width-PACKAGE_MARGIN*2.0f-PACKAGE_PRIMARY_WIDTH-PACKAGE_MARGIN;
     if(info_width<40.0f){
         info_width=40.0f;
@@ -1136,18 +1164,21 @@ static void package_update(void *p){
 
     float left=card->rect.l.x+PACKAGE_MARGIN;
     float top=card->rect.l.y;
-    int wide=info_width>PACKAGE_SOURCE_WIDTH+160.0f;
+    int wide=card->source!=NULL&&info_width>PACKAGE_SOURCE_WIDTH+160.0f;
     float name_width=wide?info_width-PACKAGE_SOURCE_WIDTH-PACKAGE_MARGIN:info_width;
     float details_y=top+(wide?32.0f:54.0f);
     /* 窄窗口把来源移到独立的一行，不和长包名挤在一起。 */
-    package_set_box(&card->name->l,left,top+8.0f,name_width,22.0f);
+    float name_y=card->version?top+8.0f:top+(height-22.0f)/2.0f;
+    package_set_box(&card->name->l,left,name_y,name_width,22.0f);
     if(card->source!=NULL){
         float source_width=wide?PACKAGE_SOURCE_WIDTH:info_width;
         card->source->text.align_pos=wide?ALIGN_POS_RIGHT:ALIGN_POS_TOP_LEFT;
         package_set_box(&card->source->l,wide?left+info_width-source_width:left,
             top+(wide?8.0f:32.0f),source_width,20.0f);
     }
-    package_set_box(&card->version->l,left,details_y,info_width,20.0f);
+    if(card->version){
+        package_set_box(&card->version->l,left,details_y,info_width,20.0f);
+    }
     if(card->people!=NULL){
         package_set_box(&card->people->l,left,details_y+22.0f,info_width,20.0f);
         if(card->license!=NULL){
@@ -1158,26 +1189,14 @@ static void package_update(void *p){
     }
 
     float button_height=theme_get_size("button.height");
-    float primary_x=card->rect.l.x+width-PACKAGE_MARGIN-PACKAGE_PRIMARY_WIDTH;
-    if(card->primary!=NULL){
-        float button_y=card->rect.l.y+(height-button_height)/2.0f;
-        if(installed){
-            float total=button_height*2.0f+PACKAGE_BUTTON_GAP;
-            button_y=card->rect.l.y+(height-total)/2.0f;
-        }
-        package_set_box(&card->primary->l,primary_x,button_y,
-            PACKAGE_PRIMARY_WIDTH,button_height);
+    float button_x=card->rect.l.x+width-PACKAGE_MARGIN-PACKAGE_PRIMARY_WIDTH;
+    float step=paired?button_height+PACKAGE_BUTTON_GAP:0.0f;
+    float button_y=top+(height-button_height-step)/2.0f;
+    if(card->primary){
+        package_set_box(&card->primary->l,button_x,button_y,PACKAGE_PRIMARY_WIDTH,button_height);
     }
-
-    if(card->remove!=NULL){
-        float remove_x=card->rect.l.x+width-PACKAGE_MARGIN-PACKAGE_DELETE_WIDTH;
-        float remove_y=card->rect.l.y+(height-button_height)/2.0f;
-        if(installed){
-            float total=button_height*2.0f+PACKAGE_BUTTON_GAP;
-            remove_y=card->rect.l.y+(height-total)/2.0f+button_height+PACKAGE_BUTTON_GAP;
-        }
-        package_set_box(&card->remove->l,remove_x,remove_y,
-            PACKAGE_DELETE_WIDTH,button_height);
+    if(card->secondary){
+        package_set_box(&card->secondary->l,button_x,button_y+step,PACKAGE_PRIMARY_WIDTH,button_height);
     }
 }
 
@@ -1262,7 +1281,7 @@ static void package_remove_click(int status,void *data){
     }
 
     if(card->package->need_warning&&!card->remove_warned){
-        if(package_button_warn(card->remove,card->remove_text)){
+        if(package_button_warn(card->secondary,card->remove_text)){
             card->remove_warned=1;
         }
         return;
@@ -1274,7 +1293,7 @@ static void package_remove_click(int status,void *data){
                     card->package->name!=NULL?card->package->name:"-");
         if(card->remove_warned){
             card->remove_warned=0;
-            package_restore_button(card->remove,card->remove_text);
+            package_restore_button(card->secondary,card->remove_text);
         }
     }
 }
@@ -1364,11 +1383,7 @@ static int package_event(void *p,layout_event_t ev,...){
     }
 }
 
-layout_rect_t *layout_package_create(package_t *package){
-    if(package==NULL){
-        return NULL;
-    }
-
+static layout_package_t *package_card_create(const char *name){
     layout_package_t *card=layout_create(
         sizeof(*card),
         NULL,
@@ -1381,17 +1396,64 @@ layout_rect_t *layout_package_create(package_t *package){
         return NULL;
     }
 
-    card->package=package;
     card->rect.color=theme_get_color("color.1");
 
     TTF_Font *subtitle=theme_obtain_font(theme_get_font(TEXT_SUBTITLE),theme_get_text_size(TEXT_SUBTITLE));
-    TTF_Font *context=theme_obtain_font(theme_get_font(TEXT_CONTEXT),theme_get_text_size(TEXT_CONTEXT));
-    if(subtitle==NULL||context==NULL){
+    if(subtitle){
+        card->name=package_label((layout_t *)card,subtitle,name,theme_get_text_color(TEXT_TITLE));
+    }
+    if(!card->name){
         layout_delete((layout_t *)card);
         return NULL;
     }
 
-    const char *name=package->name!=NULL?package->name:"-";
+    return card;
+}
+
+layout_rect_t *layout_manager_create(pacman_t *backend,const char *name,
+    button_callback_func sources,button_callback_func upgrade){
+    if(!backend||(!backend->update&&!backend->update_all)){
+        return NULL;
+    }
+    layout_package_t *card=package_card_create(name);
+    if(!card){
+        return NULL;
+    }
+    if(backend->update){
+        card->primary=widget_button_create(
+            card,PACKAGE_PRIMARY_WIDTH,ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
+            _("Update sources"),sources,backend
+        );
+    }
+    if(backend->update_all){
+        card->secondary=widget_button_create(
+            card,PACKAGE_PRIMARY_WIDTH,ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
+            _("Update all"),upgrade,backend
+        );
+    }
+    if((backend->update&&!card->primary)||(backend->update_all&&!card->secondary)){
+        layout_delete((layout_t *)card);
+        return NULL;
+    }
+    package_update(card);
+    return &card->rect;
+}
+
+layout_rect_t *layout_package_create(package_t *package){
+    if(package==NULL){
+        return NULL;
+    }
+
+    layout_package_t *card=package_card_create(package->name?package->name:"-");
+    if(!card){
+        return NULL;
+    }
+    card->package=package;
+    TTF_Font *context=theme_obtain_font(theme_get_font(TEXT_CONTEXT),theme_get_text_size(TEXT_CONTEXT));
+    if(!context){
+        layout_delete((layout_t *)card);
+        return NULL;
+    }
     const char *version=package->version!=NULL?package->version:"-";
     const char *submitter=package->submitter;
     char **licenses=package->licenses;
@@ -1413,7 +1475,6 @@ layout_rect_t *layout_package_create(package_t *package){
             maintainer_used+=(size_t)written;
         }
     }
-    card->name=package_label((layout_t *)card,subtitle,name,theme_get_text_color(TEXT_TITLE));
 
     char source_text[256];
     snprintf(source_text,sizeof(source_text),_("Source: %s"),
@@ -1490,7 +1551,7 @@ layout_rect_t *layout_package_create(package_t *package){
             theme_get_text_color(TEXT_CONTEXT));
     }
 
-    if(card->name==NULL||card->version==NULL||card->source==NULL||
+    if(card->version==NULL||card->source==NULL||
        (has_license&&card->license==NULL)){
         layout_delete((layout_t *)card);
         return NULL;
@@ -1523,23 +1584,23 @@ layout_rect_t *layout_package_create(package_t *package){
         }
 
         if(package->stat!=PKG_STAT_NULL){
-            card->remove=widget_button_create(
+            card->secondary=widget_button_create(
                 card,
-                PACKAGE_DELETE_WIDTH,
+                PACKAGE_PRIMARY_WIDTH,
                 ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
                 card->remove_text,
                 package_remove_click,
                 card
             );
-            if(card->remove!=NULL){
-                card->remove->l.align_pos=ALIGN_POS_FREE;
-                card->remove->l.align_size=ALIGN_SIZE_FIXED;
+            if(card->secondary!=NULL){
+                card->secondary->l.align_pos=ALIGN_POS_FREE;
+                card->secondary->l.align_size=ALIGN_SIZE_FIXED;
             }
         }
     }
 
     if(package->from&&package->from->create_description){
-        float reserve=card->primary||card->remove?PACKAGE_PRIMARY_WIDTH+PACKAGE_MARGIN:0;
+        float reserve=card->primary||card->secondary?PACKAGE_PRIMARY_WIDTH+PACKAGE_MARGIN:0;
         bbox_rrect_t *area=bbox_create_rrect(ALIGN_POS_CENTER,ALIGN_SIZE_FILL,1,1,0);
         layout_button_t *open=layout_button_create(
             card,1,1,ALIGN_POS_TOP_LEFT,ALIGN_SIZE_OFFSET(-reserve,0),

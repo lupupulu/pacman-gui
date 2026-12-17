@@ -4,12 +4,14 @@
 #include "pacman.h"
 #include "sdlgui_i18n.h"
 
-static pacman_t winget;
+static pacman_t winget,msys2;
+static char msys_exe[4096];
 
 static char winget_exe[4096]="winget.exe";
 
 #ifdef _WIN32
 #include <windows.h>
+static pacman_t registry;
 
 static char *registry_string(HKEY key,const wchar_t *field){
     wchar_t value[1024];
@@ -24,7 +26,7 @@ static char *registry_string(HKEY key,const wchar_t *field){
     return strdup(text);
 }
 
-/* 老版 Windows 10 未必有 WinGet。只读取卸载项，绝不直接执行注册表命令。 */
+/* 独立枚举卸载项，不执行注册表中的命令。 */
 static void registry_list(HKEY hive,REGSAM view,const char *scope){
     HKEY entries;
     if(RegOpenKeyExW(hive,L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall",0,
@@ -48,7 +50,7 @@ static void registry_list(HKEY hive,REGSAM view,const char *scope){
             char *version=registry_string(item,L"DisplayVersion");
             char id[1024];
             if(WideCharToMultiByte(CP_UTF8,0,key,-1,id,sizeof(id),NULL,NULL)){
-                package_t pkg={.from=&winget,.name=name,.version=version?version:strdup("-"),
+                package_t pkg={.from=&registry,.name=name,.version=version?version:strdup("-"),
                     .meta_data=strdup(id),.owns_meta_data=1,.variant=strdup(scope),
                     .stat=PKG_STAT_INSTALLED,.size=(unsigned long)-1};
                 pkg_add(&pkg);
@@ -74,7 +76,7 @@ static int windows_settings(package_t *pkg){
 }
 
 static void windows_search(const char *keyword){
-    package_t pkg={.from=&winget,.name=strdup(keyword),.version=strdup("Microsoft Store"),
+    package_t pkg={.from=&registry,.name=strdup(keyword),.version=strdup("Microsoft Store"),
         .stat=PKG_STAT_NULL,.size=(unsigned long)-1};
     pkg_available_add(&pkg);
 }
@@ -92,27 +94,6 @@ static int windows_store(package_t *pkg){
     return SDL_OpenURL(url)?PACMAN_DEFERRED:0;
 }
 #endif
-
-static int winget_init(void){
-#ifdef _WIN32
-    /* 从用户的应用执行别名启动，避免在当前工作目录中查找同名程序。 */
-    const char *root=SDL_getenv("LOCALAPPDATA");
-    if(!root||SDL_snprintf(winget_exe,sizeof(winget_exe),"%s\\Microsoft\\WindowsApps\\winget.exe",root)>=(int)sizeof(winget_exe)){
-        return 0;
-    }
-    wchar_t alias[4096];
-    if(!MultiByteToWideChar(CP_UTF8,0,winget_exe,-1,alias,SDL_arraysize(alias))||
-        GetFileAttributesW(alias)==INVALID_FILE_ATTRIBUTES){
-        winget.name="Windows";
-        winget.list_installed=windows_list;
-        winget.search=windows_search;
-        winget.install_package=windows_store;
-        winget.update_package=windows_store;
-        winget.uninstall_package=windows_settings;
-    }
-#endif
-    return 1;
-}
 
 /* WinGet 的标题随语言改变。从表头推断列宽，拒绝被省略的 ID。 */
 static int cell_width(Uint32 c){
@@ -205,12 +186,28 @@ static void winget_list(void){
     winget_query(NULL);
 }
 
+static int windows_execute(const char *const *args);
+
+static int winget_sources(void){
+    const char *args[]={winget_exe,"source","update","--disable-interactivity",NULL};
+    return windows_execute(args);
+}
+
+static int winget_all(void){
+    const char *args[]={winget_exe,"upgrade","--all","--disable-interactivity",NULL};
+    return winget_sources()&&windows_execute(args);
+}
+
 static int winget_action(package_t *pkg,const char *operation){
     if(!winget_id(pkg->meta_data)){
         return 0;
     }
     const char *args[]={winget_exe,operation,"--id",pkg->meta_data,"--exact",
         "--source","winget","--disable-interactivity","--interactive",NULL};
+    return windows_execute(args);
+}
+
+static int windows_execute(const char *const *args){
     SDL_Process *process=SDL_CreateProcess(args,false);
     if(!process){
         return 0;
@@ -234,12 +231,101 @@ static int winget_remove(package_t *pkg){
 }
 
 static pacman_t winget={
-    .name="WinGet",.init=winget_init,.official=1,.update_only=1,.list_installed=winget_list,
+    .name="WinGet",.update=winget_sources,.update_all=winget_all,.official=1,.update_only=1,.list_installed=winget_list,
     .search=winget_query,.install_package=winget_install,.update_package=winget_update,
     .uninstall_package=winget_remove
 };
 
-pacman_t *pacman_native(void){
-    return &winget;
+static void msys_list(void){
+    const char *args[]={msys_exe,"-Q",NULL};
+    SDL_AtomicInt stop={0};
+    char *text=pacman_read_command(args,&stop);
+    if(!text){
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,_("MSYS2 query failed: %s"),SDL_GetError());
+        return;
+    }
+    char *save=NULL;
+    for(char *line=SDL_strtok_r(text,"\r\n",&save);line;line=SDL_strtok_r(NULL,"\r\n",&save)){
+        char *version=strchr(line,' ');
+        if(!version||version==line||!version[1]){
+            continue;
+        }
+        *version++=0;
+        package_t pkg={
+            .from=&msys2,.name=strdup(line),.version=strdup(version),
+            .stat=PKG_STAT_INSTALLED,.size=(unsigned long)-1
+        };
+        pkg_add(&pkg);
+    }
+    free(text);
+}
+
+static int msys_sources(void){
+    const char *args[]={msys_exe,"-Sy","--noconfirm",NULL};
+    return windows_execute(args);
+}
+
+static int msys_all(void){
+    const char *args[]={msys_exe,"-Syu","--noconfirm",NULL};
+    return windows_execute(args);
+}
+
+static pacman_t msys2={
+    .name="MSYS2",.list_installed=msys_list,.update=msys_sources,.update_all=msys_all
+};
+
+#ifdef _WIN32
+static pacman_t registry={
+    .name="Windows",.list_installed=windows_list
+};
+#endif
+
+/* 仅使用明确的安装路径，避免从当前目录启动同名程序。 */
+static int windows_tool(char *path,size_t size,const char *root,const char *suffix){
+    if(!root||!*root){
+        return 0;
+    }
+#ifdef _WIN32
+    if(!SDL_isalpha(root[0])||root[1]!=':'||(root[2]!='\\'&&root[2]!='/')){
+        return 0;
+    }
+#endif
+    int n=SDL_snprintf(path,size,"%s%s",root,suffix);
+#ifdef _WIN32
+    /* 应用执行别名是重解析点，无需打开对应的可执行文件。 */
+    wchar_t wide[4096];
+    if(n<=0||(size_t)n>=size||!MultiByteToWideChar(CP_UTF8,0,path,-1,wide,SDL_arraysize(wide))){
+        return 0;
+    }
+    DWORD flags=GetFileAttributesW(wide);
+    return flags!=INVALID_FILE_ATTRIBUTES&&!(flags&FILE_ATTRIBUTE_DIRECTORY);
+#else
+    SDL_PathInfo info;
+    return n>0&&(size_t)n<size&&SDL_GetPathInfo(path,&info)&&info.type==SDL_PATHTYPE_FILE;
+#endif
+}
+
+void pacman_register_windows(void){
+#ifdef _WIN32
+    pacman_register(&registry);
+    if(windows_tool(winget_exe,sizeof(winget_exe),SDL_getenv("LOCALAPPDATA"),
+        "\\Microsoft\\WindowsApps\\winget.exe")){
+        pacman_register(&winget);
+    }else{
+        registry.official=1;
+        registry.update_only=1;
+        registry.search=windows_search;
+        registry.install_package=windows_store;
+        registry.update_package=windows_store;
+        registry.uninstall_package=windows_settings;
+    }
+#else
+    pacman_register(&winget);
+#endif
+    const char *root=SDL_getenv("MSYS2_ROOT");
+    if(windows_tool(msys_exe,sizeof(msys_exe),root&&*root?root:"C:/msys64","/usr/bin/pacman.exe")||
+        windows_tool(msys_exe,sizeof(msys_exe),SDL_getenv("MSYS2_PATH"),"/usr/bin/pacman.exe")){
+        pacman_register(&msys2);
+    }
 }
 #endif

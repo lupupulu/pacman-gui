@@ -3,7 +3,7 @@
 #include <string.h>
 #include "pacman.h"
 
-pacman_t *pacman_native(void);
+void pacman_register_windows(void);
 
 static void check_readonly(const char *backend,const char *name){
     pacman_t *from=pacman_backend_find((char *)backend);
@@ -56,7 +56,26 @@ int main(void){
     app.variant="user/flathub/x86_64/stable";
     run_action(&app,PACMAN_ACTION_INSTALL);
 
-    pacman_t *winget=pacman_native();
+    pacman_register_windows();
+    pacman_t *winget=pacman_backend_find("WinGet");
+    pacman_t *msys=pacman_backend_find("MSYS2");
+    assert(winget&&msys);
+    msys->list_installed();
+    package_t *tool=pacman_installed_find(msys,"bash");
+    assert(tool&&!strcmp(tool->version,"5.2-1"));
+    assert(!pacman_maintenance_start(pacman_backend_find("wine"),1));
+    pacman_t *managers[]={flatpak,msys,winget};
+    for(size_t i=0;i<SDL_arraysize(managers);i++){
+        for(int all=0;all<=1;all++){
+            assert(pacman_maintenance_start(managers[i],all));
+            assert(!pacman_maintenance_start(managers[i],all));
+            Uint64 start=SDL_GetTicks();
+            while(!pacman_action_poll()){
+                assert(SDL_GetTicks()-start<5000);
+                SDL_Delay(1);
+            }
+        }
+    }
     winget->list_installed();
     package_t *win=pacman_installed_find(winget,"示例 App");
     assert(win&&strcmp(win->meta_data,"Demo.App")==0);

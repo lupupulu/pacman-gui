@@ -1058,7 +1058,7 @@ static int package_filters_fade_event(void *p,layout_event_t ev,...){
 static package_filters_t *package_filters_create(widget_sidebar_t *sidebar){
     TTF_Font *font=theme_obtain_font(theme_get_font(TEXT_CONTEXT),theme_get_text_size(TEXT_CONTEXT));
     size_t backends=pacman_backend_count();
-    const char **sources=calloc(backends+2,sizeof(*sources));
+    const char **sources=calloc(backends+1,sizeof(*sources));
     if(sources==NULL||font==NULL){
         free(sources);
         return NULL;
@@ -1067,12 +1067,7 @@ static package_filters_t *package_filters_create(widget_sidebar_t *sidebar){
     sources[count++]=_("All sources");
     for(size_t i=0;i<backends;i++){
         const char *name=pacman_backend_at(i)->name;
-        if(strcmp(name,"alpm")==0){
-            sources[count++]="pacman";
-            sources[count++]="aur";
-        }else{
-            sources[count++]=name;
-        }
+        sources[count++]=strcmp(name,"alpm")==0?"pacman":name;
     }
 
     package_filters_t *panel=layout_create(sizeof(*panel),&sidebar->l,132.0f,1.0f,
@@ -1177,11 +1172,109 @@ static int settings_page_event(void *p,layout_event_t ev,...){
     }
 }
 
+typedef struct {
+    layout_rect_t rect;
+    layout_list_t *list;
+    widget_slider_t *slider;
+}maintenance_page_t;
+
+static const char *manager_name(pacman_t *backend){
+    if(!strcmp(backend->name,"aur")){
+        return "AUR";
+    }
+    return strcmp(backend->name,"alpm")==0?"pacman":backend->name;
+}
+
+static void maintenance_run(pacman_t *backend,int all){
+    if(!pacman_installed_ready()||pacman_action_busy()){
+        sdlgui_message_fmt(_("Please wait for the current operation to finish"));
+        return;
+    }
+    const char *name=manager_name(backend);
+    if(pacman_maintenance_start(backend,all)){
+        sdlgui_message_fmt(_("Updating %s…"),name);
+    }else{
+        sdlgui_message_fmt(_("Could not start update for %s"),name);
+    }
+}
+
+static void sources_click(int status,void *data){
+    if(status==BUTTON_STATUS_TRIGGER){
+        maintenance_run(data,0);
+    }
+}
+
+static void upgrade_click(int status,void *data){
+    if(status==BUTTON_STATUS_TRIGGER){
+        maintenance_run(data,1);
+    }
+}
+
+static int maintenance_event(void *p,layout_event_t ev,...){
+    maintenance_page_t *page=p;
+    if(ev==LAYOUT_EV_UPDATE){
+        layout_update(p);
+        page_update_view(&page->rect,NULL,page->list,page->slider);
+        if(page->slider){
+            page->slider->all_height=layout_list_get_content_height(page->list);
+            widget_slider_set(page->slider,layout_list_get_slide(page->list));
+        }
+        return 0;
+    }
+    return settings_page_event(p,ev);
+}
+
+static layout_t *maintenance_create(void){
+    maintenance_page_t *page=layout_create(sizeof(*page),NULL,0,0,
+        maintenance_event,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
+    if(!page){
+        return NULL;
+    }
+    page->list=package_list_create(&page->rect.l);
+    if(!page->list||!page_label(&page->rect.l,_("Packages"),14,TEXT_TITLE)){
+        goto fail;
+    }
+    page_apply_header(page->list);
+    int count=0;
+    for(size_t i=0;i<pacman_backend_count();i++){
+        pacman_t *backend=pacman_backend_at(i);
+        if(!backend->update&&!backend->update_all){
+            continue;
+        }
+        layout_rect_t *card=layout_manager_create(backend,manager_name(backend),sources_click,upgrade_click);
+        if(!card){
+            goto fail;
+        }
+        if(!layout_list_add(page->list,&card->l)){
+            layout_delete(&card->l);
+            goto fail;
+        }
+        count++;
+    }
+    page->slider=widget_slider_create(
+        &page->rect.l,ALIGN_POS_RIGHT,ALIGN_SIZE_FILL_HEIGHT,
+        ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
+        layout_list_get_content_height(page->list),0,
+        installed_page_slide,page->list
+    );
+    if(!page->slider){
+        goto fail;
+    }
+    if(!count){
+        page_label(&page->rect.l,_("No package updates supported"),72,TEXT_CONTEXT);
+    }
+    return &page->rect.l;
+fail:
+    layout_delete(&page->rect.l);
+    return NULL;
+}
+
 int init_ui(void){
     layout_root_update();
     const widget_sidebar_item_t navigation[]={
         {.text=_("Explore"),.icon="package"},
         {.text=_("Installed"),.icon="installed"},
+        {.text=_("Packages"),.icon="update"},
         {.text=_("Settings"),.icon="settings"}
     };
     size_t count=sizeof(navigation)/sizeof(navigation[0]);
@@ -1199,10 +1292,11 @@ int init_ui(void){
     layout_t *pages[]={
         (layout_t *)packages_page,
         (layout_t *)installed_page,
+        maintenance_create(),
         (layout_t *)settings_page
     };
     widget_tabs_t *tabs=sidebar->tabs;
-    if(packages_page==NULL||installed_page==NULL||settings_page==NULL){
+    if(packages_page==NULL||installed_page==NULL||!pages[2]||settings_page==NULL){
         goto fail;
     }
 
