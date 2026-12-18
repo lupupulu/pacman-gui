@@ -12,17 +12,25 @@ sh tools/build_android.sh arm64-v8a
 ```
 
 需要 `ANDROID_SDK_ROOT`/`ANDROID_HOME`（含 ndk、build-tools、platforms），可用
-`ANDROID_NDK_HOME` 单独指定 NDK。首次构建会下载 SDL3、SDL3_ttf、SDL3_image 的
-Android 预编译包到 `build/android-deps/`。
+`ANDROID_NDK_HOME` 单独指定 NDK；启动图标由 `rsvg-convert`（librsvg）从
+`assets/icon.svg` 渲染，翻译表需要 `msgfmt`（gettext）。首次构建会下载 SDL3、
+SDL3_ttf、SDL3_image 的 Android 预编译包到 `build/android-deps/`。
 
-需要 `patch` 命令。Android 构建把 SDLGUI 的事件与布局源码复制到对象目录后应用
-`patches/sdlgui-android-touch.patch`，使首次点按和同帧短按生效，并在列表滑动时取消按钮按压。
-这个补丁不修改依赖仓库，也不参与桌面构建。
+需要 `patch` 命令。Android 构建把 SDLGUI 的打包函数复制到 `build/android/` 后应用
+`patches/sdlgui-android-package.patch`，使 APK 能声明并打包启动图标，并让清单显示系统状态栏；同时把 SDLGUI 的
+事件与布局源码复制到对象目录后应用 `patches/sdlgui-android-touch.patch`，使首次点按和
+同帧短按生效，并在列表滑动时取消按钮按压。这些补丁不修改依赖仓库，也不参与桌面构建。
 
 脚本会先同步 `src/sdlgui/` 的 `v0.0.3` 依赖，再编译 `src/*.c`（不含 alpm/Homebrew 后端）、
 SDLGUI 源码、CDS、嵌入字体和图标，最后生成 `build/android/pacman-gui-<abi>.apk`。
 APK 里的 assets 由 `gen_android_assets.py` 生成清单，`src/main.c` 启动时调用
 `sdlgui_prepare_assets()` 解压到内部存储后设置 `SDLGUI_THEME_PATH`。
+
+## `gen_android_locales.py`
+
+把 `po/*.po` 经 `msgfmt` 编译出的 `.mo` 转成内嵌 C 查表，供 Android 运行时按系统语言选择翻译。
+`packaging/android/pacman_i18n.c` 提供最小的 gettext 兼容接口；APK 的清单与打包由 SDLGUI 的
+Android 公共脚本经 `patches/sdlgui-android-package.patch` 后生成。
 
 ## `gen_android_assets.py`
 

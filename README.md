@@ -89,7 +89,7 @@ make PREFIX="$HOME/.local" install
 - **Linux**　主要开发环境为 Arch Linux。运行时检测可用的后端。启用 Homebrew 的构建会检查 `HOMEBREW_PREFIX`、常见安装目录和 `PATH`，包括 `/home/linuxbrew/.linuxbrew`。
 - **macOS**　运行 `brew install git sdl3 sdl3_ttf sdl3_image pkgconf python gettext librsvg` 后执行 `make app`，生成 `build/pacman-gui.app`。
 - **Windows x64**　在 Linux 上使用 MinGW-w64 执行 `bash tools/build-windows.sh`，保留整个 `windows/app/` 目录。WinGet 需要启用应用执行别名。MSYS2 默认检测 `C:\msys64`，自定义安装位置可设置 `MSYS2_ROOT`。本机构建见 [Windows 构建说明](tools/win32/README.md)。
-- **Android（实验性）**　安装 JDK、Android SDK 和 NDK 后，执行 `make android` 生成 x86_64 模拟器版本，或执行 `make android ABI=arm64-v8a` 生成 ARM64 版本。APK 位于 `build/android/`。详见[打包工具说明](tools/README.md)。
+- **Android（实验性）**　安装 JDK、Android SDK、NDK、`rsvg-convert`（librsvg）和 `msgfmt`（gettext）后，执行 `make android` 生成 x86_64 模拟器版本，或执行 `make android ABI=arm64-v8a` 生成 ARM64 版本。APK 位于 `build/android/`。详见[打包工具说明](tools/README.md)。
 
 ## 主题与翻译
 

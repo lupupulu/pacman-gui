@@ -37,6 +37,7 @@
 #ifdef SDL_PLATFORM_ANDROID
 /* build/android/pacman_assets.c 由 tools/gen_android_assets.py 生成 */
 extern const char *const pacman_android_assets[];
+#include "pacman_i18n.h"
 #endif
 
 #define TRUE 1
@@ -95,6 +96,9 @@ int main(int argc,char *argv[]){
 
     sdlgui_init(WINDOW_TITLE,WINDOW_W,WINDOW_H,icon_path,NULL);
     SDL_free(icon_owned);
+#ifdef SDL_PLATFORM_ANDROID
+    pacman_i18n_init();
+#endif
 
     if(backends_initialized<=0){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("No package backend initialized"));
@@ -102,11 +106,6 @@ int main(int argc,char *argv[]){
 
     /* 窗口可以缩小到手机竖屏宽度，方便在窄窗口里检查紧凑侧栏布局 */
     sdlgui_set_min_window_size(WINDOW_MIN_W,WINDOW_MIN_H);
-
-#ifdef SDL_PLATFORM_ANDROID
-    /* 手机上没有可拖动的标题栏，全屏沉浸式显示，系统栏不会压住界面 */
-    SDL_SetWindowFullscreen(sdlgui_get_window(),true);
-#endif
 
     if(!init_ui()){
         sdlgui_quit();

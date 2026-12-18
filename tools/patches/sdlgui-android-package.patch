@@ -1,0 +1,61 @@
+--- a/common.sh
++++ b/common.sh
+@@ -143,6 +143,11 @@
+     package=$2
+     label=$3
+     orientation=${4:-}
++    icon=${5:-}
++    icon_line=
++    if [ -n "$icon" ]; then
++        icon_line="        android:icon=\"$icon\""
++    fi
+     {
+         cat <<EOF
+ <?xml version="1.0" encoding="utf-8"?>
+@@ -155,11 +160,12 @@
+     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+     <application
+         android:label="$label"
++$icon_line
+         android:allowBackup="false"
+         android:debuggable="true"
+         android:enableOnBackInvokedCallback="false"
+         android:hardwareAccelerated="true"
+-        android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
++        android:theme="@style/AppTheme">
+         <activity
+             android:name="org.libsdl.app.SDLActivity"
+             android:label="$label"
+@@ -193,6 +199,7 @@
+     assets_dir=$5
+     libmain=$6
+     abi=$7
++    res_dir=${8:-}
+ 
+     build=$(dirname "$out")/apk-$name
+     rm -rf "$build"
+@@ -203,14 +210,23 @@
+     cp "$ANDROID_DEPS/SDL3_ttf/aar/prefab/modules/SDL3_ttf-shared/libs/android.$abi/libSDL3_ttf.so" "$build/lib/$abi/"
+     cp "$ANDROID_DEPS/SDL3_image/aar/prefab/modules/SDL3_image-shared/libs/android.$abi/libSDL3_image.so" "$build/lib/$abi/"
+ 
++    res_arg=
++    if [ -n "$res_dir" ]; then
++        "$ANDROID_BUILD_TOOLS/aapt2" compile --dir "$res_dir" -o "$build/res.zip" ||
++            android_die "aapt2 编译资源失败"
++        res_arg=$build/res.zip
++    fi
++
+     "$ANDROID_BUILD_TOOLS/d8" --release --min-api "$ANDROID_MIN_API" \
+         --lib "$ANDROID_JAR" --output "$build/dex" "$ANDROID_DEPS/SDL3/classes.jar" ||
+         android_die "d8 失败"
+ 
++    # res_arg 由脚本控制，不含需要保留的空格。
+     "$ANDROID_BUILD_TOOLS/aapt2" link -o "$build/base.apk" -I "$ANDROID_JAR" \
+         --manifest "$manifest" -A "$assets_dir" \
+         --min-sdk-version "$ANDROID_MIN_API" --target-sdk-version "$ANDROID_TARGET_SDK" \
+-        --version-code "$ANDROID_VERSION_CODE" --version-name "$ANDROID_VERSION_NAME" || android_die "aapt2 链接失败"
++        --version-code "$ANDROID_VERSION_CODE" --version-name "$ANDROID_VERSION_NAME" \
++        $res_arg || android_die "aapt2 链接失败"
+ 
+     (cd "$build" && zip -q -0 base.apk lib/"$abi"/*.so)
+     (cd "$build/dex" && zip -q "$build/base.apk" classes.dex)

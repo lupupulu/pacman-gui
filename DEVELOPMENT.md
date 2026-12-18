@@ -1283,6 +1283,13 @@ Android 目标的编译入口是 `make android`（`tools/build_android.sh`），
 Android 上没有任何包管理器后端，`pacman_init_all()` 返回 0，界面只用于验证布局/主题/输入。
 APK 默认使用 x86_64（模拟器），真机用 `make android ABI=arm64-v8a`；签名使用
 `build/android-deps/debug.keystore` 里的调试密钥，仅用于开发。
+启动图标在构建时由 `rsvg-convert` 从 `assets/icon.svg` 渲染为各密度 mipmap，并在
+清单中声明为 `android:icon="@mipmap/ic_launcher"`。应用使用普通的
+`Theme.Material.NoActionBar` 派生主题，不隐藏状态栏；Android 15 通过主题资源退出
+强制 edge-to-edge，返回键由系统直接退出应用。
+构建时 `msgfmt` 把 `po/*.po` 编译成 `.mo`，`tools/gen_android_locales.py`
+生成内嵌翻译表，`packaging/android/pacman_i18n.c` 提供最小 gettext 接口，
+运行时按系统首选语言选择翻译。
 
 ## 后端扩展
 

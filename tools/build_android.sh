@@ -1,7 +1,8 @@
 #!/bin/sh
 # 构建 pacman-gui 的 Android APK（默认 x86_64，模拟器用）。
 # 用法：sh tools/build_android.sh [abi]
-# 需要：Android SDK（ndk、build-tools、platforms）和网络（首次下载 SDL3 预编译包）。
+# 需要：Android SDK（ndk、build-tools、platforms）、rsvg-convert（生成启动图标）、
+# msgfmt（生成翻译表）；首次构建还需要网络下载 SDL3 预编译包。
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -18,8 +19,11 @@ if [ ! -f "$sdlgui_dir/tools/android/common.sh" ]; then
     echo "android: $sdlgui_dir 太旧，缺少 tools/android/common.sh" >&2
     exit 1
 fi
+mkdir -p build/android/sdlgui-android
+cp "$sdlgui_dir/tools/android/common.sh" build/android/sdlgui-android/common.sh
+patch -s -d build/android/sdlgui-android -p1 < tools/patches/sdlgui-android-package.patch
 # shellcheck disable=SC1090
-. "$sdlgui_dir/tools/android/common.sh"
+. build/android/sdlgui-android/common.sh
 # 部分发行版的 ANDROID_HOME 只有 tools，优先采用带 NDK 的完整 SDK。
 if [ -z "${ANDROID_SDK:-}" ] && [ ! -d "${ANDROID_SDK_ROOT:-}/ndk" ] &&
     [ ! -d "${ANDROID_HOME:-}/ndk" ] && [ -d "$HOME/Android/Sdk/ndk" ]; then
@@ -28,10 +32,48 @@ fi
 android_init
 android_ensure_deps "$root/build/android-deps"
 
+if ! command -v rsvg-convert >/dev/null 2>&1; then
+    echo "android: 需要 rsvg-convert（librsvg）生成启动图标" >&2
+    exit 1
+fi
+msgfmt_bin=${MSGFMT:-msgfmt}
+if ! command -v "$msgfmt_bin" >/dev/null 2>&1; then
+    echo "android: 需要 msgfmt（gettext）生成翻译表" >&2
+    exit 1
+fi
+
 make -s prepare-cds build/pacman_pixel_font.c build/lost_icon.c
 mkdir -p build/android
 python3 tools/gen_android_assets.py assets \
     -o build/android/pacman_assets.c --symbol pacman_android_assets
+
+# 从 SVG 渲染 Android 启动图标，避免在仓库里保留多套 PNG。
+res_dir=build/android/res
+rm -rf "$res_dir"
+mkdir -p "$res_dir"
+cp -R packaging/android/res/. "$res_dir/"
+for spec in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
+    density=${spec%%:*}
+    size=${spec##*:}
+    mkdir -p "$res_dir/mipmap-$density"
+    rsvg-convert --width "$size" --height "$size" \
+        --output "$res_dir/mipmap-$density/ic_launcher.png" assets/icon.svg
+done
+
+# 把 po/*.po 编译成 .mo，再生成内嵌到 libmain.so 的翻译查表。
+locale_dir=build/android/locale
+rm -rf "$locale_dir"
+mkdir -p "$locale_dir"
+for po in po/*.po; do
+    [ -f "$po" ] || continue
+    locale=${po##*/}
+    locale=${locale%.po}
+    mkdir -p "$locale_dir/$locale/LC_MESSAGES"
+    "$msgfmt_bin" --endianness=little --no-hash \
+        -o "$locale_dir/$locale/LC_MESSAGES/pacman-gui.mo" "$po"
+done
+python3 tools/gen_android_locales.py "$locale_dir" \
+    -o build/android/pacman_locales.c
 
 cc=$(android_cc)
 objdir=build/android/obj-$abi
@@ -43,8 +85,8 @@ cp "$sdlgui_dir/src/sdlgui.c" "$sdlgui_dir/src/layout.c" "$objdir/sdlgui/"
 patch -s -d "$objdir/sdlgui" -p1 < tools/patches/sdlgui-android-touch.patch
 
 # shellcheck disable=SC2046
-cflags="-std=c99 -O2 -g -fPIC -Wno-typedef-redefinition -D__ANDROID__=1 -DSDLGUI_NO_GETTEXT=1 \
- -Isrc -I$sdlgui_dir/src $(android_headers)"
+cflags="-std=c99 -O2 -g -fPIC -Wno-typedef-redefinition -D__ANDROID__=1 \
+ -Isrc -Ipackaging/android -I$sdlgui_dir/src $(android_headers)"
 
 sources=""
 for src in src/*.c; do
@@ -54,7 +96,8 @@ for src in src/*.c; do
     sources="$sources $src"
 done
 sources="$sources $sdlgui_dir/src/*.c src/CDS/cds.c \
- build/pacman_pixel_font.c build/lost_icon.c build/android/pacman_assets.c"
+ build/pacman_pixel_font.c build/lost_icon.c build/android/pacman_assets.c \
+ packaging/android/pacman_i18n.c build/android/pacman_locales.c"
 
 for src in $sources; do
     case "$src" in
@@ -72,7 +115,7 @@ done
     "$objdir"/*.o $(android_link_flags "$abi")
 
 android_write_manifest build/android/AndroidManifest.xml \
-    io.github.lupupulu.pacman_gui "pacman-gui"
+    io.github.lupupulu.pacman_gui "pacman-gui" "" "@mipmap/ic_launcher"
 # 将原生软件管理入口与 SDLActivity 一起打包，保持依赖缓存不变。
 sed -i -e 's/org.libsdl.app.SDLActivity/io.github.lupupulu.pacman_gui.PackageActivity/' \
     -e '/<application$/i\    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />\n    <queries><intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent></queries>' \
@@ -91,4 +134,4 @@ ln -sfn "$ANDROID_DEPS/debug.keystore" build/android/deps/debug.keystore
 ANDROID_DEPS="$root/build/android/deps"
 android_package "$root/build/android/pacman-gui-$abi.apk" pacman-gui \
     io.github.lupupulu.pacman_gui build/android/AndroidManifest.xml \
-    assets "build/android/libmain-$abi.so" "$abi"
+    assets "build/android/libmain-$abi.so" "$abi" "$res_dir"
