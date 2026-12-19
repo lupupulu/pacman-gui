@@ -296,3 +296,29 @@ msgstr "许可证：%s"
 #, c-format
 msgid "Author: %s"
 msgstr "作者：%s"
+
+msgid "Installing…"
+msgstr "正在安装…"
+
+msgid "Updating…"
+msgstr "正在更新…"
+
+msgid "Reinstalling…"
+msgstr "正在重新安装…"
+
+msgid "Removing…"
+msgstr "正在删除…"
+
+msgid "Updating sources…"
+msgstr "正在更新软件源…"
+
+msgid "Updating all…"
+msgstr "正在更新全部软件…"
+
+#, c-format
+msgid "Failed to start %s: %s"
+msgstr "无法启动 %s：%s"
+
+#, c-format
+msgid "%s exited with status %d"
+msgstr "%s 已退出，状态码为 %d"

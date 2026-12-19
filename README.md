@@ -11,6 +11,8 @@ pacman-gui 是用 C99 和 SDL3 编写的图形化软件包管理器。它以 Arc
 3. **软件包**　按包管理器显示“更新源”和“更新所有软件包”。操作在后台执行，结束后自动刷新列表。AUR 单独提供批量更新。
 4. **界面**　支持简体中文翻译、系统亮暗配色和可收起的侧栏。窗口从宽屏切换到窄屏时自动收起一次，之后仍可手动展开。Android 上由 SDLGUI 处理点按、滚动和文本输入。
 
+安装、更新和重新安装中的包会临时固定在“已安装”页的搜索框下方。删除操作在原卡片显示进度，更新软件源和批量升级在对应管理器卡片显示进度。百分比表示后端当前阶段的进度。没有百分比或达到 100% 后仍在处理时，进度条显示滚动条纹。
+
 ## 安装及使用
 
 ### Arch Linux 软件包
@@ -42,7 +44,7 @@ make
 ./build/pacman-gui
 ```
 
-构建使用 [CDS v0.4.1](https://github.com/lupupulu/CDS/tree/v0.4.1) 和 [SDLGUI](https://github.com/lupupulu/sdlgui)。桌面 Makefile 固定到包含翻译目录修复的提交 `8c3a72d`，Android 和 Windows 的独立打包脚本使用 v0.0.3。首次构建优先在同级的 `../CDS` 和 `../sdlgui` 查找指定版本，找不到仓库时从 GitHub 克隆。也可以通过 `CDS_REPO` 和 `SDLGUI_REPO` 指定来源。依赖副本放在 `src/CDS/` 和 `src/sdlgui/`，指定版本已缓存时可离线构建。
+构建使用 [CDS v0.4.1](https://github.com/lupupulu/CDS/tree/v0.4.1) 和 [SDLGUI](https://github.com/lupupulu/sdlgui)。各平台固定使用支持进度条的 SDLGUI 提交 `eb70ae6`。首次构建优先在同级的 `../CDS` 和 `../sdlgui` 查找指定版本，找不到仓库时从 GitHub 克隆。也可以通过 `CDS_REPO` 和 `SDLGUI_REPO` 指定来源。依赖副本放在 `src/CDS/` 和 `src/sdlgui/`，指定版本已缓存时可离线构建。
 
 | 命令 | 用途 |
 | --- | --- |

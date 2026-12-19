@@ -11,10 +11,10 @@ cd "$root"
 abi=${1:-x86_64}
 api=${ANDROID_MIN_API:-21}
 sdlgui_dir=${SDLGUI_DEP_DIR:-src/sdlgui}
-sdlgui_tag=v0.0.3
+sdlgui_ref=eb70ae6edbc3de56a255388a586e98e9ca362926
 
-# SDLGUI 源码走 v0.0.3 标签的依赖副本，Android 打包函数也由它提供。
-sh tools/prepare_sdlgui.sh "$sdlgui_dir" "$sdlgui_tag"
+# SDLGUI 使用固定提交的依赖副本，Android 打包函数也由它提供。
+sh tools/prepare_sdlgui.sh "$sdlgui_dir" "$sdlgui_ref"
 if [ ! -f "$sdlgui_dir/tools/android/common.sh" ]; then
     echo "android: $sdlgui_dir 太旧，缺少 tools/android/common.sh" >&2
     exit 1
@@ -80,7 +80,7 @@ objdir=build/android/obj-$abi
 rm -rf "$objdir"
 mkdir -p "$objdir/sdlgui"
 
-# 仅修补 Android 构建目录中的 SDLGUI，保持固定标签的依赖副本干净。
+# 仅修补 Android 构建目录中的 SDLGUI，保持固定提交的依赖副本干净。
 cp "$sdlgui_dir/src/sdlgui.c" "$sdlgui_dir/src/layout.c" "$objdir/sdlgui/"
 patch -s -d "$objdir/sdlgui" -p1 < tools/patches/sdlgui-android-touch.patch
 

@@ -6,7 +6,7 @@
 ## 依赖
 
 - C99 编译器（gcc / clang）
-- SDLGUI（构建前通过 Git 同步 `v0.0.3` 标签）
+- SDLGUI（构建前通过 Git 同步 `eb70ae6` 提交）
 - SDL3 + SDL3_ttf + SDL3_image 开发包
 - make
 - git（首次构建时克隆 CDS v0.4.1）
@@ -55,10 +55,10 @@ make OPT=-O3 LTO=1
 如果当前提交已经是 `v0.4.1`，`prepare-cds` 会跳过拉取。
 
 `make prepare-sdlgui` 可单独同步 SDLGUI。普通构建优先同步同级 `../sdlgui` 的
-`v0.0.3` 标签，没有同级仓库时从 `https://github.com/lupupulu/sdlgui.git` 获取该标签；
+`eb70ae6` 提交，没有同级仓库时从 `https://github.com/lupupulu/sdlgui.git` 获取该提交；
 也可用 `SDLGUI_REPO` 指定其他 Git 地址或本地路径。请在独立仓库开发，
-`src/sdlgui/` 是构建副本。有未提交修改或无法获取标签时会停止构建。
-已有目标标签时允许离线构建。`build/sdlgui.mk` 记录本次使用的提交，
+`src/sdlgui/` 是构建副本。有未提交修改或无法获取提交时会停止构建。
+已有目标提交时允许离线构建。`build/sdlgui.mk` 记录本次使用的提交，
 版本变化时 Make 会重新收集源文件。`make clean` 无需联网。
 
 `make` 在 macOS 上没有装 pkg-config 也能工作：Makefile 会退回
@@ -781,10 +781,9 @@ Linux 下运行 `make test-backends`，测试用临时目录和模拟命令验�
   安装，`pacman -S` 会重装，而 `--asexplicit` 保证安装原因变为 explicit，
   刷新后可在“显式安装”条件下找到该包。
   普通用户下优先用 `pkexec` 触发 polkit；没有 pkexec 时退回
-  `sudo -n`，没有提权工具就报错。命令通过 argv 传给 `execvp`，不经过 shell。
-  动作不捕获 pacman 的 stdout/stderr，只看退出码：pacman hook 可能 fork 出
-  继承管道的后台进程，如果等待 pipe EOF，包已经删掉但后台线程会一直不结束，
-  主循环就不会重新枚举注册表。
+  `sudo -n`，没有提权工具就报错。命令通过参数数组交给 SDL 子进程接口，不经过 shell。
+  `pacman_action_execute()` 非阻塞读取标准输出中的百分比，只等待直接子进程退出，
+  避免 pacman hook 继承管道后导致等待 EOF 卡住。
 - `official = 1` 且（包本身不是 foreign，或后端的 `foreign_manageable = 1`）
   时才允许这些操作；alpm 设置 official，并设置
   `foreign_manageable`，把 foreign 包的安装/更新交给 helper。

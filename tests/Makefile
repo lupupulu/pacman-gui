@@ -25,7 +25,7 @@ build/obj/test_winget.o: src/pacman_windows.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DTEST_WINGET -D_POSIX_C_SOURCE=200809L -c $< -o $@
 
-build/backends-test: build/obj/backends_test.o build/obj/test_winget.o build/obj/backend_pacman.o build/obj/pacman_linux.o build/obj/pacman_flatpak.o $(TEST_SDLGUI_OBJS)
+build/backends-test: build/obj/backends_test.o build/obj/init.o build/obj/test_winget.o build/obj/backend_pacman.o build/obj/pacman_linux.o build/obj/pacman_flatpak.o $(TEST_SDLGUI_OBJS)
 	$(CC) $^ -o $@ $(LDFLAGS) $(LDLIBS)
 
 test-backends: build/backends-test

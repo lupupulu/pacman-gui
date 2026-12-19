@@ -536,12 +536,118 @@ typedef struct {
     pacman_action_t action;
     int result;
     int (*maintenance)(void);
+    int all;
+    int digits;
+    int percent;
+    int fraction;
+    int line_progress;
+    int line_text;
 }action_job_t;
 
 static action_job_t action_job;
 static pthread_t action_thread;
 static SDL_AtomicInt action_done;
 static int action_running=0;
+static SDL_AtomicInt action_progress;
+static unsigned action_id;
+static package_t action_display;
+
+int pacman_action_progress(void){
+    return action_running?SDL_GetAtomicInt(&action_progress):-1;
+}
+
+/* 输出可能按任意字节拆分，回车刷新也不一定带换行。只接受 0 到 100 的百分数。 */
+void pacman_action_output(const char *data,size_t size){
+    if(!data){
+        SDL_SetAtomicInt(&action_progress,-1);
+        action_job.digits=action_job.percent=action_job.fraction=0;
+        action_job.line_progress=action_job.line_text=0;
+        return;
+    }
+    for(size_t i=0;i<size;i++){
+        char c=data[i];
+        if(c=='\n'||c=='\r'){
+            if(action_job.line_text&&!action_job.line_progress){
+                SDL_SetAtomicInt(&action_progress,-1);
+            }
+            action_job.line_progress=action_job.line_text=0;
+        }else if(!isspace((unsigned char)c)){
+            action_job.line_text=1;
+        }
+        if(c>='0'&&c<='9'){
+            if(!action_job.fraction&&action_job.percent<=100){
+                action_job.percent=action_job.percent*10+c-'0';
+            }
+            action_job.digits=1;
+        }else if(c=='.'&&action_job.digits&&!action_job.fraction){
+            action_job.fraction=1;
+        }else{
+            if(c=='%'&&action_job.digits&&action_job.percent<=100){
+                action_job.line_progress=1;
+                SDL_SetAtomicInt(&action_progress,action_job.percent);
+            }
+            action_job.digits=action_job.percent=action_job.fraction=0;
+        }
+    }
+}
+
+/* hook 可能继承输出管道。只轮询直接子进程，绝不等待所有写端关闭。 */
+int pacman_action_execute(const char *const *args){
+    pacman_action_output(NULL,0);
+    SDL_PropertiesID props=SDL_CreateProperties();
+    if(!props){
+        return 0;
+    }
+    SDL_Process *process=NULL;
+    if(SDL_SetPointerProperty(props,SDL_PROP_PROCESS_CREATE_ARGS_POINTER,(void *)args)&&
+        SDL_SetNumberProperty(props,SDL_PROP_PROCESS_CREATE_STDIN_NUMBER,SDL_PROCESS_STDIO_INHERITED)&&
+        SDL_SetNumberProperty(props,SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER,SDL_PROCESS_STDIO_APP)){
+        process=SDL_CreateProcessWithProperties(props);
+    }
+    SDL_DestroyProperties(props);
+    if(!process){
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("Failed to start %s: %s"),args[0],SDL_GetError());
+        return 0;
+    }
+    SDL_IOStream *stream=SDL_GetProcessOutput(process);
+    char buffer[4096];
+    int status=-1;
+    for(;;){
+        int done=SDL_WaitProcess(process,false,&status);
+        size_t n=stream?SDL_ReadIO(stream,buffer,sizeof(buffer)):0;
+        if(n){
+            pacman_action_output(buffer,n);
+        }
+        if(done){
+            break;
+        }
+        if(!n){
+            SDL_Delay(15);
+        }
+    }
+    SDL_DestroyProcess(process);
+    if(status!=0){
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("%s exited with status %d"),args[0],status);
+    }
+    return status==0;
+}
+
+unsigned pacman_action_pin(package_t **package){
+    int pin=action_running&&!action_job.maintenance&&action_job.action!=PACMAN_ACTION_UNINSTALL;
+    if(package){
+        *package=pin?&action_display:NULL;
+    }
+    return pin?action_id:0;
+}
+
+int pacman_action_matches(const package_t *package){
+    if(!action_running||action_job.maintenance||!package||package->from!=action_job.backend||
+        !pkg_str_equal(package->name,action_display.name)||!pkg_str_equal(package->variant,action_display.variant)){
+        return 0;
+    }
+    /* ALPM 搜索结果和本地记录的来源标记不同，包名在本地数据库中唯一。 */
+    return pkg_str_equal(package->from->name,"alpm")||pkg_str_equal(package->meta_data,action_display.meta_data);
+}
 
 static void *pacman_action_thread(void *data){
     action_job_t *job=data;
@@ -585,6 +691,10 @@ int pacman_action_busy(void){
 
 static int action_launch(void){
     SDL_SetAtomicInt(&action_done,0);
+    SDL_SetAtomicInt(&action_progress,-1);
+    if(++action_id==0){
+        action_id=1;
+    }
     action_running=1;
     if(pthread_create(&action_thread,NULL,pacman_action_thread,&action_job)!=0){
         action_running=0;
@@ -606,6 +716,7 @@ int pacman_maintenance_start(pacman_t *backend,int all){
     memset(&action_job,0,sizeof(action_job));
     action_job.backend=backend;
     action_job.maintenance=run;
+    action_job.all=all;
     snprintf(action_job.name,sizeof(action_job.name),"%s",backend->name);
     return action_launch();
 }
@@ -667,6 +778,9 @@ int pacman_action_start(package_t *pkg,pacman_action_t action){
     action_job.pkg.contributors=NULL;
     action_job.pkg.detail=NULL;
     action_job.pkg.data=NULL;
+    action_job.pkg.icon=NULL;
+    /* 搜索结果可在操作中重建，卡片只使用已复制的标识和版本。 */
+    action_display=action_job.pkg;
     action_job.backend=backend;
     action_job.action=action;
 
@@ -1029,6 +1143,9 @@ void pacman_search_all(const char *keyword){
 typedef struct {
     layout_rect_t rect;
     package_t *package;
+    pacman_t *manager;
+    widget_progress_t *progress;
+    layout_label_t *status;
 
     layout_label_t *name;
     layout_label_t *version;
@@ -1143,6 +1260,90 @@ static void package_draw(void *p){
         card->rect.l.x+card->rect.l.width-PACKAGE_MARGIN,y);
 }
 
+static const char *package_action_text(layout_package_t *card){
+    if(!action_running){
+        return NULL;
+    }
+    if(action_job.maintenance){
+        if(card->manager!=action_job.backend){
+            return NULL;
+        }
+        return action_job.all?_("Updating all…"):_("Updating sources…");
+    }
+    if(!pacman_action_matches(card->package)){
+        return NULL;
+    }
+    if(action_job.action==PACMAN_ACTION_UNINSTALL){
+        return _("Removing…");
+    }
+    if(action_job.action==PACMAN_ACTION_INSTALL){
+        return _("Installing…");
+    }
+    return action_display.update_available||action_job.backend->update_only?
+        _("Updating…"):_("Reinstalling…");
+}
+
+/* 仅为正在执行操作的卡片创建进度控件，避免为整份已安装列表分配纹理。 */
+static void package_update_progress(layout_package_t *card,float x,float center){
+    const char *action=package_action_text(card);
+    if(!action&&(!card->progress||!card->progress->l.enable)){
+        return;
+    }
+    if(!card->progress){
+        card->progress=widget_progress_create(
+            card,PACKAGE_PRIMARY_WIDTH,ALIGN_POS_FREE,ALIGN_SIZE_FIXED,0.0f
+        );
+        if(!card->progress){
+            return;
+        }
+    }
+    int running=action!=NULL;
+    card->progress->l.enable=running;
+    if(card->status){
+        card->status->l.enable=running;
+    }
+    if(card->primary){
+        card->primary->l.active=card->primary->l.enable=!running;
+    }
+    if(card->secondary){
+        card->secondary->l.active=card->secondary->l.enable=!running;
+    }
+    if(!running){
+        widget_progress_set_busy(card->progress,0);
+        return;
+    }
+
+    int percent=pacman_action_progress();
+    widget_progress_set_value(card->progress,percent<0?1.0f:percent/100.0f);
+    widget_progress_set_busy(card->progress,percent<0||percent==100);
+    package_set_box(&card->progress->l,x,center+12.0f,PACKAGE_PRIMARY_WIDTH,card->progress->l.height);
+
+    char text[160];
+    if(percent<0||percent==100){
+        snprintf(text,sizeof(text),"%s",action);
+    }else{
+        snprintf(text,sizeof(text),"%s %d%%",action,percent);
+    }
+    if(!card->status){
+        card->status=layout_label_create(
+            card,PACKAGE_PRIMARY_WIDTH,38.0f,ALIGN_POS_FREE,ALIGN_SIZE_FIXED,ALIGN_POS_CENTER,
+            theme_obtain_font(theme_get_font(TEXT_CONTEXT),theme_get_text_size(TEXT_CONTEXT)),
+            text,theme_get_text_color(TEXT_CONTEXT)
+        );
+    }else if(strcmp(card->status->text.context,text)!=0){
+        draft_text_t *label=&card->status->text;
+        char *copy=malloc(strlen(text)+1);
+        if(copy){
+            draft_text_clear(label);
+            free(label->context);
+            label->context=strcpy(copy,text);
+        }
+    }
+    if(card->status){
+        package_set_box(&card->status->l,x,center-30.0f,PACKAGE_PRIMARY_WIDTH,38.0f);
+    }
+}
+
 static void package_update(void *p){
     layout_package_t *card=p;
     if(card==NULL){
@@ -1190,6 +1391,7 @@ static void package_update(void *p){
 
     float button_height=theme_get_size("button.height");
     float button_x=card->rect.l.x+width-PACKAGE_MARGIN-PACKAGE_PRIMARY_WIDTH;
+    package_update_progress(card,button_x,top+height/2.0f);
     float step=paired?button_height+PACKAGE_BUTTON_GAP:0.0f;
     float button_y=top+(height-button_height-step)/2.0f;
     if(card->primary){
@@ -1419,6 +1621,7 @@ layout_rect_t *layout_manager_create(pacman_t *backend,const char *name,
     if(!card){
         return NULL;
     }
+    card->manager=backend;
     if(backend->update){
         card->primary=widget_button_create(
             card,PACKAGE_PRIMARY_WIDTH,ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
@@ -1569,7 +1772,7 @@ layout_rect_t *layout_package_create(package_t *package){
     }
     snprintf(card->primary_text,sizeof(card->primary_text),"%s",primary_text);
     snprintf(card->remove_text,sizeof(card->remove_text),"%s",_("\\delete Remove"));
-    if(manageable){
+    if(manageable&&package!=&action_display){
         card->primary=widget_button_create(
             card,
             PACKAGE_PRIMARY_WIDTH,
@@ -1599,7 +1802,7 @@ layout_rect_t *layout_package_create(package_t *package){
         }
     }
 
-    if(package->from&&package->from->create_description){
+    if(package!=&action_display&&package->from&&package->from->create_description){
         float reserve=card->primary||card->secondary?PACKAGE_PRIMARY_WIDTH+PACKAGE_MARGIN:0;
         bbox_rrect_t *area=bbox_create_rrect(ALIGN_POS_CENTER,ALIGN_SIZE_FILL,1,1,0);
         layout_button_t *open=layout_button_create(

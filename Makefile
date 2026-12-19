@@ -20,7 +20,7 @@ CDS_TAG := v0.4.1
 CDS_SRC := $(CDS_DIR)/cds.c
 SDLGUI_DEP_DIR := $(SRCDIR)/sdlgui
 export SDLGUI_REPO ?= $(if $(wildcard ../sdlgui/.git),$(abspath ../sdlgui),https://github.com/lupupulu/sdlgui.git)
-SDLGUI_REF := 8c3a72d734c1bb51c9a972b0f9f901df904d8abe
+SDLGUI_REF := eb70ae6edbc3de56a255388a586e98e9ca362926
 SDLGUI_SRC := $(SDLGUI_DEP_DIR)/src
 # 在展开源码列表前同步依赖。提交变化时让 make 重读规则，首次克隆及
 # 增删源文件都能在同一次并行构建中生效。清理、资源生成不需要联网。

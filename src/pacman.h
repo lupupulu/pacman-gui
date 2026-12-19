@@ -236,6 +236,13 @@ typedef enum{
 int pacman_action_start(package_t *pkg,pacman_action_t action);
 /* 是否有操作仍在运行。 */
 int pacman_action_busy(void);
+/* 主线程按操作序号同步置顶卡片。快照借用至下一次操作，0 表示无需置顶。 */
+unsigned pacman_action_pin(package_t **package);
+int pacman_action_matches(const package_t *package);
+/* 工作线程从命令输出读取百分比。主线程读取 -1 表示当前阶段进度未知。 */
+int pacman_action_progress(void);
+void pacman_action_output(const char *data,size_t size);
+int pacman_action_execute(const char *const *args);
 int pacman_maintenance_start(pacman_t *backend,int all);
 /* 主线程轮询：操作完成并 join 后返回 1，调用方应据此重建 UI。 */
 int pacman_action_poll(void);

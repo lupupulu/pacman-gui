@@ -663,6 +663,8 @@ typedef struct {
     widget_slider_t *slider;
     widget_input_t *search;
     layout_label_t *empty_hint;
+    layout_rect_t *pinned;
+    unsigned pin_id;
 
     char filter[128];      /* 当前过滤词，空串表示不过滤 */
     package_t **snapshot;  /* 当前已加载包的稳定指针快照 */
@@ -741,7 +743,8 @@ static void installed_page_scan(installed_page_t *page){
           SDL_GetTicksNS()-started<PAGE_CARD_BUDGET_NS){
         size_t index=page->scan_index++;
         package_t *package=page->snapshot!=NULL?page->snapshot[index]:NULL;
-        if(package==NULL||!package_name_matches(package,page->filter)||!package_filter_matches(package)){
+        if(package==NULL||(page->pinned&&pacman_action_matches(package))||
+            !package_name_matches(package,page->filter)||!package_filter_matches(package)){
             continue;
         }
         budget--;
@@ -761,13 +764,55 @@ static void installed_page_sync_empty(installed_page_t *page){
     int filtering=page->filter[0]!='\0'||
         (filters!=NULL&&(!filters->source.rows[0]->on||!filters->reason.rows[0]->on));
     int empty=page->list==NULL||page->list->sons.size==0;
-    page->empty_hint->l.enable=filtering&&empty&&!page->scan_running&&pacman_installed_ready();
+    page->empty_hint->l.enable=!page->pinned&&filtering&&empty&&!page->scan_running&&pacman_installed_ready();
 }
 
 static void installed_page_draw(void *p){
     installed_page_t *page=p;
     if(page!=NULL){
         page_draw(&page->rect,page_header_height(page->search));
+    }
+}
+
+/* 临时卡片独立于滚动列表和筛选条件。后台只操作副本，搜索重建不会使它失效。 */
+static void installed_page_sync_pin(installed_page_t *page){
+    package_t *package=NULL;
+    unsigned id=pacman_action_pin(&package);
+    if(id!=page->pin_id){
+        if(page->pinned){
+            layout_detach(&page->pinned->l);
+            layout_delete(&page->pinned->l);
+            page->pinned=NULL;
+        }
+        page->pin_id=id;
+        if(package){
+            page->pinned=layout_package_create(package);
+            if(page->pinned&&!layout_attach(&page->pinned->l,&page->rect.l)){
+                layout_delete(&page->pinned->l);
+                page->pinned=NULL;
+            }
+        }
+        /* 去掉原位置的重复项，取消操作也要恢复原列表。 */
+        float slide=layout_list_get_slide(page->list);
+        if(slide>0.5f){
+            page->restore_slide=slide;
+        }
+        layout_list_clear(page->list);
+        page->scan_index=0;
+        page->scan_running=1;
+    }
+    if(page->pinned){
+        layout_t *pin=&page->pinned->l;
+        layout_t *list=&page->list->l;
+        pin->x=list->x;
+        pin->y=list->y;
+        pin->width=list->width;
+        list->y+=pin->height;
+        list->height=SDL_max(0.0f,list->height-pin->height);
+        if(page->slider){
+            page->slider->l.y=list->y+4.0f;
+            page->slider->l.height=SDL_max(0.0f,list->height-8.0f);
+        }
     }
 }
 
@@ -779,6 +824,8 @@ static void installed_page_update(void *p){
 
     layout_update(&page->rect.l);
     page_update_view(&page->rect,page->search,page->list,page->slider);
+
+    installed_page_sync_pin(page);
 
     /* 过滤词变化时清空列表重新扫描；重建放在这里而不是回调里，
      * 避免在遍历子布局的过程中删除列表项。 */

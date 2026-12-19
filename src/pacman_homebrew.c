@@ -369,6 +369,7 @@ static int homebrew_name_valid(const char *name){
 
 /* 运行一条 brew 命令并保留最后几行输出：失败时把尾部日志打出来。 */
 static int homebrew_run(const char *command){
+    pacman_action_output(NULL,0);
     FILE *pipe=popen(command,"r");
     if(pipe==NULL){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
@@ -382,11 +383,24 @@ static int homebrew_run(const char *command){
     size_t tail_next=0;
 
     char line[TAIL_SIZE];
-    while(fgets(line,sizeof(line),pipe)!=NULL){
-        size_t length=strlen(line);
-        while(length>0&&(line[length-1]=='\n'||line[length-1]=='\r')){
-            line[--length]='\0';
+    /* 下载进度通常用回车覆盖当前行，不能一直等到换行才刷新。 */
+    for(;;){
+        size_t length=0;
+        int c=EOF;
+        while(length+1<sizeof(line)&&(c=fgetc(pipe))!=EOF){
+            line[length++]=(char)c;
+            if(c=='\r'||c=='\n'){
+                break;
+            }
         }
+        if(!length){
+            break;
+        }
+        pacman_action_output(line,length);
+        if(c=='\r'||c=='\n'){
+            length--;
+        }
+        line[length]='\0';
         if(length==0){
             continue;
         }

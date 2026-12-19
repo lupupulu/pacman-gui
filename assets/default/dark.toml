@@ -32,6 +32,10 @@ hover = 0x2A2E32FF
 selected = 0x3DAEE9FF
 selected_text = 0xFCFCFCFF
 
+[progress]
+track = 0x454D56FF
+fill = 0x3DAEE9FF
+
 [slider]
 normal = 0x8E9091FF
 highlight = 0x3DAEE9FF

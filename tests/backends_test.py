@@ -9,6 +9,7 @@ with tempfile.TemporaryDirectory() as tmp:
     flatpak = root / "flatpak"
     flatpak.write_text(r"""#!/bin/sh
 case "$1" in
+    update) printf '42%%\r'; printf '%s\n' "$*" >> "$HOME/actions" ;;
     list) printf 'org.example.App/x86_64/stable\tdemo\t1.0\n' ;;
     remotes) case "$*" in *--columns=name) printf 'flathub\n'; exit 0 ;; esac; printf 'demo\nignored\tno-enumerate\n' ;;
     remote-ls)
@@ -53,9 +54,11 @@ case "$1" in
 esac
 """)
     msys.chmod(0o755)
-    env = dict(os.environ, MSYS2_ROOT=tmp, HOME=tmp, WINEPREFIX=tmp, XDG_DATA_HOME=tmp, PATH=tmp)
+    env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
+               SDLGUI_THEME_PATH=str(Path("assets").resolve()), MSYS2_ROOT=tmp, HOME=tmp, WINEPREFIX=tmp, XDG_DATA_HOME=tmp, PATH=tmp)
     subprocess.run(["./build/backends-test"], env=env, check=True, timeout=15)
     assert (root / "actions").read_text().splitlines() == [
+        "update --appstream --noninteractive",
         "install --user --app --noninteractive -- demo app/org.example.New/x86_64/beta",
         "update --user --app --noninteractive -- app/org.example.App/x86_64/stable",
         "uninstall --system --app --noninteractive -- app/org.example.App/x86_64/stable",

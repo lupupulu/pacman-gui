@@ -236,16 +236,14 @@ static int flatpak_ensure_remote(const char *scope){
     return status==0;
 }
 
-static int flatpak_execute(const char *const *args);
-
 static int flatpak_sources(void){
     const char *args[]={"flatpak","update","--appstream","--noninteractive",NULL};
-    return flatpak_execute(args);
+    return pacman_action_execute(args);
 }
 
 static int flatpak_all(void){
     const char *args[]={"flatpak","update","--noninteractive",NULL};
-    return flatpak_execute(args);
+    return pacman_action_execute(args);
 }
 
 static int flatpak_action(package_t *pkg,const char *action){
@@ -279,19 +277,7 @@ static int flatpak_action(package_t *pkg,const char *action){
         args[6]=remote;
         args[7]=ref;
     }
-    return flatpak_execute(args);
-}
-
-static int flatpak_execute(const char *const *args){
-    SDL_Process *process=SDL_CreateProcess(args,false);
-    if(!process){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("Failed to start Flatpak: %s"),SDL_GetError());
-        return 0;
-    }
-    int status=-1;
-    SDL_WaitProcess(process,true,&status);
-    SDL_DestroyProcess(process);
-    return status==0;
+    return pacman_action_execute(args);
 }
 
 static int flatpak_install(package_t *pkg){
@@ -333,9 +319,10 @@ static void flatpak_scope(flatpak_page_t *page,const char *scope){
     if(!suffix||snprintf(variant,sizeof(variant),"%s%s",scope,suffix)>=(int)sizeof(variant)){
         return;
     }
-    package_t pkg={.from=&flatpak,.name=page->name,.variant=variant,.meta_data=page->id};
-    int update=pacman_installed_ready()&&pacman_installed_find_variant(&flatpak,page->name,page->id,variant);
-    if(!pacman_action_start(&pkg,update?PACMAN_ACTION_UPDATE:PACMAN_ACTION_INSTALL)){
+    package_t pkg={.from=&flatpak,.name=page->name,.variant=variant,.meta_data=page->id,.version=page->version};
+    package_t *installed=pacman_installed_ready()?
+        pacman_installed_find_variant(&flatpak,page->name,page->id,variant):NULL;
+    if(!pacman_action_start(installed?installed:&pkg,installed?PACMAN_ACTION_UPDATE:PACMAN_ACTION_INSTALL)){
         sdlgui_message_fmt(_("Cannot start package operation"));
     }
 }

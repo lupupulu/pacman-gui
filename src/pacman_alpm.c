@@ -697,20 +697,20 @@ static int alpm_run_package_action(package_t *pkg,int action){
         operation[operation_count++]="--noconfirm";
     }
 
-    char *argv[12];
+    const char *argv[12];
     size_t used=0;
     if(geteuid()==0){
-        argv[used++]=(char *)pacman;
+        argv[used++]=pacman;
     }else{
         const char *pkexec=alpm_find_tool("pkexec");
         const char *sudo=alpm_find_tool("sudo");
         if(pkexec!=NULL){
-            argv[used++]=(char *)pkexec;
-            argv[used++]=(char *)pacman;
+            argv[used++]=pkexec;
+            argv[used++]=pacman;
         }else if(sudo!=NULL){
-            argv[used++]=(char *)sudo;
+            argv[used++]=sudo;
             argv[used++]="-n";
-            argv[used++]=(char *)pacman;
+            argv[used++]=pacman;
         }else{
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                          "alpm: no pkexec/sudo available for package operation");
@@ -718,11 +718,11 @@ static int alpm_run_package_action(package_t *pkg,int action){
         }
     }
     for(size_t i=0;i<operation_count&&used+3<sizeof(argv)/sizeof(argv[0]);i++){
-        argv[used++]=(char *)operation[i];
+        argv[used++]=operation[i];
     }
     if(pkg){
         argv[used++]="--";
-        argv[used++]=(char *)pkg->name;
+        argv[used++]=pkg->name;
     }
     argv[used]=NULL;
 
@@ -743,16 +743,7 @@ static int alpm_run_package_action(package_t *pkg,int action){
         return 1;
     }
 
-    /* 不要捕获 pacman 的输出：pkexec/hook 可能 fork 出继承 stdout 的
-     * 子进程，父进程等 pipe EOF 会一直卡住，表现为包已经删掉但操作线程
-     * 永远不结束，UI 也就不会刷新。动作只关心退出码。 */
-    int status=alpm_run(argv,NULL);
-    int ok=status==0;
-    if(!ok){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "alpm: operation on %s failed (%d)",pkg?pkg->name:operation[0],status);
-    }
-    return ok;
+    return pacman_action_execute(argv);
 }
 
 static int alpm_update_sources(void){
@@ -979,7 +970,7 @@ typedef struct {
     int blocks,more;
     char *name,*version,*description;
     char *local,*sync,*files;
-    int installed,foreign;
+    int installed,foreign,update_available;
     float width,scale;
 }alpm_description_t;
 
@@ -1101,7 +1092,10 @@ static void description_link(int status,void *data){
 
 static void description_install(int status,void *data){
     alpm_description_t *page=data;
-    package_t pkg={.from=alpm_self(),.name=page->name,.foreign=1,.meta_data="aur"};
+    package_t pkg={
+        .from=alpm_self(),.name=page->name,.foreign=1,.meta_data="aur",
+        .version=page->version,.update_available=page->update_available
+    };
     if(status==BUTTON_STATUS_TRIGGER&&!pacman_action_start(&pkg,
         page->installed?PACMAN_ACTION_UPDATE:PACMAN_ACTION_INSTALL)){
         sdlgui_message_fmt(_("Cannot start package operation"));
@@ -1254,6 +1248,7 @@ static layout_t *alpm_create_description(package_t *pkg){
     page->version=alpm_strdup(pkg->version);
     page->description=alpm_strdup(pkg->description);
     page->installed=pkg->stat==PKG_STAT_INSTALLED;
+    page->update_available=pkg->update_available;
     page->foreign=pkg->foreign;
     page->scroll=layout_tab_create(page,1,1,ALIGN_POS_TOP_LEFT,ALIGN_SIZE_FILL,0.0,NULL);
     if(!page->name||!page->scroll){

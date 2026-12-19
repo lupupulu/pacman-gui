@@ -112,7 +112,7 @@ int main(int argc,char *argv[]){
     }
 #endif
 
-    sdlgui_init(WINDOW_TITLE,WINDOW_W,WINDOW_H,icon_path,NULL);
+    sdlgui_init(WINDOW_TITLE,WINDOW_W,WINDOW_H,NULL,icon_path,NULL);
 #ifdef SDL_PLATFORM_ANDROID
     pacman_i18n_init();
 #endif
