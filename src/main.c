@@ -92,10 +92,27 @@ int main(int argc,char *argv[]){
         }
         SDL_free(asset_dir);
     }
+#else
+    /* 从其他目录启动时，窗口和设置页共用同一个资源路径。 */
+    const char *base=SDL_GetBasePath();
+    if(base!=NULL&&!SDL_GetPathInfo(icon_path,NULL)){
+        const char *dirs[]={"assets","../assets"};
+        for(size_t i=0;i<SDL_arraysize(dirs);i++){
+            char *candidate=NULL;
+            if(SDL_asprintf(&candidate,"%s%s/icon.svg",base,dirs[i])<0){
+                continue;
+            }
+            if(SDL_GetPathInfo(candidate,NULL)){
+                icon_owned=candidate;
+                icon_path=icon_owned;
+                break;
+            }
+            SDL_free(candidate);
+        }
+    }
 #endif
 
     sdlgui_init(WINDOW_TITLE,WINDOW_W,WINDOW_H,icon_path,NULL);
-    SDL_free(icon_owned);
 #ifdef SDL_PLATFORM_ANDROID
     pacman_i18n_init();
 #endif
@@ -107,7 +124,9 @@ int main(int argc,char *argv[]){
     /* 窗口可以缩小到手机竖屏宽度，方便在窄窗口里检查紧凑侧栏布局 */
     sdlgui_set_min_window_size(WINDOW_MIN_W,WINDOW_MIN_H);
 
-    if(!init_ui()){
+    int ui_ready=init_ui(icon_path);
+    SDL_free(icon_owned);
+    if(!ui_ready){
         sdlgui_quit();
         init_ui_quit();
         return 1;

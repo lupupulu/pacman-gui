@@ -129,12 +129,14 @@ LDFLAGS +=
 LDLIBS  +=
 
 ifeq ($(LTO),1)
-  CFLAGS  += -flto
-  LDFLAGS += $(OPT) -flto
+  # GCC 自动并行执行 LTRANS，不支持 auto 的编译器沿用 -flto。
+  LTO_FLAG := $(shell $(CC) -flto=auto -x c -c /dev/null -o /dev/null 2>/dev/null && echo -flto=auto || echo -flto)
+  CFLAGS  += $(LTO_FLAG)
+  LDFLAGS += $(OPT) $(LTO_FLAG)
 endif
 
 # OPT/LTO/BUILD 改变时自动重建，避免把不同优化级别的 .o 混在一起。
-BUILD_FLAGS      := $(SDLGUI_SRC)|$(CDS_TAG)|$(CC)|$(OPT)|$(LTO)|$(BUILD)|$(HAVE_LIBALPM)|$(HAVE_HOMEBREW)|$(PREFIX)
+BUILD_FLAGS      := $(SDLGUI_SRC)|$(CDS_TAG)|$(CC)|$(OPT)|$(LTO)|$(LTO_FLAG)|$(BUILD)|$(HAVE_LIBALPM)|$(HAVE_HOMEBREW)|$(PREFIX)
 BUILD_FLAGS_FILE := build/.build-flags
 BUILD_FLAGS_OLD  := $(shell cat $(BUILD_FLAGS_FILE) 2>/dev/null)
 ifneq ($(MAKECMDGOALS),uninstall)

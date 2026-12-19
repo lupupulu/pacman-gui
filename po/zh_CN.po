@@ -288,3 +288,11 @@ msgstr "%s 更新失败"
 
 msgid "Update all"
 msgstr "更新所有软件包"
+
+#, c-format
+msgid "License: %s"
+msgstr "许可证：%s"
+
+#, c-format
+msgid "Author: %s"
+msgstr "作者：%s"

@@ -27,7 +27,7 @@
 
 /* 创建侧栏和页面布局；成功返回 1。
  * 调用前只需执行 pacman_init_all()；包列表由后台线程另行加载。 */
-int init_ui(void);
+int init_ui(const char *icon_path);
 /* 侧栏处理了事件时返回 1；其他事件由 SDLGUI 处理。 */
 int init_ui_handle_event(const SDL_Event *event);
 /* 开始增量重建 installed 页：清空旧卡片并记录当前包总数。

@@ -20,6 +20,7 @@
  */
 
 #include <SDL3/SDL.h>
+#include <SDL3_image/SDL_image.h>
 #include <ctype.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -112,11 +113,6 @@ static void page_draw(layout_rect_t *rect,float height){
     layout_rect_draw(rect);
     fill_box(rect->l.x,rect->l.y,rect->l.width,height,theme_get_color("button.normal"));
     fill_box(rect->l.x,rect->l.y+height-1.0f,rect->l.width,1.0f,theme_get_color("divider"));
-}
-
-static void settings_page_draw(void *p){
-    layout_rect_t *rect=p;
-    page_draw(rect,PAGE_TITLE_HEIGHT);
 }
 
 static layout_label_t *page_label(layout_t *parent,const char *text,float y,
@@ -1164,12 +1160,68 @@ static void page_apply_header(layout_list_t *list){
     list->back_offset=8.0f;
 }
 
+typedef struct {
+    layout_rect_t rect;
+    SDL_Texture *icon;
+}settings_page_t;
+
 static int settings_page_event(void *p,layout_event_t ev,...){
+    settings_page_t *page=p;
+    layout_t *l=&page->rect.l;
     switch(ev){
-    case LAYOUT_EV_DRAW: settings_page_draw(p);return 0;
+    case LAYOUT_EV_DRAW:
+        page_draw(&page->rect,PAGE_TITLE_HEIGHT);
+        if(page->icon!=NULL){
+            SDL_FRect dst={
+                .x=l->x+(l->width-96.0f)/2.0f,
+                .y=l->y+(l->height+PAGE_TITLE_HEIGHT)/2.0f-128.0f,
+                .w=96.0f,.h=96.0f
+            };
+            SDL_RenderTexture(sdlgui_get_renderer(),page->icon,NULL,&dst);
+        }
+        return 0;
     case LAYOUT_EV_UPDATE: layout_update(p);return 0;
+    case LAYOUT_EV_CLEAR:
+        if(page->icon!=NULL){
+            SDL_DestroyTexture(page->icon);
+        }
+        return 0;
     default: return LAYOUT_EVENT_UNHANDLED;
     }
+}
+
+static int settings_page_info(settings_page_t *page,const char *icon_path){
+    layout_t *parent=&page->rect.l;
+    /* 主题图标会按文字颜色着色，应用图标需要保留原色。 */
+    page->icon=IMG_LoadTexture(sdlgui_get_renderer(),icon_path);
+    if(page->icon==NULL){
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,_("Icon load failed: %s"),SDL_GetError());
+    }
+
+    char version[128],license[128],author[128];
+    SDL_snprintf(version,sizeof(version),_("Version: %s"),SDL_GetAppMetadataProperty(SDL_PROP_APP_METADATA_VERSION_STRING));
+    SDL_snprintf(license,sizeof(license),_("License: %s"),"LGPL-3.0-or-later");
+    SDL_snprintf(author,sizeof(author),_("Author: %s"),"Zhang Cw");
+    const char *lines[]={
+        SDL_GetAppMetadataProperty(SDL_PROP_APP_METADATA_NAME_STRING),
+        version,license,author,"github.com/lupupulu/pacman-gui"
+    };
+    /* 相对于标题栏下方的内容中心定位，图标缺失时只居中文字。 */
+    float y=PAGE_TITLE_HEIGHT/2.0f+(page->icon!=NULL?-2.0f:-56.0f);
+    for(size_t i=0;i<SDL_arraysize(lines);i++){
+        theme_text_t level=i==0?TEXT_TITLE:TEXT_CONTEXT;
+        layout_label_t *label=layout_label_create(
+            parent,1.0f,28.0f,
+            ALIGN_POS(ALIGN_CENTER,ALIGN_CENTER,0.0f,y),ALIGN_SIZE_FILL_WIDTH,
+            ALIGN_POS_CENTER,theme_obtain_font(theme_get_font(level),theme_get_text_size(level)),
+            lines[i],theme_get_text_color(level)
+        );
+        if(label==NULL){
+            return 0;
+        }
+        y+=i==0?32.0f:28.0f;
+    }
+    return 1;
 }
 
 typedef struct {
@@ -1221,7 +1273,11 @@ static int maintenance_event(void *p,layout_event_t ev,...){
         }
         return 0;
     }
-    return settings_page_event(p,ev);
+    if(ev==LAYOUT_EV_DRAW){
+        page_draw(&page->rect,PAGE_TITLE_HEIGHT);
+        return 0;
+    }
+    return LAYOUT_EVENT_UNHANDLED;
 }
 
 static layout_t *maintenance_create(void){
@@ -1269,7 +1325,7 @@ fail:
     return NULL;
 }
 
-int init_ui(void){
+int init_ui(const char *icon_path){
     layout_root_update();
     const widget_sidebar_item_t navigation[]={
         {.text=_("Explore"),.icon="package"},
@@ -1287,7 +1343,7 @@ int init_ui(void){
 
     packages_page_t *packages_page=packages_page_create();
     installed_page_t *installed_page=installed_page_create();
-    layout_rect_t *settings_page=layout_create(sizeof(*settings_page),NULL,0.0f,0.0f,
+    settings_page_t *settings_page=layout_create(sizeof(*settings_page),NULL,0.0f,0.0f,
         settings_page_event,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
     layout_t *pages[]={
         (layout_t *)packages_page,
@@ -1305,7 +1361,10 @@ int init_ui(void){
 
     page_label(&packages_page->rect.l,_("Explore"),14.0f,TEXT_TITLE);
     page_label(&installed_page->rect.l,_("Installed"),14.0f,TEXT_TITLE);
-    page_label(&settings_page->l,_("Settings"),14.0f,TEXT_TITLE);
+    if(!page_label(&settings_page->rect.l,_("Settings"),14.0f,TEXT_TITLE)||
+        !settings_page_info(settings_page,icon_path)){
+        goto fail;
+    }
 
     widget_set_tabs(tabs,pages,count);
     if(tabs->page_count!=count){
