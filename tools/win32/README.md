@@ -15,7 +15,7 @@
 
 ## 依赖
 
-- 安装 Git for Windows。两个构建脚本都会先同步 SDLGUI 的 `eb70ae6` 提交到 `src/sdlgui/`，可通过环境变量 `SDLGUI_REPO` 指定 Git 来源。
+- 安装 Git for Windows。两个构建脚本都会先同步 SDLGUI 的 `761b6ad` 提交到 `src/sdlgui/`，可通过环境变量 `SDLGUI_REPO` 指定 Git 来源。
 - 先在项目根目录用 Git Bash 执行 `sh tools/prepare_cds.sh src/CDS https://github.com/lupupulu/CDS.git v0.4.1`，也可用本地 CDS 仓库路径替换 URL。
 
 - **MinGW**：MSYS2，安装 `mingw-w64-x86_64-gcc`，把 `C:\msys64\mingw64\bin` 加进 PATH；
@@ -34,7 +34,7 @@ tools\win32\extract-sdl.bat
 tools\win32\build-msvc.bat
 ```
 
-产物目录里已经带好 DLL 和 `assets/`，可以直接双击运行，也可以从 cmd 启动。
+产物目录里已经带好 DLL 和合并后的 `assets/`（应用图标及 SDLGUI 默认主题/字体），可以直接双击运行，也可以从 cmd 启动。
 
 ## 说明
 

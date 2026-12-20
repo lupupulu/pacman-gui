@@ -29,6 +29,9 @@ if not exist "%SDK%\include\SDL3\SDL.h" (
 cd /d "%ROOT%"
 if not exist "%APP%" mkdir "%APP%"
 xcopy /e /i /y assets "%APP%\assets" >nul
+xcopy /e /i /y "%ROOT%\src\sdlgui\assets\default" "%APP%\assets\default" >nul
+copy /y "%ROOT%\src\sdlgui\assets\theme.toml" "%APP%\assets\" >nul
+copy /y "%ROOT%\src\sdlgui\assets\PacmanPixel-ASCII.ttf" "%APP%\assets\" >nul
 copy /y "%SDK%\bin\SDL3*.dll" "%APP%" >nul
 
 for %%F in (gcc.exe) do copy /y "%%~dp$PATH:Flibwinpthread-1.dll" "%APP%" >nul
@@ -38,7 +41,7 @@ if not exist "%APP%\libwinpthread-1.dll" (
 )
 
 if not exist build\pacman_pixel_font.c (
-    python tools\ttf_to_c.py assets\PacmanPixel-ASCII.ttf -o build\pacman_pixel_font.c --symbol pacman_pixel_ttf
+    python tools\ttf_to_c.py src\sdlgui\assets\PacmanPixel-ASCII.ttf -o build\pacman_pixel_font.c --symbol pacman_pixel_ttf
     if errorlevel 1 exit /b 1
 )
 if not exist build\lost_icon.c (

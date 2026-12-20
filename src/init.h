@@ -30,11 +30,10 @@
 int init_ui(const char *icon_path);
 /* 侧栏处理了事件时返回 1；其他事件由 SDLGUI 处理。 */
 int init_ui_handle_event(const SDL_Event *event);
-/* 开始增量重建 installed 页：清空旧卡片并记录当前包总数。
- * 调用前必须确保后台枚举线程已经结束（例如 pthread_join）。 */
+/* 开始重建 installed 页：重新取包快照、按当前过滤条件构建显示数组，
+ * 并重置虚拟列表。调用前必须确保后台枚举线程已经结束（例如 pthread_join）。 */
 int init_ui_begin_refresh_packages(void);
-/* 继续增量刷新：每次最多推进 max_items 个已枚举包；返回 1 表示还有未
- * 枚举的包。卡片由 installed_page_update() 每帧按限额补进列表。 */
+/* 保留的兼容接口：虚拟列表按需生成可见卡片，不再分批创建，返回 0。 */
 int init_ui_refresh_packages_batch(size_t max_items);
 /* 包操作完成后刷新 packages 页当前搜索结果的卡片（重新标记已安装/
  * 可更新版本）。搜索期间重新筛选当前快照。 */

@@ -44,7 +44,7 @@ make
 ./build/pacman-gui
 ```
 
-构建使用 [CDS v0.4.1](https://github.com/lupupulu/CDS/tree/v0.4.1) 和 [SDLGUI](https://github.com/lupupulu/sdlgui)。各平台固定使用支持进度条的 SDLGUI 提交 `eb70ae6`。首次构建优先在同级的 `../CDS` 和 `../sdlgui` 查找指定版本，找不到仓库时从 GitHub 克隆。也可以通过 `CDS_REPO` 和 `SDLGUI_REPO` 指定来源。依赖副本放在 `src/CDS/` 和 `src/sdlgui/`，指定版本已缓存时可离线构建。
+构建使用 [CDS v0.4.1](https://github.com/lupupulu/CDS/tree/v0.4.1) 和 [SDLGUI](https://github.com/lupupulu/sdlgui)。各平台固定使用包含虚拟列表支持的 SDLGUI 提交 `761b6ad`。首次构建优先在同级的 `../CDS` 和 `../sdlgui` 查找指定版本，找不到仓库时从 GitHub 克隆。也可以通过 `CDS_REPO` 和 `SDLGUI_REPO` 指定来源。依赖副本放在 `src/CDS/` 和 `src/sdlgui/`，指定版本已缓存时可离线构建。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -95,7 +95,7 @@ make PREFIX="$HOME/.local" install
 
 ## 主题与翻译
 
-默认主题在 [assets/default](assets/default)，由 [theme.toml](assets/theme.toml) 选择。设置 `SDLGUI_THEME_PATH` 可指定包含主题目录的搜索路径。Linux 和 macOS 使用冒号分隔路径，Windows 使用分号。安装 gettext 后执行 `make locale` 可重新生成简体中文翻译。Linux 下先查找 `PREFIX/share/locale` 和 `/usr/share/locale`，没有当前语言的翻译时再查找相对可执行文件的 `locale`、`../locale` 和 `../Resources/locale`。
+默认主题来自 SDLGUI 依赖的 [assets/default](https://github.com/lupupulu/sdlgui/tree/761b6ad/assets/default)，由同目录的 [theme.toml](https://github.com/lupupulu/sdlgui/tree/761b6ad/assets/theme.toml) 选择。设置 `SDLGUI_THEME_PATH` 可指定包含主题目录的搜索路径。Linux 和 macOS 使用冒号分隔路径，Windows 使用分号。安装 gettext 后执行 `make locale` 可重新生成简体中文翻译。Linux 下先查找 `PREFIX/share/locale` 和 `/usr/share/locale`，没有当前语言的翻译时再查找相对可执行文件的 `locale`、`../locale` 和 `../Resources/locale`。
 
 ## 许可证
 

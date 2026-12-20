@@ -37,11 +37,8 @@
 #define PAGE_TITLE_HEIGHT 56.0f
 #define PAGE_SEARCH_TOP 52.0f
 #define PAGE_SEARCH_BOTTOM 12.0f
-/* 每帧最多创建的卡片数，以及建卡时间预算；搜索输入、后台枚举时都
- * 保持界面可响应。达到任一上限就回到事件循环。 */
-#define PAGE_CARDS_PER_FRAME 12
+/* 搜索页最多显示的结果数；卡片由虚拟列表按需生成。 */
 #define EXPLORE_CARD_LIMIT 300
-#define PAGE_CARD_BUDGET_NS 4000000ull
 /* 停止输入多久后才发起后端搜索，避免每敲一个字符都起一个 brew 进程 */
 #define PACKAGES_SEARCH_DELAY 350
 /* 通过 pacman.c 的统一包视图生成列表。 */
@@ -59,6 +56,53 @@ static layout_list_t *package_list_create(layout_t *parent){
         return NULL;
     }
     return list;
+}
+
+static layout_vlist_t *package_vlist_create(layout_t *parent,
+    layout_vlist_item_func create_item,void *data){
+    layout_vlist_t *list=layout_vlist_create(
+        parent,
+        0.0f,
+        0.0f,
+        ALIGN_POS_CENTER,ALIGN_SIZE_FILL,
+        0,
+        0,
+        create_item,
+        data,
+        1
+    );
+    if(list==NULL){
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("Failed to create package virtual list"));
+        return NULL;
+    }
+    return list;
+}
+
+static void page_apply_vlist_header(layout_vlist_t *list){
+    list->l.align_pos=ALIGN_POS_FREE;
+    list->l.align_size=ALIGN_SIZE_FIXED;
+    list->front_offset=0.0f;
+    list->back_offset=8.0f;
+}
+
+/* 只生成视口附近两屏左右的卡片，避免大量包同时创建纹理和按钮。 */
+static void package_vlist_update_limit(layout_vlist_t *list){
+    if(list==NULL){
+        return;
+    }
+    float height=list->l.height;
+    if(height<=0.0f){
+        return;
+    }
+    size_t visible=(size_t)SDL_ceilf(height/PACKAGE_CARD_HEIGHT);
+    if(visible==0){
+        visible=1;
+    }
+    size_t max_generated=visible*2;
+    if(max_generated<4){
+        max_generated=4;
+    }
+    layout_vlist_set_max_generated(list,max_generated);
 }
 
 static char *page_strdup(const char *text){
@@ -79,7 +123,7 @@ static float page_header_height(const widget_input_t *search){
 
 /* 搜索栏和滚动视口分开，列表的裁剪与命中范围都不会进入工具栏。 */
 static void page_update_view(layout_rect_t *rect,widget_input_t *search,
-    layout_list_t *list,widget_slider_t *slider){
+    layout_t *list,widget_slider_t *slider){
     float header_height=page_header_height(search);
     if(search!=NULL){
         search->l.x=rect->l.x+PAGE_MARGIN;
@@ -87,18 +131,18 @@ static void page_update_view(layout_rect_t *rect,widget_input_t *search,
         search->l.width=SDL_max(0.0f,rect->l.width-PAGE_MARGIN*2.0f);
     }
     if(list!=NULL){
-        list->l.x=rect->l.x;
-        list->l.y=rect->l.y+header_height;
-        list->l.width=rect->l.width;
-        list->l.height=SDL_max(0.0f,rect->l.height-header_height);
+        list->x=rect->l.x;
+        list->y=rect->l.y+header_height;
+        list->width=rect->l.width;
+        list->height=SDL_max(0.0f,rect->l.height-header_height);
     }
     if(slider!=NULL&&list!=NULL){
         slider->l.align_pos=ALIGN_POS_FREE;
         slider->l.align_size=ALIGN_SIZE_FIXED;
         slider->l.x=rect->l.x+rect->l.width-theme_get_size("slider.width")-3.0f;
-        slider->l.y=list->l.y+4.0f;
+        slider->l.y=list->y+4.0f;
         slider->l.width=theme_get_size("slider.width");
-        slider->l.height=SDL_max(0.0f,list->l.height-8.0f);
+        slider->l.height=SDL_max(0.0f,list->height-8.0f);
     }
 }
 
@@ -164,7 +208,7 @@ static int package_filter_matches(const package_t *package){
 
 typedef struct {
     layout_rect_t rect;
-    layout_list_t *list;
+    layout_vlist_t *list;
     widget_slider_t *slider;
     widget_input_t *search;
     layout_label_t *intro_hint;     /* 还没输入关键词 */
@@ -174,14 +218,14 @@ typedef struct {
     char keyword[128];          /* 搜索框当前内容 */
     package_t **results;        /* 当前显示结果的稳定指针快照 */
     size_t results_count;
-    size_t scan_index;          /* 已经生成卡片的结果下标 */
+    package_t **display;        /* 经过筛选后交给虚拟列表的项目 */
+    size_t display_count;
     float restore_slide;        /* 新一批结果到达前记下的滚动位置 */
     unsigned long change_time;  /* 最近一次输入时间，用于防抖 */
     int last_progress;          /* 已经消费的搜索进度 */
 
     unsigned filter_dirty:1;
     unsigned keyword_dirty:1;
-    unsigned scan_running:1;
     unsigned searching:1;       /* 后台搜索线程在跑 */
 
     pthread_t thread;
@@ -246,20 +290,78 @@ static void packages_page_mark_installed(package_t *package){
     }
 }
 
+static layout_t *packages_page_create_item(size_t index,void *data){
+    packages_page_t *page=data;
+    if(page==NULL||page->display==NULL||index>=page->display_count){
+        return NULL;
+    }
+    layout_rect_t *card=layout_package_create(page->display[index]);
+    return card!=NULL?&card->l:NULL;
+}
+
+static float packages_page_item_extent(size_t index,void *data){
+    packages_page_t *page=data;
+    if(page==NULL||page->display==NULL||index>=page->display_count){
+        return PACKAGE_CARD_HEIGHT;
+    }
+    return layout_package_height(page->display[index]);
+}
+
+/* 先标记已安装状态再筛选，结果限制在页面允许的最大卡片数内。 */
+static int packages_page_build_display(packages_page_t *page){
+    if(page==NULL||page->list==NULL){
+        return 0;
+    }
+    free(page->display);
+    page->display=NULL;
+    page->display_count=0;
+
+    size_t capacity=page->results_count<EXPLORE_CARD_LIMIT?
+        page->results_count:EXPLORE_CARD_LIMIT;
+    if(capacity>0){
+        page->display=malloc(capacity*sizeof(*page->display));
+        if(page->display==NULL){
+            return layout_vlist_reset(page->list,0);
+        }
+    }
+    for(size_t i=0;i<page->results_count&&page->display_count<EXPLORE_CARD_LIMIT;i++){
+        package_t *package=page->results[i];
+        if(package==NULL){
+            continue;
+        }
+        packages_page_mark_installed(package);
+        if(!package_filter_matches(package)){
+            continue;
+        }
+        page->display[page->display_count++]=package;
+    }
+    if(page->display_count==0){
+        free(page->display);
+        page->display=NULL;
+    }else if(page->display_count<capacity){
+        package_t **shrunk=realloc(page->display,
+            page->display_count*sizeof(*page->display));
+        if(shrunk!=NULL){
+            page->display=shrunk;
+        }
+    }
+    return layout_vlist_reset(page->list,page->display_count);
+}
+
 /* 清空当前显示结果（新搜索/刷新前用） */
 static void packages_page_reset_results(packages_page_t *page){
     if(page==NULL){
         return;
     }
     if(page->list!=NULL){
-        layout_list_clear(page->list);
-        layout_list_set_slide(page->list,0.0f);
+        layout_vlist_reset(page->list,0);
     }
+    free(page->display);
+    page->display=NULL;
+    page->display_count=0;
     free(page->results);
     page->results=NULL;
     page->results_count=0;
-    page->scan_index=0;
-    page->scan_running=0;
     page->restore_slide=0.0f;
     if(page->slider!=NULL){
         page->slider->all_height=0.0f;
@@ -275,19 +377,21 @@ static void packages_page_rebuild_results(packages_page_t *page){
         return;
     }
 
-    float slide=layout_list_get_slide(page->list);
+    float slide=layout_vlist_get_slide(page->list);
     if(slide>0.5f&&page->results_count>0){
         page->restore_slide=slide;
     }
-    layout_list_clear(page->list);
+    layout_vlist_reset(page->list,0);
+    free(page->display);
+    page->display=NULL;
+    page->display_count=0;
     free(page->results);
     page->results=NULL;
     page->results_count=0;
 
     page->results=pacman_available_snapshot(&page->results_count);
-    page->scan_index=0;
-    page->scan_running=page->results_count>0?1:0;
-    if(page->results_count==0){
+    packages_page_build_display(page);
+    if(page->display_count==0){
         page->restore_slide=0.0f;
     }
     if(page->slider!=NULL){
@@ -301,9 +405,9 @@ static void packages_page_sync_hints(packages_page_t *page){
         return;
     }
 
-    int empty=page->list==NULL||page->list->sons.size==0;
+    int empty=page->list==NULL||page->list->count==0;
     int has_keyword=page->keyword[0]!='\0';
-    int busy=page->searching||page->scan_running||page->keyword_dirty||
+    int busy=page->searching||page->keyword_dirty||
         (filters!=NULL&&!filters->reason.rows[0]->on&&!pacman_installed_ready());
     /* 清空关键词时不需要等后端，直接回到输入提示。 */
     int show_intro=!has_keyword&&empty;
@@ -321,45 +425,6 @@ static void packages_page_sync_hints(packages_page_t *page){
     }
 }
 
-static void packages_page_scan(packages_page_t *page){
-    if(page==NULL||page->list==NULL||!page->scan_running){
-        return;
-    }
-
-    size_t budget=PAGE_CARDS_PER_FRAME;
-    Uint64 started=SDL_GetTicksNS();
-    while(page->scan_index<page->results_count&&budget>0&&
-          SDL_GetTicksNS()-started<PAGE_CARD_BUDGET_NS){
-        size_t index=page->scan_index++;
-        package_t *package=page->results[index];
-        if(package==NULL){
-            continue;
-        }
-        packages_page_mark_installed(package);
-        if(!package_filter_matches(package)){
-            continue;
-        }
-        budget--;
-
-        layout_rect_t *card=layout_package_create(package);
-        if(card==NULL||!layout_list_add(page->list,(layout_t *)card)){
-            if(card!=NULL){
-                layout_delete((layout_t *)card);
-            }
-            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                         _("Failed to create package card %zu"),index);
-        }
-        if(page->list->sons.size>=EXPLORE_CARD_LIMIT){
-            page->scan_index=page->results_count;
-            break;
-        }
-    }
-
-    if(page->scan_index>=page->results_count){
-        page->scan_running=0;
-    }
-}
-
 static void packages_page_draw(void *p){
     packages_page_t *page=p;
     if(page!=NULL){
@@ -374,7 +439,8 @@ static void packages_page_update(void *p){
     }
 
     layout_update(&page->rect.l);
-    page_update_view(&page->rect,page->search,page->list,page->slider);
+    page_update_view(&page->rect,page->search,&page->list->l,page->slider);
+    package_vlist_update_limit(page->list);
 
     unsigned long now=SDL_GetTicks();
 
@@ -412,19 +478,15 @@ static void packages_page_update(void *p){
 
     if(page->filter_dirty){
         page->filter_dirty=0;
-        layout_list_clear(page->list);
-        layout_list_set_slide(page->list,0.0f);
         page->restore_slide=0.0f;
-        page->scan_index=0;
-        page->scan_running=page->results_count>0;
+        packages_page_build_display(page);
     }
-    packages_page_scan(page);
     packages_page_sync_hints(page);
 
-    if(page->restore_slide>0.0f&&page->list!=NULL&&
-       page->scan_index>=page->results_count){
+    if(page->restore_slide>0.0f&&page->list!=NULL){
+        layout_vlist_update(page->list);
         if(page->list->can_be_slided){
-            layout_list_set_slide(page->list,page->restore_slide);
+            layout_vlist_set_slide(page->list,page->restore_slide);
         }
         page->restore_slide=0.0f;
     }
@@ -454,8 +516,8 @@ static void packages_page_update(void *p){
     }
 
     if(page->list!=NULL&&page->slider!=NULL){
-        page->slider->all_height=layout_list_get_content_height(page->list);
-        widget_slider_set(page->slider,layout_list_get_slide(page->list));
+        page->slider->all_height=layout_vlist_get_content_height(page->list);
+        widget_slider_set(page->slider,layout_vlist_get_slide(page->list));
     }
 }
 
@@ -494,7 +556,7 @@ static void packages_page_search_submit(const char *text,void *data){
 }
 
 static void packages_page_slide(float offset,void *data){
-    layout_list_set_slide((layout_list_t *)data,offset);
+    layout_vlist_set_slide((layout_vlist_t *)data,offset);
 }
 
 static layout_label_t *packages_page_hint(layout_t *parent,const char *text){
@@ -517,6 +579,9 @@ static layout_label_t *packages_page_hint(layout_t *parent,const char *text){
 static void packages_page_clear(void *p){
     packages_page_t *page=p;
     if(page!=NULL){
+        free(page->display);
+        page->display=NULL;
+        page->display_count=0;
         free(page->results);
         page->results=NULL;
         page->results_count=0;
@@ -547,8 +612,10 @@ static packages_page_t *packages_page_create(void){
 
     page->rect.color=theme_get_color("color.1");
 
-    page->list=package_list_create((layout_t *)&page->rect.l);
-    if(page->list==NULL){
+    page->list=package_vlist_create(
+        (layout_t *)&page->rect.l,packages_page_create_item,page);
+    if(page->list==NULL||
+       !layout_vlist_set_extent_func(page->list,packages_page_item_extent)){
         layout_delete((layout_t *)page);
         return NULL;
     }
@@ -659,7 +726,7 @@ int init_ui_refresh_available_packages(void){
 
 typedef struct {
     layout_rect_t rect;
-    layout_list_t *list;
+    layout_vlist_t *list;
     widget_slider_t *slider;
     widget_input_t *search;
     layout_label_t *empty_hint;
@@ -669,11 +736,11 @@ typedef struct {
     char filter[128];      /* 当前过滤词，空串表示不过滤 */
     package_t **snapshot;  /* 当前已加载包的稳定指针快照 */
     size_t snapshot_count;
-    size_t scan_index;     /* 已经扫过的包下标，卡片由 scan 逐步补进列表 */
+    package_t **display;   /* 经过过滤和置顶排除后交给虚拟列表的项目 */
+    size_t display_count;
     float restore_slide;   /* 整表重建前记下的滚动位置，重建完成后恢复 */
 
     unsigned filter_dirty:1;
-    unsigned scan_running:1;
 }installed_page_t;
 
 /* 供异步加载完成后的刷新函数使用；UI 销毁前清空。 */
@@ -705,55 +772,57 @@ static int package_name_matches(const package_t *package,const char *filter){
     return 0;
 }
 
-static void installed_page_add_card(installed_page_t *page,size_t index){
-    if(page==NULL||page->snapshot==NULL||index>=page->snapshot_count){
-        return;
+static layout_t *installed_page_create_item(size_t index,void *data){
+    installed_page_t *page=data;
+    if(page==NULL||page->display==NULL||index>=page->display_count){
+        return NULL;
     }
-    package_t *package=page->snapshot[index];
-    if(package==NULL){
-        return;
-    }
-
-    layout_rect_t *card=layout_package_create(package);
-    if(card==NULL||!layout_list_add(page->list,(layout_t *)card)){
-        if(card!=NULL){
-            layout_delete((layout_t *)card);
-        }
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("Failed to create package card %zu"),index);
-    }
+    layout_rect_t *card=layout_package_create(page->display[index]);
+    return card!=NULL?&card->l:NULL;
 }
 
-/* 把已枚举的包按当前过滤词补进列表：
- * - 每帧最多生成 PAGE_CARDS_PER_FRAME 张卡片，输入时不卡顿；
- * - 不匹配的包只做字符串比较，不占预算。 */
-static void installed_page_scan(installed_page_t *page){
+static float installed_page_item_extent(size_t index,void *data){
+    installed_page_t *page=data;
+    if(page==NULL||page->display==NULL||index>=page->display_count){
+        return PACKAGE_CARD_HEIGHT;
+    }
+    return layout_package_height(page->display[index]);
+}
+
+/* 每次快照或筛选变化时重建显示数组；卡片本身仍由虚拟列表按需生成。 */
+static int installed_page_build_display(installed_page_t *page){
     if(page==NULL||page->list==NULL){
-        return;
+        return 0;
     }
-    if(page->scan_index<page->snapshot_count){
-        page->scan_running=1;
-    }
-    if(!page->scan_running){
-        return;
-    }
+    free(page->display);
+    page->display=NULL;
+    page->display_count=0;
 
-    size_t budget=PAGE_CARDS_PER_FRAME;
-    Uint64 started=SDL_GetTicksNS();
-    while(page->scan_index<page->snapshot_count&&budget>0&&
-          SDL_GetTicksNS()-started<PAGE_CARD_BUDGET_NS){
-        size_t index=page->scan_index++;
-        package_t *package=page->snapshot!=NULL?page->snapshot[index]:NULL;
-        if(package==NULL||(page->pinned&&pacman_action_matches(package))||
-            !package_name_matches(package,page->filter)||!package_filter_matches(package)){
-            continue;
+    if(page->snapshot!=NULL&&page->snapshot_count>0){
+        page->display=malloc(page->snapshot_count*sizeof(*page->display));
+        if(page->display==NULL){
+            return layout_vlist_reset(page->list,0);
         }
-        budget--;
-        installed_page_add_card(page,index);
+        for(size_t i=0;i<page->snapshot_count;i++){
+            package_t *package=page->snapshot[i];
+            if(package==NULL||(page->pinned&&pacman_action_matches(package))||
+                !package_name_matches(package,page->filter)||!package_filter_matches(package)){
+                continue;
+            }
+            page->display[page->display_count++]=package;
+        }
+        if(page->display_count==0){
+            free(page->display);
+            page->display=NULL;
+        }else if(page->display_count<page->snapshot_count){
+            package_t **shrunk=realloc(page->display,
+                page->display_count*sizeof(*page->display));
+            if(shrunk!=NULL){
+                page->display=shrunk;
+            }
+        }
     }
-
-    if(page->scan_index>=page->snapshot_count){
-        page->scan_running=0;
-    }
+    return layout_vlist_reset(page->list,page->display_count);
 }
 
 static void installed_page_sync_empty(installed_page_t *page){
@@ -763,8 +832,8 @@ static void installed_page_sync_empty(installed_page_t *page){
 
     int filtering=page->filter[0]!='\0'||
         (filters!=NULL&&(!filters->source.rows[0]->on||!filters->reason.rows[0]->on));
-    int empty=page->list==NULL||page->list->sons.size==0;
-    page->empty_hint->l.enable=!page->pinned&&filtering&&empty&&!page->scan_running&&pacman_installed_ready();
+    int empty=page->list==NULL||page->list->count==0;
+    page->empty_hint->l.enable=!page->pinned&&filtering&&empty&&pacman_installed_ready();
 }
 
 static void installed_page_draw(void *p){
@@ -793,13 +862,11 @@ static void installed_page_sync_pin(installed_page_t *page){
             }
         }
         /* 去掉原位置的重复项，取消操作也要恢复原列表。 */
-        float slide=layout_list_get_slide(page->list);
+        float slide=layout_vlist_get_slide(page->list);
         if(slide>0.5f){
             page->restore_slide=slide;
         }
-        layout_list_clear(page->list);
-        page->scan_index=0;
-        page->scan_running=1;
+        installed_page_build_display(page);
     }
     if(page->pinned){
         layout_t *pin=&page->pinned->l;
@@ -823,41 +890,28 @@ static void installed_page_update(void *p){
     }
 
     layout_update(&page->rect.l);
-    page_update_view(&page->rect,page->search,page->list,page->slider);
+    page_update_view(&page->rect,page->search,&page->list->l,page->slider);
 
     installed_page_sync_pin(page);
 
-    /* 过滤词变化时清空列表重新扫描；重建放在这里而不是回调里，
+    /* 过滤词变化时重建显示数组；重建放在这里而不是回调里，
      * 避免在遍历子布局的过程中删除列表项。 */
     if(page->filter_dirty){
         page->filter_dirty=0;
-        if(page->list!=NULL){
-            layout_list_clear(page->list);
-            layout_list_set_slide(page->list,0.0f);
-        }
-        page->scan_index=0;
-        page->scan_running=1;
         page->restore_slide=0.0f;   /* 换过滤词是重新浏览，不恢复旧位置 */
+        installed_page_build_display(page);
     }
 
-    installed_page_scan(page);
+    package_vlist_update_limit(page->list);
     installed_page_sync_empty(page);
 
-    /* 包操作完成后整表重建：卡片是逐帧补进来的，等内容重新长到足够高再
-     * 恢复原来的滚动位置，避免更新一个包就跳回列表顶部。 */
+    /* 整表重建后内容长度立即确定，直接恢复原来的滚动位置。 */
     if(page->restore_slide>0.0f&&page->list!=NULL){
-        float content=layout_list_get_content_height(page->list);
-        float max_offset=content-page->list->l.height;
-        if(max_offset<0.0f){
-            max_offset=0.0f;
+        layout_vlist_update(page->list);
+        if(page->list->can_be_slided){
+            layout_vlist_set_slide(page->list,page->restore_slide);
         }
-        int done=page->scan_index>=page->snapshot_count;
-        if(page->list->can_be_slided&&(max_offset+0.5f>=page->restore_slide||done)){
-            layout_list_set_slide(page->list,page->restore_slide);
-            page->restore_slide=0.0f;
-        }else if(done&&!page->list->can_be_slided){
-            page->restore_slide=0.0f;
-        }
+        page->restore_slide=0.0f;
     }
 
     float width=page->rect.l.width;
@@ -873,8 +927,8 @@ static void installed_page_update(void *p){
     }
 
     if(page->list!=NULL&&page->slider!=NULL){
-        page->slider->all_height=layout_list_get_content_height(page->list);
-        widget_slider_set(page->slider,layout_list_get_slide(page->list));
+        page->slider->all_height=layout_vlist_get_content_height(page->list);
+        widget_slider_set(page->slider,layout_vlist_get_slide(page->list));
     }
 }
 
@@ -897,12 +951,15 @@ static void installed_page_search_change(const char *text,void *data){
 }
 
 static void installed_page_slide(float offset,void *data){
-    layout_list_set_slide((layout_list_t *)data,offset);
+    layout_vlist_set_slide((layout_vlist_t *)data,offset);
 }
 
 static void installed_page_clear(void *p){
     installed_page_t *page=p;
     if(page!=NULL){
+        free(page->display);
+        page->display=NULL;
+        page->display_count=0;
         free(page->snapshot);
         page->snapshot=NULL;
         page->snapshot_count=0;
@@ -933,8 +990,10 @@ static installed_page_t *installed_page_create(void){
 
     page->rect.color=theme_get_color("color.1");
 
-    page->list=package_list_create((layout_t *)&page->rect.l);
-    if(page->list==NULL){
+    page->list=package_vlist_create(
+        (layout_t *)&page->rect.l,installed_page_create_item,page);
+    if(page->list==NULL||
+       !layout_vlist_set_extent_func(page->list,installed_page_item_extent)){
         layout_delete((layout_t *)page);
         return NULL;
     }
@@ -943,7 +1002,7 @@ static installed_page_t *installed_page_create(void){
         (layout_t *)&page->rect.l,
         ALIGN_POS_RIGHT,ALIGN_SIZE_FILL_HEIGHT,
         ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
-        layout_list_get_content_height(page->list),0,
+        layout_vlist_get_content_height(page->list),0,
         installed_page_slide,
         page->list
     );
@@ -1155,18 +1214,20 @@ int init_ui_begin_refresh_packages(void){
 
     /* 重建会清空列表；先记下当前滚动位置，等卡片重新长回来再由
      * installed_page_update() 恢复（首次加载时位置为 0，不受影响）。 */
-    float slide=layout_list_get_slide(page->list);
+    float slide=layout_vlist_get_slide(page->list);
     if(slide>0.5f){
         page->restore_slide=slide;
     }
-    layout_list_clear(page->list);
+    layout_vlist_reset(page->list,0);
+    free(page->display);
+    page->display=NULL;
+    page->display_count=0;
     free(page->snapshot);
     page->snapshot=NULL;
     page->snapshot_count=0;
     page->snapshot=pacman_package_snapshot(&page->snapshot_count);
-    page->scan_index=0;
-    page->scan_running=page->snapshot_count>0?1:0;
-    if(page->snapshot_count==0){
+    installed_page_build_display(page);
+    if(page->display_count==0){
         page->restore_slide=0.0f;
     }
     if(page->slider!=NULL){
@@ -1179,11 +1240,7 @@ int init_ui_begin_refresh_packages(void){
 
 int init_ui_refresh_packages_batch(size_t max_items){
     (void)max_items;
-    installed_page_t *page=installed_page_view;
-    if(page==NULL||page->list==NULL){
-        return 0;
-    }
-    return page->scan_running?1:0;
+    return 0;
 }
 
 void init_ui_stop_threads(void){
@@ -1313,7 +1370,7 @@ static int maintenance_event(void *p,layout_event_t ev,...){
     maintenance_page_t *page=p;
     if(ev==LAYOUT_EV_UPDATE){
         layout_update(p);
-        page_update_view(&page->rect,NULL,page->list,page->slider);
+        page_update_view(&page->rect,NULL,&page->list->l,page->slider);
         if(page->slider){
             page->slider->all_height=layout_list_get_content_height(page->list);
             widget_slider_set(page->slider,layout_list_get_slide(page->list));
@@ -1403,8 +1460,8 @@ int init_ui(const char *icon_path){
         goto fail;
     }
 
-    page_apply_header(packages_page->list);
-    page_apply_header(installed_page->list);
+    page_apply_vlist_header(packages_page->list);
+    page_apply_vlist_header(installed_page->list);
 
     page_label(&packages_page->rect.l,_("Explore"),14.0f,TEXT_TITLE);
     page_label(&installed_page->rect.l,_("Installed"),14.0f,TEXT_TITLE);

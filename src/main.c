@@ -43,10 +43,6 @@ extern const char *const pacman_android_assets[];
 #define TRUE 1
 #define FALSE 0
 
-/* 每帧最多创建的 installed 卡片数：每加完这一批就回到事件循环，
- * 用户不必等所有卡片一次性建完。 */
-#define PACKAGE_UI_BATCH 32
-
 /* 后台枚举线程完成后置 1；主线程据此 join 并刷新 installed 页。 */
 static SDL_AtomicInt packages_ready;
 
@@ -112,7 +108,8 @@ int main(int argc,char *argv[]){
     }
 #endif
 
-    sdlgui_init(WINDOW_TITLE,WINDOW_W,WINDOW_H,NULL,icon_path,NULL);
+    sdlgui_init(WINDOW_TITLE,WINDOW_W,WINDOW_H,icon_path,NULL);
+    sdlgui_i18n_init("pacman-gui");
 #ifdef SDL_PLATFORM_ANDROID
     pacman_i18n_init();
 #endif
@@ -127,6 +124,7 @@ int main(int argc,char *argv[]){
     int ui_ready=init_ui(icon_path);
     SDL_free(icon_owned);
     if(!ui_ready){
+        sdlgui_i18n_quit();
         sdlgui_quit();
         init_ui_quit();
         return 1;
@@ -141,22 +139,19 @@ int main(int argc,char *argv[]){
 #endif
 
     /* UI 已经就绪：在后台线程枚举所有后端的已安装包。主循环只轮询完成
-     * 标志；完成后 join，再按 PACKAGE_UI_BATCH 每帧追加一批卡片，保持界面
-     * 在枚举和建卡期间都可交互。 */
+     * 标志；完成后 join 并刷新快照，卡片由虚拟列表按需生成，保持界面
+     * 在枚举期间可交互。 */
     SDL_SetAtomicInt(&packages_ready,0);
     pthread_t loader;
     int loader_started=pthread_create(&loader,NULL,load_installed_packages,NULL)==0;
     int loader_done=0;
-    int packages_refreshing=0;
     int installed_progress_seen=0;
     if(!loader_started){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      _("Failed to create the package loader thread"));
         pacman_list_installed_all();
         loader_done=1;
-        if(init_ui_begin_refresh_packages()){
-            packages_refreshing=1;
-        }else{
+        if(!init_ui_begin_refresh_packages()){
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                          _("Failed to refresh the installed package list"));
         }
@@ -182,8 +177,9 @@ int main(int argc,char *argv[]){
         int installed_progress=pacman_installed_progress();
         if(installed_progress!=installed_progress_seen){
             installed_progress_seen=installed_progress;
-            if(init_ui_begin_refresh_packages()){
-                packages_refreshing=1;
+            if(!init_ui_begin_refresh_packages()){
+                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                             _("Failed to refresh the installed package list"));
             }
         }
 
@@ -196,9 +192,7 @@ int main(int argc,char *argv[]){
                              _("Failed to join the package loader thread: %d"),join_error);
             }
             installed_progress_seen=pacman_installed_progress();
-            if(init_ui_begin_refresh_packages()){
-                packages_refreshing=1;
-            }else{
+            if(!init_ui_begin_refresh_packages()){
                 SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                              _("Failed to refresh the installed package list"));
             }
@@ -215,20 +209,18 @@ int main(int argc,char *argv[]){
             init_ui_begin_refresh_packages();
             pacman_clear_installed();
             init_ui_begin_refresh_packages();
-            packages_refreshing=0;
             installed_progress_seen=0;
             SDL_SetAtomicInt(&packages_ready,0);
             loader_started=pthread_create(&loader,NULL,load_installed_packages,NULL)==0;
             loader_done=!loader_started;
             if(!loader_started){
                 pacman_list_installed_all();
-                packages_refreshing=init_ui_begin_refresh_packages();
+                if(!init_ui_begin_refresh_packages()){
+                    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                                 _("Failed to refresh the installed package list"));
+                }
                 init_ui_refresh_available_packages();
             }
-        }
-
-        if(packages_refreshing&&!init_ui_refresh_packages_batch(PACKAGE_UI_BATCH)){
-            packages_refreshing=0;
         }
 
         sdlgui_render_frame();
@@ -248,6 +240,7 @@ int main(int argc,char *argv[]){
 
     init_ui_stop_threads();
 
+    sdlgui_i18n_quit();
     sdlgui_quit();
     init_ui_quit();
     return 0;

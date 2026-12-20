@@ -1134,7 +1134,6 @@ void pacman_search_all(const char *keyword){
 
 /* ---- 软件包卡片（原 pacman_gui.c，迁移至此） ---- */
 
-#define PACKAGE_CARD_HEIGHT 104.0f
 #define PACKAGE_MARGIN 16.0f
 #define PACKAGE_BUTTON_GAP 8.0f
 #define PACKAGE_PRIMARY_WIDTH 120.0f
@@ -1223,6 +1222,28 @@ int pacman_package_is_critical(const package_t *package){
         }
     }
     return 0;
+}
+
+static int package_has_people(const package_t *package){
+    if(package==NULL){
+        return 0;
+    }
+    if(package->submitter!=NULL&&package->submitter[0]!='\0'){
+        return 1;
+    }
+    if(package->maintainers!=NULL){
+        for(size_t i=0;package->maintainers[i]!=NULL;i++){
+            const char *item=package->maintainers[i];
+            if(item!=NULL&&item[0]!='\0'){
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+float layout_package_height(const package_t *package){
+    return PACKAGE_CARD_HEIGHT+(package_has_people(package)?22.0f:0.0f);
 }
 
 static void package_set_box(layout_t *l,float x,float y,float w,float h){
@@ -1817,7 +1838,7 @@ layout_rect_t *layout_package_create(package_t *package){
     }
 
     /* 行高在创建时确定，窗口缩放时未进入视口的行也有准确的滚动长度。 */
-    card->rect.l.height=PACKAGE_CARD_HEIGHT+(card->people!=NULL?22.0f:0.0f);
+    card->rect.l.height=layout_package_height(package);
     package_update(card);
     return &card->rect;
 }

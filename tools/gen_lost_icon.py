@@ -5,12 +5,12 @@
 白色问号 + 透明背景。运行时用 SDL_CreateSurfaceFrom() 直接引用这段数据，
 不需要 PNG 解码器，也不需要外部图标文件。
 
-`--png` 可以额外输出一份 PNG 副本，默认主题使用它：
-    assets/default/icon/lost.png
+`--png` 可以额外输出一份 PNG 副本：
+    build/lost-icon.png
 
 用法：
     python3 tools/gen_lost_icon.py -o build/lost_icon.c \
-        --png assets/default/icon/lost.png
+        --png build/lost-icon.png
 """
 
 from __future__ import annotations
@@ -128,7 +128,7 @@ def write_bytes_if_changed(path: Path, data: bytes) -> bool:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate the built-in lost icon C source.")
     parser.add_argument("-o", "--output", default="build/lost_icon.c", help="output .c path")
-    parser.add_argument("--png", help="optional .png copy, e.g. assets/default/icon/lost.png")
+    parser.add_argument("--png", help="optional .png copy, e.g. build/lost-icon.png")
     args = parser.parse_args(argv)
 
     pixels = build_pixels()

@@ -20,10 +20,14 @@ CDS_TAG := v0.4.1
 CDS_SRC := $(CDS_DIR)/cds.c
 SDLGUI_DEP_DIR := $(SRCDIR)/sdlgui
 export SDLGUI_REPO ?= $(if $(wildcard ../sdlgui/.git),$(abspath ../sdlgui),https://github.com/lupupulu/sdlgui.git)
-SDLGUI_REF := eb70ae6edbc3de56a255388a586e98e9ca362926
+SDLGUI_REF := 761b6ad41f33ca49360b539f6f9ae398ef4ace11
 SDLGUI_SRC := $(SDLGUI_DEP_DIR)/src
+SDLGUI_ASSETS := $(SDLGUI_DEP_DIR)/assets
+APP_ASSETS_DIR := build/assets
+APP_ASSETS_STAMP := $(APP_ASSETS_DIR)/.stamp
+APP_ASSETS := assets/icon.svg
 # 在展开源码列表前同步依赖。提交变化时让 make 重读规则，首次克隆及
-# 增删源文件都能在同一次并行构建中生效。清理、资源生成不需要联网。
+# 增删源文件都能在同一次并行构建中生效。清理、翻译和 lost 图标生成不需要联网。
 .DEFAULT_GOAL := all
 .PHONY: prepare-sdlgui
 prepare-sdlgui:
@@ -31,8 +35,8 @@ prepare-sdlgui:
 
 SDLGUI_REV_FILE := build/sdlgui.mk
 ifeq ($(MAKE_RESTARTS),)
-SDLGUI_SKIP := uninstall clean debug compdb font locale prepare-cds prepare-sdlgui android apk \
-               build/pacman_pixel_font.c build/lost_icon.c
+SDLGUI_SKIP := uninstall clean debug compdb locale prepare-cds prepare-sdlgui android apk \
+               build/lost_icon.c
 ifneq ($(filter-out $(SDLGUI_SKIP),$(or $(MAKECMDGOALS),all)),)
 $(SDLGUI_REV_FILE): prepare-sdlgui
 	@mkdir -p $(@D)
@@ -50,9 +54,9 @@ endif
 SDLGUI_OBJS := $(patsubst $(SDLGUI_SRC)/%.c,build/obj/sdlgui/%.o,$(wildcard $(SDLGUI_SRC)/*.c))
 SRCS := $(wildcard $(SRCDIR)/*.c) $(CDS_SRC)
 
-# 嵌入字体：构建时把 assets/ 里的 TTF 转成 build/pacman_pixel_font.c，
+# 嵌入字体：构建时把 SDLGUI 的 TTF 转成 build/pacman_pixel_font.c，
 # 再和 src/*.c 一起编译链接。生成物全部留在 build/ 下，make clean 会清掉。
-FONT_TTF := assets/PacmanPixel-ASCII.ttf
+FONT_TTF := $(SDLGUI_ASSETS)/PacmanPixel-ASCII.ttf
 FONT_C   := build/pacman_pixel_font.c
 FONT_SYM := pacman_pixel_ttf
 FONT_OBJ := build/obj/pacman_pixel_font.o
@@ -222,22 +226,32 @@ $(CDS_DIR)/%.h: | prepare-cds
 prepare-cds:
 	@sh tools/prepare_cds.sh "$(CDS_DIR)" "$(CDS_REPO)" "$(CDS_TAG)"
 
-$(TARGET): $(OBJS)
+$(TARGET): $(OBJS) $(APP_ASSETS_STAMP)
 	@mkdir -p $(dir $@)
 	$(CC) $(OBJS) -o $@ $(LDFLAGS) $(LDLIBS)
 
-# DESTDIR 仅用于打包，运行时路径由 PREFIX 决定。
-THEME_FILES := assets/theme.toml $(wildcard assets/default/*.toml assets/default/icon/*.svg)
+# DESTDIR 仅用于打包，运行时路径由 PREFIX 决定。主题文件来自 SDLGUI 依赖。
+THEME_FILES := $(SDLGUI_ASSETS)/theme.toml \
+	$(wildcard $(SDLGUI_ASSETS)/default/*.toml $(SDLGUI_ASSETS)/default/icon/*.svg)
 DATA_ROOT := $(DESTDIR)$(PREFIX)/share
 .PHONY: install uninstall
-install: all $(INSTALL_MOS) packaging/pacman-gui.desktop assets/icon.svg $(THEME_FILES)
+
+$(APP_ASSETS_STAMP): $(APP_ASSETS) $(SDLGUI_REV_FILE)
+	@rm -rf $(APP_ASSETS_DIR)
+	@mkdir -p $(APP_ASSETS_DIR)
+	cp $(APP_ASSETS) $(APP_ASSETS_DIR)/
+	cp -R $(SDLGUI_ASSETS)/default $(APP_ASSETS_DIR)/
+	cp $(SDLGUI_ASSETS)/theme.toml $(FONT_TTF) $(APP_ASSETS_DIR)/
+	@touch $@
+
+install: all $(INSTALL_MOS) packaging/pacman-gui.desktop assets/icon.svg
 	install -Dm755 $(TARGET) "$(DESTDIR)$(PREFIX)/bin/pacman-gui"
 	install -Dm644 packaging/pacman-gui.desktop "$(DATA_ROOT)/applications/pacman-gui.desktop"
 	install -Dm644 assets/icon.svg "$(DATA_ROOT)/icons/hicolor/scalable/apps/pacman-gui.svg"
 	install -Dm644 LICENSE "$(DATA_ROOT)/licenses/pacman-gui/LICENSE"
 	install -Dm644 $(CDS_DIR)/LICENSE "$(DATA_ROOT)/licenses/pacman-gui/CDS-LICENSE"
 	@set -e; for file in $(THEME_FILES); do \
-		install -Dm644 "$$file" "$(DATA_ROOT)/pacman-gui/$${file#assets/}"; \
+		install -Dm644 "$$file" "$(DATA_ROOT)/pacman-gui/$${file#$(SDLGUI_ASSETS)/}"; \
 	done
 	@set -e; for file in $(INSTALL_MOS); do \
 		install -Dm644 "$$file" "$(DATA_ROOT)/$${file#build/}"; \
@@ -248,7 +262,7 @@ uninstall:
 		"$(DATA_ROOT)/icons/hicolor/scalable/apps/pacman-gui.svg" "$(DATA_ROOT)/licenses/pacman-gui/LICENSE" \
 		"$(DATA_ROOT)/licenses/pacman-gui/CDS-LICENSE"
 	@set -e; for file in $(THEME_FILES); do \
-		rm -f "$(DATA_ROOT)/pacman-gui/$${file#assets/}"; \
+		rm -f "$(DATA_ROOT)/pacman-gui/$${file#$(SDLGUI_ASSETS)/}"; \
 	done
 	@set -e; for file in $(INSTALL_MOS); do \
 		rm -f "$(DATA_ROOT)/$${file#build/}"; \
@@ -344,7 +358,7 @@ app: $(APP_BIN) $(ICNS) $(PLIST_SRC) $(LOCALE_MOS)
 	@mkdir -p $(APP)/Contents/Resources
 	cp $(PLIST_SRC) $(APP)/Contents/Info.plist
 	@rm -rf $(APP)/Contents/Resources/assets
-	cp -R assets $(APP)/Contents/Resources/assets
+	cp -R $(APP_ASSETS_DIR) $(APP)/Contents/Resources/assets
 	@if [ -d build/locale ]; then rm -rf $(APP)/Contents/Resources/locale; cp -R build/locale $(APP)/Contents/Resources/locale; fi
 	@echo "已生成 $(APP)"
 

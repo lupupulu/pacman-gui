@@ -11,7 +11,7 @@ cd "$root"
 abi=${1:-x86_64}
 api=${ANDROID_MIN_API:-21}
 sdlgui_dir=${SDLGUI_DEP_DIR:-src/sdlgui}
-sdlgui_ref=eb70ae6edbc3de56a255388a586e98e9ca362926
+sdlgui_ref=761b6ad41f33ca49360b539f6f9ae398ef4ace11
 
 # SDLGUI 使用固定提交的依赖副本，Android 打包函数也由它提供。
 sh tools/prepare_sdlgui.sh "$sdlgui_dir" "$sdlgui_ref"
@@ -44,7 +44,14 @@ fi
 
 make -s prepare-cds build/pacman_pixel_font.c build/lost_icon.c
 mkdir -p build/android
-python3 tools/gen_android_assets.py assets \
+# 应用图标与 SDLGUI 默认主题/字体一起打入 APK，运行时统一解压到内部存储。
+assets_dir=build/android/assets
+rm -rf "$assets_dir"
+mkdir -p "$assets_dir"
+cp -R assets/. "$assets_dir/"
+cp -R "$sdlgui_dir/assets/default" "$assets_dir/"
+cp "$sdlgui_dir/assets/theme.toml" "$sdlgui_dir/assets/PacmanPixel-ASCII.ttf" "$assets_dir/"
+python3 tools/gen_android_assets.py "$assets_dir" \
     -o build/android/pacman_assets.c --symbol pacman_android_assets
 
 # 从 SVG 渲染 Android 启动图标，避免在仓库里保留多套 PNG。
@@ -134,4 +141,4 @@ ln -sfn "$ANDROID_DEPS/debug.keystore" build/android/deps/debug.keystore
 ANDROID_DEPS="$root/build/android/deps"
 android_package "$root/build/android/pacman-gui-$abi.apk" pacman-gui \
     io.github.lupupulu.pacman_gui build/android/AndroidManifest.xml \
-    assets "build/android/libmain-$abi.so" "$abi" "$res_dir"
+    "$assets_dir" "build/android/libmain-$abi.so" "$abi" "$res_dir"

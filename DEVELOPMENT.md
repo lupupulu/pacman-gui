@@ -6,7 +6,7 @@
 ## 依赖
 
 - C99 编译器（gcc / clang）
-- SDLGUI（构建前通过 Git 同步 `eb70ae6` 提交）
+- SDLGUI（构建前通过 Git 同步 `761b6ad` 提交）
 - SDL3 + SDL3_ttf + SDL3_image 开发包
 - make
 - git（首次构建时克隆 CDS v0.4.1）
@@ -55,11 +55,12 @@ make OPT=-O3 LTO=1
 如果当前提交已经是 `v0.4.1`，`prepare-cds` 会跳过拉取。
 
 `make prepare-sdlgui` 可单独同步 SDLGUI。普通构建优先同步同级 `../sdlgui` 的
-`eb70ae6` 提交，没有同级仓库时从 `https://github.com/lupupulu/sdlgui.git` 获取该提交；
+`761b6ad` 提交，没有同级仓库时从 `https://github.com/lupupulu/sdlgui.git` 获取该提交；
 也可用 `SDLGUI_REPO` 指定其他 Git 地址或本地路径。请在独立仓库开发，
 `src/sdlgui/` 是构建副本。有未提交修改或无法获取提交时会停止构建。
 已有目标提交时允许离线构建。`build/sdlgui.mk` 记录本次使用的提交，
 版本变化时 Make 会重新收集源文件。`make clean` 无需联网。
+`make` 会把应用图标与 SDLGUI 的默认主题/字体合并到 `build/assets/`，供开发构建运行。
 
 `make` 在 macOS 上没有装 pkg-config 也能工作：Makefile 会退回
 `$(brew --prefix)` 下的 `include/` 和 `lib/`；装了 pkg-config 则自动使用
@@ -75,8 +76,8 @@ build/pacman-gui.app/Contents/
 ├── Info.plist
 ├── MacOS/pacman-gui
 └── Resources/
-    ├── assets/           主题配置与图标
-    └── pacman-gui.icns   由 assets/icon-1024.png 生成
+    ├── assets/           应用图标与 SDLGUI 主题/字体
+    └── pacman-gui.icns   由 build/icon-1024.png 生成
 ```
 
 Dock 图标、菜单栏名称和高分屏支持都来自这个包；直接运行
@@ -143,19 +144,14 @@ tools/prepare_cds.sh  克隆、校验并切换 CDS 标签
 packaging/macos/Info.plist   macOS 应用包信息
 build/pacman_pixel_font.c    构建时生成的嵌入字体源（已被 .gitignore 忽略）
 build/lost_icon.c            构建时生成的内置 lost 图标源（已被 .gitignore 忽略）
+build/assets/                应用图标与 SDLGUI 主题/字体合并后的运行资源（已被 .gitignore 忽略）
 build/locale/<lang>/LC_MESSAGES/pacman-gui.mo  由 po/*.po 编译的翻译（已被 .gitignore 忽略）
 po/*.po                      界面翻译源文件
-assets/theme.toml            主题名映射（theme 参数 -> 主题目录名）
-assets/default/config.toml   默认主题的共享设置与切片文件映射
-assets/default/light.toml    浅色配色
-assets/default/dark.toml     深色配色
-assets/default/icon/*.svg     默认主题图标源文件，运行时由 SDL3_image 直接加载
-assets/default/icon/*.png     可选 PNG 回退资源
-assets/icon.svg               应用窗口图标，运行时直接加载
-assets/icon.png               桌面/打包用 PNG 图标
-assets/icon-1024.png          macOS ICNS 母版
+src/sdlgui/assets/theme.toml        SDLGUI 主题名映射（theme 参数 -> 主题目录名）
+src/sdlgui/assets/default/          SDLGUI 默认主题配置与图标
+assets/icon.svg                     应用窗口图标，运行时直接加载
 tools/         字体、图标、icns 与编译数据库生成脚本
-assets/        主题、字体、图标
+assets/        应用图标
 build/         构建产物（已被 .gitignore 忽略）
 ```
 
@@ -186,7 +182,7 @@ build/         构建产物（已被 .gitignore 忽略）
 
 ## 系统字体与嵌入字体
 
-`assets/PacmanPixel-ASCII.ttf` 在构建时由 `tools/ttf_to_c.py` 转成
+`src/sdlgui/assets/PacmanPixel-ASCII.ttf` 在构建时由 `tools/ttf_to_c.py` 转成
 `build/pacman_pixel_font.c`，随后编译并自动链接进可执行文件，运行时不需要外部字体文件。
 生成物只留在 `build/` 下，`make clean` 会一起清掉；修改字体后普通 `make` 会自动重新生成，
 也可以显式运行 `make font`。
@@ -236,14 +232,14 @@ build/         构建产物（已被 .gitignore 忽略）
 由 `tools/gen_lost_icon.py` 在构建时生成到 `build/lost_icon.c`，和嵌入字体一样
 链接进可执行文件，运行时不需要外部图片。
 
-开关旋钮图标是纯运行时主题资源，默认文件为 `assets/default/icon/knob.svg`；
+开关旋钮图标是纯运行时主题资源，默认文件为 SDLGUI 的 `assets/default/icon/knob.svg`；
 它不会嵌入可执行文件。实际加载的旋钮保持原色，如果主题没有提供旋钮，则回退到
 lost 问号并按文字色着色。其余图标都按当前 `TEXT_CONTEXT` 的文字颜色着色，
 因此浅色和深色配色下都能看清。默认主题提供 `lost`、`knob`、`package`、
 `installed`、`install`、`update`、`delete`、`settings` 和 `warning` 图标。
 
-默认主题直接加载 `assets/default/icon/*.svg`，不需要预先渲染 PNG。仓库保留的
-同名 PNG 仅用于兼容旧主题或作为可选回退；确实需要导出时可运行：
+默认主题直接加载 SDLGUI 的 `assets/default/icon/*.svg`，不需要预先渲染 PNG。
+需要同名 PNG 作为兼容回退时，可用脚本导出到 `build/theme-icons/`：
 
 ```sh
 sh tools/render_icons.sh
@@ -253,7 +249,7 @@ sh tools/render_icons.sh
 
 ```sh
 python3 tools/gen_lost_icon.py -o build/lost_icon.c \
-    --png assets/default/icon/lost.png
+    --png build/lost-icon.png
 ```
 
 ### 图标 + 文字
@@ -306,7 +302,7 @@ int on = sw->on;
 
 开关悬停时不会额外高亮，只保留开/关两种轨道颜色。
 
-旋钮使用主题图标 `knob`（默认文件 `assets/default/icon/knob.svg`），
+旋钮使用主题图标 `knob`（默认文件为 SDLGUI 的 `assets/default/icon/knob.svg`），
 通过 `theme_obtain_icon("knob",knob_height)` 取得；按原图颜色绘制，不再按颜色字段
 着色。图标默认铺满开关高度，因此圆形边缘与开关上下外沿对齐；主题没有提供该
 图标时回退到 lost 问号。
@@ -352,7 +348,7 @@ if(cb!=NULL){
 `widget_checkbox_set()` 只设置状态并启动动画。快速反向切换会从当前进度继续。
 设置 `controllable=0` 可禁止用户切换。
 
-勾号使用主题图标 `check`，默认文件为 `assets/default/icon/check.svg`，颜色由 `checkbox.check` 指定。
+勾号使用主题图标 `check`，默认文件为 SDLGUI 的 `assets/default/icon/check.svg`，颜色由 `checkbox.check` 指定。
 侧栏每组默认全选。点击第一项可全选或清空本组，逐项勾选时第一项同步反映是否全选。
 同组取并集，来源与安装原因取交集。全选表示不限，空选不匹配任何包。
 
@@ -607,7 +603,7 @@ layout_label_t *label = layout_label_create(
   `pacman_package_is_critical()` 写入 `package_t.need_warning`：第一次点击
   只把按钮文字改成 `\\warning + 原操作`（例如 `\\warning \\install reinstall`），
   第二次点击才真正启动操作；操作被后端拒绝时按钮恢复原文。图标名是
-  `warning`，默认主题提供 `assets/default/icon/warning.svg`。
+  `warning`，默认主题提供 SDLGUI 的 `assets/default/icon/warning.svg`。
 - 关键包规则在 `pacman.c` 的 `package_critical_rules[]`，按名字前缀 +
   `-` 边界匹配，包含 `linux*`、`nvidia*`、`xf86-video*`、`mesa*`、
   `amdgpu*`、`dkms*`、`systemd*`、`glibc*`、`gcc-libs*`、`grub*`、
@@ -1092,7 +1088,7 @@ widget_input_focus(search);                   // 直接聚焦
 `default/config.toml`，仍找不到则使用内置主题。主题加载逻辑独立在
 `sdlgui_theme_init()` 中，由 `sdlgui_init()` 调用。
 
-例如仓库里的 `assets/theme.toml`：
+例如 SDLGUI 的 `src/sdlgui/assets/theme.toml`：
 
 ```toml
 default = "default"
@@ -1113,7 +1109,7 @@ Linux 读取 KDE 的 `kdeglobals`，其他平台保留切片颜色。Windows 标
 
 未设置 `SDLGUI_THEME_PATH` 时，搜索路径依次是：
 
-- 可执行文件/应用包所在目录下的 `assets`、`../assets`（开发时的仓库根）、`themes`
+- 可执行文件/应用包所在目录下的 `assets`、`../assets`、`themes`；开发时由构建生成到 `build/assets/`
 - macOS：`~/Library/Application Support/sdlgui`、`/Library/Application Support/sdlgui`、
   `/opt/homebrew/share/sdlgui`、`/usr/local/share/sdlgui`
 - Linux：`/usr/share/sdlgui`、`~/.local/share/sdlgui`、`~/.config/sdlgui`
@@ -1121,7 +1117,7 @@ Linux 读取 KDE 的 `kdeglobals`，其他平台保留切片颜色。Windows 标
 `SDLGUI_THEME_PATH` 环境变量会完全覆盖这份列表。例如在仓库根目录测试示例主题：
 
 ```bash
-SDLGUI_THEME_PATH=assets ./build/pacman-gui
+SDLGUI_THEME_PATH=build/assets ./build/pacman-gui
 ```
 
 应用图标同理：`sdlgui_init()` 先按当前目录/绝对路径找，再找
@@ -1266,7 +1262,7 @@ Android 目标的编译入口是 `make android`（`tools/build_android.sh`），
 额外做四件事：
 
 - **按 dp 布局**：SDLGUI 在 Android 上把窗口像素尺寸除以屏幕密度作为逻辑尺寸，
-  字体按密度栅格化，所以 `assets/default/config.toml` 里的 pt/px 数值在手机和桌面上
+  字体按密度栅格化，所以 `src/sdlgui/assets/default/config.toml` 里的 pt/px 数值在手机和桌面上
   观感一致；窗口最小尺寸由系统管理，`sdlgui_set_min_window_size()` 在 Android 上不生效。
 - **事件坐标**：触摸/鼠标事件在入队前换算成逻辑坐标；单指上下拖动由 SDLGUI 滚动
   手指下的列表或整页，点击仍走合成的鼠标事件。输入框获得焦点时调用 SDL_StartTextInput
@@ -1274,7 +1270,8 @@ Android 目标的编译入口是 `make android`（`tools/build_android.sh`），
 - **系统字体**：Android 没有 fontconfig，SDLGUI 的 Android 字体后端从 `/system/fonts`
   选字体；主题里的 `sans-serif` 会解析到 Noto Sans CJK 的简体中文 face。
 - **assets 解压**：APK 里的 assets 只能通过 SDL_IOFromFile 读取，而 CDS 的 `confc_load`
-  用 fopen。构建时 `tools/gen_android_assets.py` 把 `assets/` 的文件清单生成
+  用 fopen。构建时 `tools/build_android.sh` 先把 `assets/` 与 SDLGUI 主题/字体合并到
+  `build/android/assets/`，再由 `tools/gen_android_assets.py` 生成文件清单
   `build/android/pacman_assets.c`，`src/main.c` 启动时调用
   `sdlgui_prepare_assets("assets", pacman_android_assets)` 解压到应用内部存储，
   再把 `SDLGUI_THEME_PATH` 和窗口图标指向解压后的绝对路径。

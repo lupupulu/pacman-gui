@@ -55,7 +55,7 @@ esac
 """)
     msys.chmod(0o755)
     env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
-               SDLGUI_THEME_PATH=str(Path("assets").resolve()), MSYS2_ROOT=tmp, HOME=tmp, WINEPREFIX=tmp, XDG_DATA_HOME=tmp, PATH=tmp)
+               SDLGUI_THEME_PATH=str(Path("src/sdlgui/assets").resolve()), MSYS2_ROOT=tmp, HOME=tmp, WINEPREFIX=tmp, XDG_DATA_HOME=tmp, PATH=tmp)
     subprocess.run(["./build/backends-test"], env=env, check=True, timeout=15)
     assert (root / "actions").read_text().splitlines() == [
         "update --appstream --noninteractive",

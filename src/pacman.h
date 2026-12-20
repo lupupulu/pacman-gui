@@ -195,6 +195,9 @@ void pacman_search_run(void);
 /* begin + run；同步调用时使用。 */
 void pacman_search_all(const char *keyword);
 
+/* 软件包卡片的基础高度和实际高度（包含维护者/提交者信息时增加一行）。 */
+#define PACKAGE_CARD_HEIGHT 104.0f
+float layout_package_height(const package_t *package);
 /* 生成一张软件包卡片（首页 packages/installed 共用）。 */
 layout_rect_t *layout_package_create(package_t *package);
 layout_rect_t *layout_manager_create(pacman_t *backend,const char *name,

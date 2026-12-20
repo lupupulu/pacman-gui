@@ -69,9 +69,9 @@ static void check_progress(package_t *user,package_t *system){
     widget_tabs_select(tabs,1);
     sdlgui_render_frame();
     layout_t *page=tabs->pages[1];
-    layout_list_t *list=(layout_list_t *)page->sons[0];
+    layout_vlist_t *list=(layout_vlist_t *)page->sons[0];
     size_t children=page->son_size;
-    size_t rows=list->sons.size;
+    size_t rows=list->count;
     assert(rows==pacman_package_count());
 
     pacman_t *backend=user->from;
@@ -80,7 +80,7 @@ static void check_progress(package_t *user,package_t *system){
     assert(pacman_action_start(user,PACMAN_ACTION_UPDATE));
     assert(pacman_action_matches(user)&&!pacman_action_matches(system));
     wait_progress(-1);
-    assert(page->son_size==children+1&&list->sons.size==rows-1);
+    assert(page->son_size==children+1&&list->count==rows-1);
     layout_t *pin=page->sons[children];
     assert(pin->y+pin->height==list->l.y&&pin->width>0);
     widget_progress_t *bar=(widget_progress_t *)pin->sons[pin->son_size-2];
@@ -99,7 +99,7 @@ static void check_progress(package_t *user,package_t *system){
     }
     backend->update_package=update;
     sdlgui_render_frame();
-    assert(page->son_size==children&&list->sons.size==rows);
+    assert(page->son_size==children&&list->count==rows);
 
     widget_tabs_select(tabs,2);
     sdlgui_render_frame();
@@ -126,7 +126,7 @@ static void check_progress(package_t *user,package_t *system){
 }
 
 int main(void){
-    sdlgui_init("test",900,680,NULL,NULL,NULL);
+    sdlgui_init("test",900,680,NULL,NULL);
     assert(pacman_init_all()==3);
     pacman_list_installed_all();
     check_readonly("wine","Wine 示例");
