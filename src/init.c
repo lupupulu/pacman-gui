@@ -275,8 +275,7 @@ static void packages_page_mark_installed(package_t *package){
     package->reason=installed->reason;
     char *version=page_strdup(installed->version);
     if(version!=NULL){
-        free(package->version);
-        package->version=version;
+        pacman_package_set_version(package,version);
     }
     free(package->new_version);
     package->new_version=NULL;
@@ -1048,8 +1047,12 @@ static installed_page_t *installed_page_create(void){
 }
 
 static void package_filters_refresh(void){
-    packages_page_view->filter_dirty=1;
-    installed_page_view->filter_dirty=1;
+    if(packages_page_view){
+        packages_page_view->filter_dirty=1;
+    }
+    if(installed_page_view){
+        installed_page_view->filter_dirty=1;
+    }
 }
 
 static void package_filter_changed(int on,void *data){
@@ -1208,8 +1211,9 @@ int init_ui_handle_event(const SDL_Event *event){
 
 int init_ui_begin_refresh_packages(void){
     installed_page_t *page=installed_page_view;
-    if(page==NULL||page->list==NULL){
-        return 0;
+    if(!page){
+        /* 尚未打开或已经回收，首次显示时读取最新快照。 */
+        return main_sidebar!=NULL;
     }
 
     /* 重建会清空列表；先记下当前滚动位置，等卡片重新长回来再由
@@ -1297,7 +1301,7 @@ static int settings_page_event(void *p,layout_event_t ev,...){
 static int settings_page_info(settings_page_t *page,const char *icon_path){
     layout_t *parent=&page->rect.l;
     /* 主题图标会按文字颜色着色，应用图标需要保留原色。 */
-    page->icon=IMG_LoadTexture(sdlgui_get_renderer(),icon_path);
+    page->icon=icon_path?IMG_LoadTexture(sdlgui_get_renderer(),icon_path):NULL;
     if(page->icon==NULL){
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,_("Icon load failed: %s"),SDL_GetError());
     }
@@ -1332,6 +1336,7 @@ typedef struct {
     layout_rect_t rect;
     layout_list_t *list;
     widget_slider_t *slider;
+    float restore_slide;
 }maintenance_page_t;
 
 static const char *manager_name(pacman_t *backend){
@@ -1371,6 +1376,11 @@ static int maintenance_event(void *p,layout_event_t ev,...){
     if(ev==LAYOUT_EV_UPDATE){
         layout_update(p);
         page_update_view(&page->rect,NULL,&page->list->l,page->slider);
+        if(page->restore_slide>0&&page->list->l.height>0){
+            layout_list_update(page->list);
+            layout_list_set_slide(page->list,page->restore_slide);
+            page->restore_slide=0;
+        }
         if(page->slider){
             page->slider->all_height=layout_list_get_content_height(page->list);
             widget_slider_set(page->slider,layout_list_get_slide(page->list));
@@ -1382,6 +1392,10 @@ static int maintenance_event(void *p,layout_event_t ev,...){
         return 0;
     }
     return LAYOUT_EVENT_UNHANDLED;
+}
+
+static void maintenance_slide(float offset,void *data){
+    layout_list_set_slide((layout_list_t *)data,offset);
 }
 
 static layout_t *maintenance_create(void){
@@ -1415,7 +1429,7 @@ static layout_t *maintenance_create(void){
         &page->rect.l,ALIGN_POS_RIGHT,ALIGN_SIZE_FILL_HEIGHT,
         ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
         layout_list_get_content_height(page->list),0,
-        installed_page_slide,page->list
+        maintenance_slide,page->list
     );
     if(!page->slider){
         goto fail;
@@ -1429,9 +1443,156 @@ fail:
     return NULL;
 }
 
+enum {
+    PAGE_EXPLORE,
+    PAGE_INSTALLED,
+    PAGE_MAINTENANCE,
+    PAGE_SETTINGS,
+    PAGE_COUNT
+};
+
+typedef struct {
+    layout_t l;
+    layout_t *content;
+    size_t index;
+    Uint64 last_used;
+    char text[128];
+    float slide;
+    char *icon_path;
+    int pending_search;
+}page_slot_t;
+
+static layout_t *page_content_create(page_slot_t *slot){
+    if(slot->index==PAGE_MAINTENANCE){
+        layout_t *content=maintenance_create();
+        if(content){
+            maintenance_page_t *page=(maintenance_page_t *)content;
+            page->restore_slide=slot->slide;
+        }
+        return content;
+    }
+    if(slot->index==PAGE_SETTINGS){
+        settings_page_t *page=layout_create(
+            sizeof(*page),NULL,0,0,settings_page_event,ALIGN_POS_FREE,ALIGN_SIZE_FIXED
+        );
+        if(!page){
+            return NULL;
+        }
+        if(!page_label(&page->rect.l,_("Settings"),14,TEXT_TITLE)||
+            !settings_page_info(page,slot->icon_path)){
+            layout_delete(&page->rect.l);
+            return NULL;
+        }
+        return &page->rect.l;
+    }
+    if(slot->index==PAGE_INSTALLED){
+        installed_page_t *page=installed_page_create();
+        if(!page){
+            return NULL;
+        }
+        page_apply_vlist_header(page->list);
+        page_label(&page->rect.l,_("Installed"),14,TEXT_TITLE);
+        SDL_strlcpy(page->filter,slot->text,sizeof(page->filter));
+        widget_input_set_text(page->search,page->filter);
+        page->restore_slide=slot->slide;
+        return &page->rect.l;
+    }
+    packages_page_t *page=packages_page_create();
+    if(!page){
+        return NULL;
+    }
+    page_apply_vlist_header(page->list);
+    page_label(&page->rect.l,_("Explore"),14,TEXT_TITLE);
+    if(slot->text[0]||slot->pending_search){
+        SDL_strlcpy(page->keyword,slot->text,sizeof(page->keyword));
+        widget_input_set_text(page->search,page->keyword);
+        if(slot->pending_search){
+            page->keyword_dirty=1;
+        }else{
+            page->restore_slide=slot->slide;
+            packages_page_rebuild_results(page);
+        }
+    }
+    return &page->rect.l;
+}
+
+/* tabs 只持有轻量占位布局。首次进入时再创建控件和纹理。 */
+static int page_slot_event(void *p,layout_event_t ev,...){
+    page_slot_t *slot=p;
+    if(ev==LAYOUT_EV_CLEAR){
+        free(slot->icon_path);
+        return 0;
+    }
+    if(ev!=LAYOUT_EV_UPDATE){
+        return LAYOUT_EVENT_UNHANDLED;
+    }
+    layout_update(p);
+    slot->last_used=SDL_GetTicks();
+    if(slot->content){
+        return 0;
+    }
+    layout_t *content=page_content_create(slot);
+    if(!content||!layout_attach(content,&slot->l)){
+        if(content){
+            layout_delete(content);
+        }
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("Failed to create page"));
+        return 0;
+    }
+    slot->content=content;
+    content->align_pos=ALIGN_POS_CENTER;
+    content->align_size=ALIGN_SIZE_FILL;
+    if(slot->index==PAGE_INSTALLED){
+        installed_page_view=(installed_page_t *)content;
+        init_ui_begin_refresh_packages();
+    }else if(slot->index==PAGE_EXPLORE){
+        packages_page_view=(packages_page_t *)content;
+    }
+    return 0;
+}
+
+/* 仅在事件遍历之外释放隐藏页。后台搜索仍引用页面时必须等待它结束。 */
+void init_ui_release_idle_pages(Uint64 now){
+    if(!main_sidebar){
+        return;
+    }
+    widget_tabs_t *tabs=main_sidebar->tabs;
+    for(size_t i=0;i<PAGE_COUNT;i++){
+        page_slot_t *slot=(page_slot_t *)tabs->pages[i];
+        if(i==tabs->now_page||!slot->content||now<slot->last_used||now-slot->last_used<60000){
+            continue;
+        }
+        if(i==PAGE_EXPLORE){
+            packages_page_t *page=packages_page_view;
+            if(page->searching&&!pacman_search_done()){
+                continue;
+            }
+            if(page->searching){
+                pthread_join(page->thread,NULL);
+                page->searching=0;
+            }
+            slot->pending_search=page->keyword_dirty;
+            SDL_strlcpy(slot->text,page->keyword,sizeof(slot->text));
+            slot->slide=layout_vlist_get_slide(page->list);
+            packages_page_view=NULL;
+        }else if(i==PAGE_INSTALLED){
+            installed_page_t *page=installed_page_view;
+            SDL_strlcpy(slot->text,page->filter,sizeof(slot->text));
+            slot->slide=layout_vlist_get_slide(page->list);
+            installed_page_view=NULL;
+        }else if(i==PAGE_MAINTENANCE){
+            maintenance_page_t *page=(maintenance_page_t *)slot->content;
+            slot->slide=layout_list_get_slide(page->list);
+        }
+        layout_detach(slot->content);
+        layout_delete(slot->content);
+        slot->content=NULL;
+    }
+}
+
 int init_ui(const char *icon_path){
     layout_root_update();
-    const widget_sidebar_item_t navigation[]={
+    const widget_sidebar_item_t navigation[PAGE_COUNT]={
         {.text=_("Explore"),.icon="package"},
         {.text=_("Installed"),.icon="installed"},
         {.text=_("Packages"),.icon="update"},
@@ -1445,29 +1606,23 @@ int init_ui(const char *icon_path){
         return 0;
     }
 
-    packages_page_t *packages_page=packages_page_create();
-    installed_page_t *installed_page=installed_page_create();
-    settings_page_t *settings_page=layout_create(sizeof(*settings_page),NULL,0.0f,0.0f,
-        settings_page_event,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
-    layout_t *pages[]={
-        (layout_t *)packages_page,
-        (layout_t *)installed_page,
-        maintenance_create(),
-        (layout_t *)settings_page
-    };
     widget_tabs_t *tabs=sidebar->tabs;
-    if(packages_page==NULL||installed_page==NULL||!pages[2]||settings_page==NULL){
-        goto fail;
-    }
-
-    page_apply_vlist_header(packages_page->list);
-    page_apply_vlist_header(installed_page->list);
-
-    page_label(&packages_page->rect.l,_("Explore"),14.0f,TEXT_TITLE);
-    page_label(&installed_page->rect.l,_("Installed"),14.0f,TEXT_TITLE);
-    if(!page_label(&settings_page->rect.l,_("Settings"),14.0f,TEXT_TITLE)||
-        !settings_page_info(settings_page,icon_path)){
-        goto fail;
+    layout_t *pages[PAGE_COUNT]={0};
+    for(size_t i=0;i<count;i++){
+        page_slot_t *slot=layout_create(
+            sizeof(*slot),NULL,0,0,page_slot_event,ALIGN_POS_FREE,ALIGN_SIZE_FIXED
+        );
+        if(!slot){
+            goto fail;
+        }
+        pages[i]=&slot->l;
+        slot->index=i;
+        if(i==PAGE_SETTINGS&&icon_path){
+            slot->icon_path=page_strdup(icon_path);
+            if(!slot->icon_path){
+                goto fail;
+            }
+        }
     }
 
     widget_set_tabs(tabs,pages,count);
@@ -1486,8 +1641,6 @@ int init_ui(const char *icon_path){
     }
     sidebar->controls=&filters->l;
     main_sidebar=sidebar;
-    packages_page_view=packages_page;
-    installed_page_view=installed_page;
     layout_root_update();
     return 1;
 

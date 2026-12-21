@@ -13,7 +13,7 @@ else
 TEST_SDLGUI_OBJS := $(filter build/obj/sdlgui/% build/obj/CDS/%,$(OBJS)) $(FONT_OBJ) $(LOST_ICON_OBJ)
 
 ifeq ($(shell uname -s),Linux)
-build/obj/backend_pacman.o: src/pacman.c
+build/obj/backend_pacman.o: src/pacman.c | prepare-cds
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -UHAVE_LIBALPM -UHAVE_HOMEBREW -c $< -o $@
 

@@ -6,7 +6,7 @@
 # 非内置主题（加载了 config.toml）才会启用 gettext，内建主题保持英文。
 msgid ""
 msgstr ""
-"Project-Id-Version: pacman-gui 0.0.3\n"
+"Project-Id-Version: pacman-gui 0.0.4\n"
 "Report-Msgid-Bugs-To: \n"
 "PO-Revision-Date: 2026-12-12 22:20+0800\n"
 "Last-Translator: Zhang Cw\n"
@@ -337,3 +337,6 @@ msgstr "该包非pacman-gui管理"
 
 msgid "Show more PKGBUILD"
 msgstr "显示更多 PKGBUILD 内容"
+
+msgid "Failed to create page"
+msgstr "无法创建页面"

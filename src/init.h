@@ -30,8 +30,9 @@
 int init_ui(const char *icon_path);
 /* 侧栏处理了事件时返回 1；其他事件由 SDLGUI 处理。 */
 int init_ui_handle_event(const SDL_Event *event);
-/* 开始重建 installed 页：重新取包快照、按当前过滤条件构建显示数组，
- * 并重置虚拟列表。调用前必须确保后台枚举线程已经结束（例如 pthread_join）。 */
+/* 主循环在事件处理后调用，回收长时间未访问的页面内容。 */
+void init_ui_release_idle_pages(Uint64 now);
+/* 从已发布的注册表快照重建已安装页。尚未创建的页面在打开时取最新快照。 */
 int init_ui_begin_refresh_packages(void);
 /* 保留的兼容接口：虚拟列表按需生成可见卡片，不再分批创建，返回 0。 */
 int init_ui_refresh_packages_batch(size_t max_items);

@@ -11,7 +11,7 @@ cd "$root"
 abi=${1:-x86_64}
 api=${ANDROID_MIN_API:-21}
 sdlgui_dir=${SDLGUI_DEP_DIR:-src/sdlgui}
-sdlgui_ref=761b6ad41f33ca49360b539f6f9ae398ef4ace11
+sdlgui_ref=02fc0f977d5d315a53aae44b118976c74619e35c
 
 # SDLGUI 使用固定提交的依赖副本，Android 打包函数也由它提供。
 sh tools/prepare_sdlgui.sh "$sdlgui_dir" "$sdlgui_ref"

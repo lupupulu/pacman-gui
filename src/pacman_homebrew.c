@@ -44,27 +44,13 @@ static char *homebrew_strdup(const char *text){
     return copy;
 }
 
-/* 读取一个 brew 条目并交给全局注册表，字段所有权同时转交 pkg_add()。 */
 static int homebrew_append(const char *name,const char *version,const char *meta,pkg_reason_t reason){
-    package_t pkg;
-    memset(&pkg,0,sizeof(pkg));
-
-    pkg.reason=reason;
-    pkg.from=homebrew_self();
-    pkg.meta_data=(char *)meta;
-    pkg.name=homebrew_strdup(name);
-    pkg.version=homebrew_strdup(version);
-    pkg.stat=PKG_STAT_INSTALLED;
-    pkg.size=(unsigned long)-1;
-
-    if(pkg.name==NULL||pkg.version==NULL){
-        free(pkg.name);
-        free(pkg.version);
-        return 0;
-    }
-
-    pkg_add(&pkg);
-    return 1;
+    package_t pkg={
+        .from=homebrew_self(),.reason=reason,.meta_data=(char *)meta,
+        .name=(char *)name,.version=(char *)version,
+        .stat=PKG_STAT_INSTALLED,.size=(unsigned long)-1
+    };
+    return version&&pkg_add_borrowed(&pkg);
 }
 
 static const char *homebrew_binary(void){
@@ -308,20 +294,11 @@ static int homebrew_search_flag(const char *flag,const char *meta,const char *ke
             continue;
         }
 
-        package_t pkg;
-        memset(&pkg,0,sizeof(pkg));
-        pkg.from=homebrew_self();
-        pkg.meta_data=(char *)meta;
-        pkg.name=homebrew_strdup(name);
-        pkg.version=homebrew_strdup("unknown");
-        pkg.stat=PKG_STAT_NULL;
-        pkg.size=(unsigned long)-1;
-        if(pkg.name==NULL||pkg.version==NULL){
-            free(pkg.name);
-            free(pkg.version);
-            continue;
-        }
-        pkg_available_add(&pkg);
+        package_t pkg={
+            .from=homebrew_self(),.meta_data=(char *)meta,.name=name,
+            .version="unknown",.stat=PKG_STAT_NULL,.size=(unsigned long)-1
+        };
+        pkg_available_add_borrowed(&pkg);
     }
 
     int status=pclose(pipe);
@@ -538,8 +515,7 @@ static int homebrew_query_installed(package_t *pkg){
     if(version==NULL){
         return 0;
     }
-    free(pkg->version);
-    pkg->version=version;
+    pacman_package_set_version(pkg,version);
     free(pkg->new_version);
     pkg->new_version=NULL;
     pkg->update_available=0;

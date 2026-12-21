@@ -33,6 +33,7 @@
 #include "pacman_alpm.h"
 #include "sdlgui_i18n.h"
 #include <alpm.h>
+#include "CDS/darray.h"
 #include "pacman_aur.h"
 
 static pacman_t alpm_backend;
@@ -40,11 +41,6 @@ static pacman_t *alpm_self(void);
 static void alpm_search_aur(const char *keyword);
 static int alpm_check_aur_updates(void);
 static int alpm_run_aur_action(package_t *pkg,int action);
-static alpm_handle_t *alpm_handle=NULL;
-/* 外部 pacman 事务不会更新本进程的 libalpm 本地数据库缓存；每次重新
- * 枚举前重建 handle，避免删除后还从缓存里读到旧包。递归 resync 期间
- * 不能重开 handle，否则外层遍历的 alpm_pkg_t 会失效。 */
-static int alpm_listing_depth=0;
 /* pacman -Qm 的缓存，用于查询本地包是否来自 AUR。 */
 static char **alpm_foreign_names=NULL;
 static size_t alpm_foreign_name_count=0;
@@ -62,119 +58,50 @@ static char *alpm_strdup(const char *text){
     return copy;
 }
 
-/* 把 alpm 的许可证链表复制成以 NULL 结尾的字符串数组。
- * 没有许可证或分配失败时返回 NULL。 */
-static char **alpm_copy_licenses(alpm_list_t *licenses){
-    if(licenses==NULL){
-        return NULL;
-    }
-
-    size_t count=0;
-    for(alpm_list_t *i=licenses;i!=NULL;i=i->next){
-        const char *text=(const char *)i->data;
-        if(text!=NULL&&text[0]!='\0'){
-            count++;
-        }
-    }
-    if(count==0){
-        return NULL;
-    }
-
-    char **result=calloc(count+1,sizeof(*result));
-    if(result==NULL){
-        return NULL;
-    }
-
-    size_t out=0;
-    for(alpm_list_t *i=licenses;i!=NULL;i=i->next){
-        const char *text=(const char *)i->data;
-        if(text==NULL||text[0]=='\0'){
-            continue;
-        }
-        result[out]=alpm_strdup(text);
-        if(result[out]==NULL){
-            for(size_t j=0;j<out;j++){
-                free(result[j]);
-            }
-            free(result);
-            return NULL;
-        }
-        out++;
-    }
-    result[out]=NULL;
-    return result;
-}
-
-static void alpm_free_licenses(char **licenses){
-    if(licenses==NULL){
-        return;
-    }
-    for(char **i=licenses;*i!=NULL;i++){
-        free(*i);
-    }
-    free(licenses);
-}
-
 int pacman_alpm_available(void){
     return access("/var/lib/pacman/local",R_OK)==0;
 }
 
-/* 打开本地数据库句柄；重复调用直接复用。pacman_quit_all() 负责释放。 */
-static int alpm_open(void){
-    if(alpm_handle!=NULL){
-        return 1;
-    }
-
+/* 每次查询独立持有数据库。递归重扫和并发查询不会使外层包指针失效。 */
+static alpm_handle_t *alpm_open(void){
     alpm_errno_t error=ALPM_ERR_OK;
-    alpm_handle=alpm_initialize("/","/var/lib/pacman/",&error);
-    if(alpm_handle==NULL){
+    alpm_handle_t *handle=alpm_initialize("/","/var/lib/pacman/",&error);
+    if(!handle){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "alpm: initialize failed: %s",alpm_strerror(error));
-        return 0;
+            "alpm: initialize failed: %s",alpm_strerror(error)
+        );
     }
-    return 1;
+    return handle;
 }
 
-/* 丢弃 libalpm 的本地数据库缓存，重新打开 handle。 */
-static int alpm_reopen(void){
-    if(alpm_handle!=NULL){
-        alpm_release(alpm_handle);
-        alpm_handle=NULL;
+typedef darray_t(char *) alpm_licenses_t;
+
+/* 临时指针数组跨包复用，许可证和其他字段在登记时只复制一次。 */
+static int alpm_append(alpm_pkg_t *source,alpm_licenses_t *licenses){
+    da_reset(licenses);
+    for(alpm_list_t *i=alpm_pkg_get_licenses(source);i;i=i->next){
+        char *text=i->data;
+        if(text&&*text&&da_add(sizeof(text),licenses,&text)){
+            return 0;
+        }
     }
-    return alpm_open();
-}
-
-/* 读取一个 alpm 包并交给全局注册表，字段所有权同时转交 pkg_add()。
- * 安装原因与名称一起保留，供两页共用的筛选器查询。 */
-static int alpm_append(alpm_pkg_t *source){
-    package_t pkg;
-    memset(&pkg,0,sizeof(pkg));
-
-    pkg.from=alpm_self();
-    pkg.meta_data="local";
-    pkg.reason=alpm_pkg_get_reason(source)==ALPM_PKG_REASON_DEPEND?PKG_REASON_DEPENDENCY:PKG_REASON_EXPLICIT;
-    pkg.name=alpm_strdup(alpm_pkg_get_name(source));
-    pkg.version=alpm_strdup(alpm_pkg_get_version(source));
-    pkg.description=alpm_strdup(alpm_pkg_get_desc(source));
-    pkg.licenses=alpm_copy_licenses(alpm_pkg_get_licenses(source));
-    pkg.submitter=alpm_strdup(alpm_pkg_get_packager(source));
-    pkg.stat=PKG_STAT_INSTALLED;
-    pkg.progress=0.0;
-
-    off_t installed_size=alpm_pkg_get_isize(source);
-    pkg.size=installed_size>=0?(unsigned long)installed_size:(unsigned long)-1;
-
-    if(pkg.name==NULL||pkg.version==NULL){
-        free(pkg.name);
-        free(pkg.version);
-        free(pkg.description);
-        alpm_free_licenses(pkg.licenses);
-        free(pkg.submitter);
+    char *end=NULL;
+    if(licenses->size&&da_add(sizeof(end),licenses,&end)){
         return 0;
     }
-
-    pkg_add(&pkg);
-    return 1;
+    off_t size=alpm_pkg_get_isize(source);
+    package_t pkg={
+        .from=alpm_self(),.meta_data="local",
+        .reason=alpm_pkg_get_reason(source)==ALPM_PKG_REASON_DEPEND?PKG_REASON_DEPENDENCY:PKG_REASON_EXPLICIT,
+        .name=(char *)alpm_pkg_get_name(source),
+        .version=(char *)alpm_pkg_get_version(source),
+        .description=(char *)alpm_pkg_get_desc(source),
+        .licenses=licenses->size?licenses->arr:NULL,
+        .submitter=(char *)alpm_pkg_get_packager(source),
+        .stat=PKG_STAT_INSTALLED,
+        .size=size>=0?(unsigned long)size:(unsigned long)-1
+    };
+    return pkg.version&&pkg_add_borrowed(&pkg);
 }
 
 /* ---- pacman CLI：官方仓库搜索、更新检查和包操作 ----
@@ -386,11 +313,11 @@ static void alpm_aur_row(const char *name,const char *version,const char *descri
         }
     }else if(!alpm_available_has_name(name)){
         package_t pkg={
-            .from=alpm_self(),.name=alpm_strdup(name),.version=alpm_strdup(version),
-            .description=alpm_strdup(description),.meta_data="aur",.foreign=1,
+            .from=alpm_self(),.name=(char *)name,.version=(char *)version,
+            .description=(char *)description,.meta_data="aur",.foreign=1,
             .size=(unsigned long)-1
         };
-        pkg_available_add(&pkg);
+        pkg_available_add_borrowed(&pkg);
     }
 }
 
@@ -465,20 +392,13 @@ static void alpm_search(const char *keyword){
             continue;
         }
 
-        package_t pkg;
-        memset(&pkg,0,sizeof(pkg));
-        pkg.from=alpm_self();
-        pkg.name=alpm_strdup(name);
-        pkg.version=alpm_strdup(version);
-        pkg.stat=PKG_STAT_NULL;
-        pkg.size=(unsigned long)-1;
-        if(pkg.name==NULL||pkg.version==NULL){
-            free(pkg.name);
-            free(pkg.version);
-            continue;
-        }
-        pkg.description=alpm_search_description(cursor);
-        pkg_available_add(&pkg);
+        package_t pkg={
+            .from=alpm_self(),.name=name,.version=version,
+            .stat=PKG_STAT_NULL,.size=(unsigned long)-1,
+            .description=alpm_search_description(cursor)
+        };
+        pkg_available_add_borrowed(&pkg);
+        free(pkg.description);
     }
     free(text);
     if(pacman_search_is_cancelled()){
@@ -768,31 +688,27 @@ static int alpm_is_foreign_name(const char *name){
 
 /* 供 packages 页识别本地包及其安装原因。 */
 static int alpm_query_installed(package_t *pkg){
-    if(pkg==NULL||pkg->name==NULL||!alpm_open()){
+    if(!pkg||!pkg->name){
         return 0;
     }
-
-    alpm_db_t *local=alpm_get_localdb(alpm_handle);
-    if(local==NULL){
+    alpm_handle_t *handle=alpm_open();
+    if(!handle){
         return 0;
     }
-    alpm_pkg_t *source=alpm_db_get_pkg(local,pkg->name);
-    if(source==NULL){
+    alpm_db_t *local=alpm_get_localdb(handle);
+    alpm_pkg_t *source=local?alpm_db_get_pkg(local,pkg->name):NULL;
+    char *version=source?alpm_strdup(alpm_pkg_get_version(source)):NULL;
+    if(!version){
+        alpm_release(handle);
         return 0;
     }
-
-    char *version=alpm_strdup(alpm_pkg_get_version(source));
-    if(version==NULL){
-        return 0;
-    }
-
-    free(pkg->version);
-    pkg->version=version;
+    pkg->reason=alpm_pkg_get_reason(source)==ALPM_PKG_REASON_DEPEND?PKG_REASON_DEPENDENCY:PKG_REASON_EXPLICIT;
+    alpm_release(handle);
+    pacman_package_set_version(pkg,version);
     free(pkg->new_version);
     pkg->new_version=NULL;
     pkg->update_available=0;
     pkg->stat=PKG_STAT_INSTALLED;
-    pkg->reason=alpm_pkg_get_reason(source)==ALPM_PKG_REASON_DEPEND?PKG_REASON_DEPENDENCY:PKG_REASON_EXPLICIT;
     pkg->foreign=alpm_is_foreign_name(pkg->name)?1u:0u;
     return 1;
 }
@@ -864,41 +780,37 @@ static void alpm_mark_foreign(void){
 }
 
 static void alpm_list_installed(void){
-    if(alpm_listing_depth==0){
-        if(!alpm_reopen()){
-            return;
-        }
-    }else if(!alpm_open()){
+    alpm_handle_t *handle=alpm_open();
+    if(!handle){
         return;
     }
-    alpm_listing_depth++;
-
-    alpm_db_t *local=alpm_get_localdb(alpm_handle);
-    if(local==NULL){
+    alpm_db_t *local=alpm_get_localdb(handle);
+    if(!local){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "alpm: local database unavailable: %s",
-                     alpm_strerror(alpm_errno(alpm_handle)));
-        alpm_listing_depth--;
+            "alpm: local database unavailable: %s",alpm_strerror(alpm_errno(handle))
+        );
+        alpm_release(handle);
         return;
     }
 
-    for(alpm_list_t *i=alpm_db_get_pkgcache(local);i!=NULL;i=i->next){
-        alpm_pkg_t *source=(alpm_pkg_t *)i->data;
-        if(!alpm_append(source)){
+    alpm_licenses_t licenses={0};
+    /* 预留失败时 da_add 仍会按实际用量申请。 */
+    da_reserve(sizeof(*licenses.arr),&licenses,4);
+    for(alpm_list_t *i=alpm_db_get_pkgcache(local);i;i=i->next){
+        alpm_pkg_t *source=i->data;
+        if(!alpm_append(source,&licenses)){
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                         "alpm: failed to add package %s",
-                         alpm_pkg_get_name(source));
+                "alpm: failed to add package %s",alpm_pkg_get_name(source)
+            );
         }
     }
+    da_clear(&licenses);
+    alpm_release(handle);
     alpm_mark_foreign();
-    alpm_listing_depth--;
 }
 
 static int alpm_init(void){
     if(!pacman_alpm_available()){
-        return 0;
-    }
-    if(!alpm_open()){
         return 0;
     }
     if(alpm_find_tool("pacman")){
@@ -911,10 +823,6 @@ static int alpm_init(void){
 
 static void alpm_quit(void){
     alpm_foreign_clear();
-    if(alpm_handle!=NULL){
-        alpm_release(alpm_handle);
-        alpm_handle=NULL;
-    }
 }
 
 static pacman_t *alpm_self(void){

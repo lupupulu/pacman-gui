@@ -6,10 +6,10 @@
 ## 依赖
 
 - C99 编译器（gcc / clang）
-- SDLGUI（构建前通过 Git 同步 `761b6ad` 提交）
+- SDLGUI（构建前通过 Git 同步 `02fc0f9` 提交）
 - SDL3 + SDL3_ttf + SDL3_image 开发包
 - make
-- git（首次构建时克隆 CDS v0.4.1）
+- git（首次构建时克隆 CDS v0.5.1）
 - Python 3.9+（构建时运行 `tools/ttf_to_c.py`，把字体嵌成 C）
 - 字体解析：macOS 用系统 CoreText；Linux 用 fontconfig
 - gettext（可选，仅用于本地化）
@@ -51,11 +51,11 @@ make OPT=-Os LTO=1
 make OPT=-O3 LTO=1
 ```
 
-首次构建用 Git 从同级 `../CDS` 或上游克隆 CDS `v0.4.1` 到 `src/CDS/`，可用 `CDS_REPO` 指定来源；
-如果当前提交已经是 `v0.4.1`，`prepare-cds` 会跳过拉取。
+首次构建用 Git 从同级 `../CDS` 或上游克隆 CDS `v0.5.1` 到 `src/CDS/`，可用 `CDS_REPO` 指定来源；
+如果当前提交已经是 `v0.5.1`，`prepare-cds` 会跳过拉取。
 
 `make prepare-sdlgui` 可单独同步 SDLGUI。普通构建优先同步同级 `../sdlgui` 的
-`761b6ad` 提交，没有同级仓库时从 `https://github.com/lupupulu/sdlgui.git` 获取该提交；
+`02fc0f9` 提交，没有同级仓库时从 `https://github.com/lupupulu/sdlgui.git` 获取该提交；
 也可用 `SDLGUI_REPO` 指定其他 Git 地址或本地路径。请在独立仓库开发，
 `src/sdlgui/` 是构建副本。有未提交修改或无法获取提交时会停止构建。
 已有目标提交时允许离线构建。`build/sdlgui.mk` 记录本次使用的提交，
@@ -138,7 +138,7 @@ src/sdlgui/src/
   theme.c/.h        主题、配色、字体缓存与 TOML 配置
   fontlookup.c/.h   字体族名 -> 字体文件（macOS CoreText / Linux fontconfig）
   sdlgui_i18n.h     本地化入口
-src/CDS/       构建时克隆的 CDS v0.4.1（不纳入本仓库）
+src/CDS/       构建时克隆的 CDS v0.5.1（不纳入本仓库）
 src/CDS/cds.c  CDS 实现单元（Windows 下由 SDLGUI 的 input.c 补充行编辑实现）
 tools/prepare_cds.sh  克隆、校验并切换 CDS 标签
 packaging/macos/Info.plist   macOS 应用包信息
@@ -157,7 +157,7 @@ build/         构建产物（已被 .gitignore 忽略）
 
 `Makefile` 分别编译 `src/*.c` 和 `$(SDLGUI_DEP_DIR)/src/sdlgui/*.c`，并显式加入
 `src/CDS/cds.c`。所有对象都依赖 `prepare-cds`：首次构建会先克隆 CDS 并切换到
-`v0.4.1`；当前提交已经是 `v0.4.1` 时跳过拉取。
+`v0.5.1`；当前提交已经是 `v0.5.1` 时跳过拉取。
 
 ## 代码要点
 
@@ -611,23 +611,13 @@ layout_label_t *label = layout_label_create(
   `pam*`、`openssl*`、`dbus*`、`mkinitcpio*`、`dracut*`、`plymouth*`、
   `sudo*`、`bash*`、`coreutils*`。
 
-`init.c` 里创建 tabs 和页面布局，`main.c` 只负责初始化和事件循环：
-- `package` 页：搜索可安装包，结果卡片带 install 按钮
-- `installed` 页：所有已注册后端的已安装包列表，可滚动，右侧带滑块
-- `settings` 页：空矩形
+`init.c` 为探索、已安装、软件包维护和设置页创建轻量占位布局，首次进入时才创建页面内容。
+隐藏满 60 秒后，主循环在事件遍历之外调用 `init_ui_release_idle_pages()` 回收控件和纹理，
+保留搜索词和滚动位置。尚在后台搜索的页面等线程完成后再回收，已有搜索结果保留在独立注册表中。
 
-installed 页是一个容器，里面放 `layout_list_t`、右侧 `widget_slider_t`，
-顶部还有一行搜索框（`widget_search_input_create()`）和空结果提示；
-滑块通过 `layout_list_get_content_height()` 获取内容总长度，并在页面更新时同步
-`layout_list_get_slide()`。卡片宽度由所在的 `layout_list_t` 决定，内部标签和按钮会在
-`package_update()` 中按卡片宽度重新定位。后端没有提供 maintainer/submitter 时，
-人员信息行会被省略。UI 初始化时列表为空；后台枚举每完成一个后端，
-`pacman_installed_progress()` 就递增一次。主循环发现进度变化后调用
-`init_ui_begin_refresh_packages()`：它从当前注册表取一份稳定指针快照
-`pacman_package_snapshot()`，清空旧卡片后从快照补卡片；每帧同时受
-`PAGE_CARDS_PER_FRAME` 和 4 ms 时间预算限制，避免输入时长时间占用主线程。因此 alpm 先枚举完时可以先显示 alpm 的包，不必等
-Homebrew 或其他后端全部结束；后续后端完成时再取新快照重建。包操作完成后的
-整表重建会先记下滚动位置，等卡片重新长到足够高再恢复，更新单个包不会跳回顶部。
+已安装页使用 `layout_vlist_t`，按视口生成卡片。每完成一个后端，主循环调用
+`init_ui_begin_refresh_packages()` 更新已创建页面的指针快照、筛选结果和虚拟列表。
+尚未访问或已回收的页面在打开时取最新快照。重建列表后恢复原滚动位置。
 
 搜索框的 `change_callback` 只记录过滤词和脏标记，清空列表并重新扫描放在
 `installed_page_update()` 里做，避免在遍历子布局的过程中删除列表项。
@@ -679,7 +669,12 @@ for(size_t i=0;i<count;i++){
 ```
 
 `pkg_installed` 以 `package_t.name` 升序排列，增删由 `pacman.c` 统一负责。
-数组里存的是独立 malloc 的 `package_t *`，追加/排序只移动指针，不移动
+每个后端用独立的 CDS `arena_t` 存放已安装记录和固定字符串，搜索结果共用另一个池。
+`pkg_add_borrowed()` 和 `pkg_available_add_borrowed()` 直接从临时数据复制，调用方仍拥有输入。
+`meta_data` 在 `owns_meta_data` 置位时复制，否则借用长期有效的常量。
+版本替换使用 `pacman_package_set_version()`，新版本提示单独释放。单包删除时池内空间
+留到该后端清空时回收。glibc 环境每轮枚举和更新检查结束后调用一次 `malloc_trim(0)`。
+数组追加和排序只移动指针，不移动
 `package_t` 本身；因此 UI 卡片可以持有稳定指针，后台线程继续加载也不会失效。
 注册表数组由 `registry_lock` 保护，`pacman_package_snapshot()` 在锁内复制一份
 指针快照供 UI 逐帧建卡。
@@ -748,9 +743,9 @@ Linux 下运行 `make test-backends`，测试用临时目录和模拟命令验�
 `pacman_alpm.c` 用于读取本机 pacman 本地数据库：
 
 - 只有编译时检测到 `libalpm`，并且 `/var/lib/pacman/local` 可读时才启用；
-- `init()` 用 `alpm_initialize("/","/var/lib/pacman/",&err)` 打开数据库；
+- 枚举和单包查询分别打开自己的数据库句柄，复制完成后立即释放；
 - `list_installed()` 通过 `alpm_get_localdb()` / `alpm_db_get_pkgcache()`
-  遍历已安装包，并用 `pkg_add()` 加入全局数组；
+  遍历已安装包，并用 `pkg_add_borrowed()` 加入全局数组；
 - 通过 `alpm_pkg_get_reason()` 记录显式安装或依赖安装，按包名搜索覆盖两者；
 - 填入名称、版本、描述、许可证、packager、安装大小；
 - `stat = PKG_STAT_INSTALLED`，`from` 指向 `pacman_alpm()` 返回的后端。
@@ -842,7 +837,7 @@ Makefile 在构建时检查 `PATH`、`HOMEBREW_PREFIX`、`/opt/homebrew`、
 `pacman_list_installed_all()`，该线程通过各后端的 `list_installed()` /
 `pkg_add()` 填充全局数组。每完成一个后端，`pacman_installed_progress()`
 递增；主循环发现进度变化就调用 `init_ui_begin_refresh_packages()` 取当前
-快照并重建列表，之后每帧按 `PAGE_CARDS_PER_FRAME` 补卡片。因此第一个后端
+快照并刷新已创建的虚拟列表。因此第一个后端
 结束时就能看到它的包，不必等所有后端完成。
 
 后台线程只追加注册表项；UI 读取的是快照指针，`package_t` 本身不会因数组

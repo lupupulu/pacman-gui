@@ -61,14 +61,14 @@ int main(int argc,char *argv[]){
     (void)argv;
 
     /* 应用名/版本/标识符；macOS 的菜单栏和包信息会用到 */
-    SDL_SetAppMetadata(WINDOW_TITLE,"0.0.3","io.github.lupupulu.pacman-gui");
+    SDL_SetAppMetadata(WINDOW_TITLE,"0.0.4","io.github.lupupulu.pacman-gui");
 
 #if defined(__linux__)&&!defined(__ANDROID__)
     /* 让桌面环境按 pacman-gui.desktop 匹配窗口和应用图标。 */
     SDL_SetHint(SDL_HINT_APP_ID,"pacman-gui");
 #endif
 
-    /* 包管理器先于 SDL 和窗口初始化；这里只打开后端，不枚举软件包。
+    /* 包管理器先于 SDL 和窗口初始化；这里只注册并初始化后端，不枚举软件包。
      * 枚举放到 init_ui() 之后的后台线程，避免阻塞窗口出现。 */
 #ifdef HAVE_LIBALPM
     if(argc==3&&SDL_strcmp(argv[1],"--aur-review")==0){
@@ -231,6 +231,7 @@ int main(int argc,char *argv[]){
             }
         }
 
+        init_ui_release_idle_pages(SDL_GetTicks());
         sdlgui_render_frame();
     }
 

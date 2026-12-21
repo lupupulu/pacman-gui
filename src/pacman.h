@@ -71,6 +71,7 @@ typedef struct {
     double progress;
     unsigned long size; // 占用大小，未知时填(unsigned long)-1
 
+    unsigned version_in_arena:1; /* 初始版本随注册表回收 */
     unsigned owns_meta_data:1; /* 为 1 时注册表接管 meta_data */
     unsigned update_available:1; // 来自非 AUR 官方仓库且检测到新版本
     unsigned foreign:1; // 不在官方同步仓库（AUR/手动安装），不参与 pacman 操作
@@ -152,7 +153,7 @@ pacman_t *pacman_backend_at(size_t index);
 pacman_t *pacman_backend_find(char *name);
 
 /* installed 卡片使用的统一包视图：全局 pkg_installed 按 name 升序排列。
- * package_t 独立分配，pacman_package_at() 返回的指针在包被删除前一直有效；
+ * package_t 分块分配，pacman_package_at() 返回的指针在包被删除前一直有效；
  * 后台追加新包不会让它失效。 */
 size_t pacman_package_count(void);
 package_t *pacman_package_at(size_t index);
@@ -188,6 +189,8 @@ void pacman_available_clear(void);
 /* 接管 pkg 的字符串字段；按 from+name+meta_data+variant 去重，重复或失败时释放。
  * 新条目先追加到末尾，由 pacman_search_commit() 统一按相关性排序。 */
 void pkg_available_add(package_t *pkg);
+/* 输入字段的所有权留给调用方。meta_data 仍按 owns_meta_data 决定复制或借用。 */
+void pkg_available_add_borrowed(const package_t *pkg);
 /* 在 UI 线程清空旧搜索并设置关键词/进度（不执行后端搜索）。 */
 void pacman_search_begin(const char *keyword);
 /* 在后台线程执行所有后端的搜索；每批结果完成后通过 progress/commit 通知 UI。 */
@@ -216,6 +219,10 @@ int pacman_package_is_critical(const package_t *package);
  * 的所有权；from 是后端指针，meta_data 默认借用，variant 由注册表释放。重复或插入失败时
  * 释放这些字段。 */
 void pkg_add(package_t *pkg);
+/* 从数据库借用字段，返回前复制到注册表。 */
+int pkg_add_borrowed(const package_t *pkg);
+/* 接管新版本字符串，处理原版本的所有权。 */
+void pacman_package_set_version(package_t *pkg,char *version);
 
 /* 按 from/name/meta_data/variant/version 全部一致查找并删除；找不到时清空该管理器
  * 的包并重新调用它的 list_installed()。 */

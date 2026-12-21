@@ -25,10 +25,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include "pacman.h"
 #include "widget.h"
 #include "sdlgui_i18n.h"
 #include "CDS/darray.h"
+#include "CDS/arena.h"
 #ifdef HAVE_LIBALPM
 #include "pacman_alpm.h"
 #endif
@@ -51,7 +55,7 @@ static size_t backend_count=0;
 static int defaults_registered=0;
 
 /* 所有后端共用的已安装包视图：按 package_t.name 升序排列。
- * 数组里存的是独立 malloc 的 package_t 指针，后端追加/排序时不会移动
+ * 数组里存的是按后端分块分配的 package_t 指针，后端追加/排序时不会移动
  * package_t 本身；这样 UI 卡片可以放心持有指针，后台线程继续加载。 */
 typedef struct {
     package_t **arr;
@@ -70,6 +74,109 @@ static SDL_AtomicInt installed_ready;
 static SDL_AtomicInt installed_progress;
 
 /* ---- 已安装包注册表 ---- */
+
+/* 后端单独重扫时只回收该后端的数据；搜索结果使用另外一个池。 */
+typedef struct pkg_pool_t {
+    pacman_t *from;
+    arena_t arena;
+    size_t count;
+    struct pkg_pool_t *next;
+}pkg_pool_t;
+
+static pkg_pool_t *installed_pools;
+static arena_t available_arena;
+
+static pkg_pool_t *pkg_pool_get(pacman_t *from){
+    for(pkg_pool_t *pool=installed_pools;pool;pool=pool->next){
+        if(pool->from==from){
+            return pool;
+        }
+    }
+    pkg_pool_t *pool=calloc(1,sizeof(*pool));
+    if(pool){
+        arena_init(&pool->arena,16384);
+        pool->from=from;
+        pool->next=installed_pools;
+        installed_pools=pool;
+    }
+    return pool;
+}
+
+static void pkg_pool_clear(pacman_t *from,int all){
+    pkg_pool_t **link=&installed_pools;
+    while(*link){
+        pkg_pool_t *pool=*link;
+        if(all||pool->from==from){
+            *link=pool->next;
+            arena_clear(&pool->arena);
+            free(pool);
+        }else{
+            link=&pool->next;
+        }
+    }
+}
+
+/* 首次登记的版本与记录共存；后续替换的版本必须能够单独释放。 */
+void pacman_package_set_version(package_t *pkg,char *version){
+    if(!pkg->version_in_arena){
+        free(pkg->version);
+    }
+    pkg->version=version;
+    pkg->version_in_arena=0;
+}
+
+static void pkg_release_dynamic(package_t *pkg){
+    pacman_package_set_version(pkg,NULL);
+    free(pkg->new_version);
+}
+
+static int pkg_copy_string(arena_t *arena,char **field){
+    if(!*field){
+        return 1;
+    }
+    *field=arena_strdup(arena,*field);
+    return *field!=NULL;
+}
+
+static package_t *pkg_store(arena_t *arena,const package_t *source){
+    package_t *copy=arena_alloc(arena,sizeof(*copy));
+    if(!copy){
+        return NULL;
+    }
+    *copy=*source;
+    if(!pkg_copy_string(arena,&copy->name)||!pkg_copy_string(arena,&copy->version)||
+        !pkg_copy_string(arena,&copy->description)||!pkg_copy_string(arena,&copy->submitter)||
+        !pkg_copy_string(arena,&copy->variant)||
+        (copy->owns_meta_data&&!pkg_copy_string(arena,&copy->meta_data))){
+        return NULL;
+    }
+    copy->version_in_arena=1;
+    if(source->licenses){
+        size_t n=0;
+        while(source->licenses[n]){
+            n++;
+        }
+        copy->licenses=arena_calloc(arena,n+1,sizeof(*copy->licenses));
+        if(!copy->licenses){
+            return NULL;
+        }
+        for(size_t i=0;i<n;i++){
+            copy->licenses[i]=arena_strdup(arena,source->licenses[i]);
+            if(!copy->licenses[i]){
+                return NULL;
+            }
+        }
+    }
+    if(source->new_version){
+        size_t size=strlen(source->new_version)+1;
+        copy->new_version=malloc(size);
+        if(!copy->new_version){
+            return NULL;
+        }
+        memcpy(copy->new_version,source->new_version,size);
+    }
+    return copy;
+}
 
 /* 释放由 pkg_add 接管的字符串字段。from 是后端指针，meta_data 默认借用后端的
  * 常量字符串，icon/data 也不归注册表所有，不能在这里释放。 */
@@ -105,9 +212,9 @@ static void pkg_registry_clear(void){
     pthread_mutex_lock(&registry_lock);
     if(pkg_registry_ready){
         for(size_t i=0;i<pkg_installed.size;i++){
-            pkg_free_fields(pkg_installed.arr[i]);
-            free(pkg_installed.arr[i]);
+            pkg_release_dynamic(pkg_installed.arr[i]);
         }
+        pkg_pool_clear(NULL,1);
         da_clear(&pkg_installed);
         pkg_registry_ready=0;
     }
@@ -184,56 +291,41 @@ static void pkg_resync(pacman_t *from){
     pkg_resyncing=0;
 }
 
-void pkg_add(package_t *pkg){
-    if(pkg==NULL){
-        return;
+int pkg_add_borrowed(const package_t *pkg){
+    if(!pkg||!pkg->name){
+        return 0;
     }
-
-    pacman_t *resync_from=NULL;
     pthread_mutex_lock(&registry_lock);
     pkg_registry_ensure_locked();
-    if(pkg->name==NULL){
+    if(pkg_find(pkg,NULL)){
+        /* 后端回调可能重新进入注册表，解锁后再同步。 */
+        pacman_t *from=pkg->from;
         pthread_mutex_unlock(&registry_lock);
-        pkg_free_fields(pkg);
-        return;
+        pkg_resync(from);
+        return 1;
     }
 
     size_t index=pkg_lower_bound(pkg->name);
-    for(size_t i=index;i<pkg_installed.size;i++){
-        package_t *item=pkg_installed.arr[i];
-        if(!pkg_str_equal(item->name,pkg->name)){
-            break;
-        }
-        if(pkg_same(item,pkg)){
-            /* 相同包已经存在：说明该管理器的缓存过期，清掉后重新枚举。
-             * 去重逻辑在锁内，真正的 resync 放到锁外，避免后端回调 pkg_add
-             * 时重入。 */
-            resync_from=pkg->from;
-            break;
-        }
-    }
-
-    if(resync_from==NULL){
-        pkg->need_warning=pacman_package_is_critical(pkg)?1u:0u;
-        package_t *copy=malloc(sizeof(*copy));
-        if(copy==NULL){
-            pthread_mutex_unlock(&registry_lock);
-            pkg_free_fields(pkg);
-            return;
-        }
-        *copy=*pkg;
-        if(da_add_loc(sizeof(*pkg_installed.arr),&pkg_installed,&copy,index)!=0){
-            free(copy);
-            pthread_mutex_unlock(&registry_lock);
-            pkg_free_fields(pkg);
-            return;
+    pkg_pool_t *pool=pkg_pool_get(pkg->from);
+    package_t *copy=pool?pkg_store(&pool->arena,pkg):NULL;
+    int ok=0;
+    if(copy){
+        copy->need_warning=pacman_package_is_critical(copy)?1u:0u;
+        if(da_add_loc(sizeof(copy),&pkg_installed,&copy,index)==0){
+            pool->count++;
+            ok=1;
+        }else{
+            free(copy->new_version);
         }
     }
     pthread_mutex_unlock(&registry_lock);
+    return ok;
+}
 
-    if(resync_from!=NULL){
+void pkg_add(package_t *pkg){
+    if(pkg){
+        pkg_add_borrowed(pkg);
         pkg_free_fields(pkg);
-        pkg_resync(resync_from);
     }
 }
 
@@ -247,9 +339,12 @@ void pkg_del(package_t *pkg){
     size_t index=0;
     if(pkg_find(pkg,&index)){
         package_t *item=pkg_installed.arr[index];
-        pkg_free_fields(item);
-        free(item);
+        pkg_pool_t *pool=pkg_pool_get(item->from);
+        pkg_release_dynamic(item);
         da_del(sizeof(*pkg_installed.arr),&pkg_installed,index);
+        if(pool&&--pool->count==0){
+            pkg_pool_clear(pool->from,0);
+        }
         pthread_mutex_unlock(&registry_lock);
         return;
     }
@@ -269,11 +364,11 @@ void pkg_del_from(pacman_t *from){
     for(size_t i=pkg_installed.size;i>0;i--){
         package_t *pkg=pkg_installed.arr[i-1];
         if(pkg->from==from){
-            pkg_free_fields(pkg);
-            free(pkg);
+            pkg_release_dynamic(pkg);
             da_del(sizeof(*pkg_installed.arr),&pkg_installed,i-1);
         }
     }
+    pkg_pool_clear(from,0);
     pthread_mutex_unlock(&registry_lock);
 }
 
@@ -434,7 +529,14 @@ void pacman_list_installed_all(void){
         /* 每个后端枚举完成后推进一次，主线程可以先把这一批画出来。 */
         SDL_AddAtomicInt(&installed_progress,1);
     }
+    pthread_mutex_lock(&registry_lock);
+    da_shrink_to_fit(sizeof(*pkg_installed.arr),&pkg_installed);
+    pthread_mutex_unlock(&registry_lock);
     pacman_check_updates_all();
+#ifdef __GLIBC__
+    /* 数据库缓存和命令输出已释放，每轮枚举只归还一次空闲堆页。 */
+    malloc_trim(0);
+#endif
     SDL_SetAtomicInt(&installed_ready,1);
 }
 
@@ -870,6 +972,7 @@ static SDL_AtomicInt search_cancel;
 static void pkg_available_ensure_locked(void){
     if(!pkg_available_ready){
         da_init(&pkg_available);
+        arena_init(&available_arena,8192);
         pkg_available_ready=1;
     }
 }
@@ -878,9 +981,9 @@ void pacman_available_clear(void){
     pthread_mutex_lock(&registry_lock);
     if(pkg_available_ready){
         for(size_t i=0;i<pkg_available.size;i++){
-            pkg_free_fields(pkg_available.arr[i]);
-            free(pkg_available.arr[i]);
+            pkg_release_dynamic(pkg_available.arr[i]);
         }
+        arena_clear(&available_arena);
         da_clear(&pkg_available);
         pkg_available_ready=0;
     }
@@ -978,44 +1081,32 @@ static void pkg_available_sort_locked(void){
  * 避免在搜索线程里回头写已安装注册表）。重复时负责释放入参。
  * 新条目先追加，后端搜索结束后由 pkg_available_sort_locked() 按相关性排序。 */
 void pkg_available_add(package_t *pkg){
-    if(pkg==NULL){
+    if(pkg){
+        pkg_available_add_borrowed(pkg);
+        pkg_free_fields(pkg);
+    }
+}
+
+void pkg_available_add_borrowed(const package_t *pkg){
+    if(!pkg||!pkg->name){
         return;
     }
-
     pthread_mutex_lock(&registry_lock);
     pkg_available_ensure_locked();
-    if(pkg->name==NULL){
-        pthread_mutex_unlock(&registry_lock);
-        pkg_free_fields(pkg);
-        return;
-    }
-
-    /* 结果量级只有几十到几百条，线性去重足够 */
     for(size_t i=0;i<pkg_available.size;i++){
         package_t *item=pkg_available.arr[i];
-        if(pkg_str_equal(item->name,pkg->name)&&
-           item->from==pkg->from&&
-           pkg_str_equal(item->meta_data,pkg->meta_data)&&
-           pkg_str_equal(item->variant,pkg->variant)){
+        if(pkg_str_equal(item->name,pkg->name)&&item->from==pkg->from&&
+            pkg_str_equal(item->meta_data,pkg->meta_data)&&pkg_str_equal(item->variant,pkg->variant)){
             pthread_mutex_unlock(&registry_lock);
-            pkg_free_fields(pkg);
             return;
         }
     }
-
-    pkg->need_warning=pacman_package_is_critical(pkg)?1u:0u;
-    package_t *copy=malloc(sizeof(*copy));
-    if(copy==NULL){
-        pthread_mutex_unlock(&registry_lock);
-        pkg_free_fields(pkg);
-        return;
-    }
-    *copy=*pkg;
-    if(da_add(sizeof(*pkg_available.arr),&pkg_available,&copy)!=0){
-        free(copy);
-        pthread_mutex_unlock(&registry_lock);
-        pkg_free_fields(pkg);
-        return;
+    package_t *copy=pkg_store(&available_arena,pkg);
+    if(copy){
+        copy->need_warning=pacman_package_is_critical(copy)?1u:0u;
+        if(da_add(sizeof(copy),&pkg_available,&copy)){
+            pkg_release_dynamic(copy);
+        }
     }
     pthread_mutex_unlock(&registry_lock);
 }

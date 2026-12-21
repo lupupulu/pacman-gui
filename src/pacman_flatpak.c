@@ -98,22 +98,15 @@ static void read_rows(char *data,const char *scope,flatpak_mode_t mode,const cha
             continue;
         }
         package_t pkg={
-            .from=&flatpak,.name=strdup(name),.meta_data=strdup(id),.owns_meta_data=1,
-            .variant=strdup(variant),
-            .version=strdup(version&&*version?version:"-"),
-            .description=line?strdup(line):NULL,.size=(unsigned long)-1,
+            .from=&flatpak,.name=(char *)name,.meta_data=id,.owns_meta_data=1,
+            .variant=variant,.version=version&&*version?version:"-",
+            .description=line,.size=(unsigned long)-1,
             .stat=mode==LIST_INSTALLED?PKG_STAT_INSTALLED:PKG_STAT_NULL
         };
-        if(!pkg.meta_data||!pkg.variant){
-            free(pkg.meta_data);
-            free(pkg.variant);
-            free(pkg.name);
-            free(pkg.version);
-            free(pkg.description);
-        }else if(mode==LIST_INSTALLED){
-            pkg_add(&pkg);
+        if(mode==LIST_INSTALLED){
+            pkg_add_borrowed(&pkg);
         }else{
-            pkg_available_add(&pkg);
+            pkg_available_add_borrowed(&pkg);
         }
     }
 }
@@ -185,8 +178,7 @@ static int flatpak_query(package_t *pkg){
     if(!copy){
         return 0;
     }
-    free(pkg->version);
-    pkg->version=copy;
+    pacman_package_set_version(pkg,copy);
     pkg->stat=PKG_STAT_INSTALLED;
     pkg->foreign=0;
     pkg->update_available=0;

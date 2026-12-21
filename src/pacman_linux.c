@@ -52,10 +52,10 @@ static void add_readonly(pacman_t *backend,const char *name,const char *version)
         return;
     }
     package_t pkg={
-        .from=backend,.name=strdup(name),.version=strdup(version&&*version?version:"-"),
+        .from=backend,.name=(char *)name,.version=(char *)(version&&*version?version:"-"),
         .stat=PKG_STAT_INSTALLED,.size=(unsigned long)-1
     };
-    pkg_add(&pkg);
+    pkg_add_borrowed(&pkg);
 }
 
 /* 直接读取 Wine 持久化的卸载项，启动 wine reg 会初始化或更新前缀。 */
