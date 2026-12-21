@@ -2,7 +2,7 @@
 
 pacman-gui 是用 C99 和 SDL3 编写的图形化软件包管理器。它以 Arch Linux 的 pacman 和 AUR 为主，也能在同一个窗口里查看和管理其他来源的软件包。
 
-当前版本 **v0.0.3**，开发中。
+当前版本 **v0.0.4**，开发中。
 
 ## 功能
 
@@ -11,6 +11,8 @@ pacman-gui 是用 C99 和 SDL3 编写的图形化软件包管理器。它以 Arc
 3. **软件包**　按包管理器显示“更新源”和“更新所有软件包”。操作在后台执行，结束后自动刷新列表。AUR 单独提供批量更新。
 4. **界面**　支持简体中文翻译、系统亮暗配色和可收起的侧栏。窗口从宽屏切换到窄屏时自动收起一次，之后仍可手动展开。Android 上由 SDLGUI 处理点按、滚动和文本输入。
 
+安装、更新和重新安装中的包会临时固定在“已安装”页的搜索框下方。删除操作在原卡片显示进度，更新软件源和批量升级在对应管理器卡片显示进度。百分比表示后端当前阶段的进度。没有百分比或达到 100% 后仍在处理时，进度条显示滚动条纹。
+
 ## 安装及使用
 
 ### Arch Linux 软件包
@@ -18,7 +20,7 @@ pacman-gui 是用 C99 和 SDL3 编写的图形化软件包管理器。它以 Arc
 已有本地软件包时，在文件所在目录安装。安装后从应用菜单打开 **pacman-gui**，或在终端运行 `pacman-gui`。请用普通用户启动程序。
 
 ```sh
-sudo pacman -U ./pacman-gui-0.0.3-2-x86_64.pkg.tar.zst
+sudo pacman -U ./pacman-gui-0.0.4-1-x86_64.pkg.tar.zst
 ```
 
 也可以用仓库中的 [PKGBUILD](packaging/arch/PKGBUILD) 构建。它从 Git 获取当前发行标签及固定版本的依赖，运行测试并打包。用普通用户执行下列命令。
@@ -37,12 +39,12 @@ makepkg -si
 在 Arch Linux 上准备依赖，然后在项目根目录执行：
 
 ```sh
-sudo pacman -S --needed base-devel git python gettext sdl3 sdl3_ttf sdl3_image fontconfig
+sudo pacman -S --needed base-devel git curl json-c python gettext sdl3 sdl3_ttf sdl3_image fontconfig
 make
 ./build/pacman-gui
 ```
 
-构建使用 [CDS v0.4.1](https://github.com/lupupulu/CDS/tree/v0.4.1) 和 [SDLGUI](https://github.com/lupupulu/sdlgui)。桌面 Makefile 固定到包含翻译目录修复的提交 `8c3a72d`，Android 和 Windows 的独立打包脚本使用 v0.0.3。首次构建优先在同级的 `../CDS` 和 `../sdlgui` 查找指定版本，找不到仓库时从 GitHub 克隆。也可以通过 `CDS_REPO` 和 `SDLGUI_REPO` 指定来源。依赖副本放在 `src/CDS/` 和 `src/sdlgui/`，指定版本已缓存时可离线构建。
+构建使用 [CDS v0.5.1](https://github.com/lupupulu/CDS/tree/v0.5.1) 和 [SDLGUI](https://github.com/lupupulu/sdlgui)。各平台固定使用包含虚拟列表支持的 SDLGUI 提交 `02fc0f9`。首次构建优先在同级的 `../CDS` 和 `../sdlgui` 查找指定版本，找不到仓库时从 GitHub 克隆。也可以通过 `CDS_REPO` 和 `SDLGUI_REPO` 指定来源。依赖副本放在 `src/CDS/` 和 `src/sdlgui/`，指定版本已缓存时可离线构建。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -80,9 +82,11 @@ make PREFIX="$HOME/.local" install
 
 ### AUR 助手
 
-安装和更新需要 Python 3、Git、base-devel、Zenity、Polkit 和桌面认证代理。助手读取 `pacman -Qm`，跳过 AUR 未收录或没有新版的外部包。每个包基只审核和构建一次，仅安装符合更新条件的分包。取消或失败会停止队列，已完成的安装会保留。
+AUR 后端使用 C99 和 json-c，安装和更新需要 curl、Git、base-devel、Polkit 和桌面认证代理。助手读取 `pacman -Qm`，跳过 AUR 未收录或没有新版的外部包。每个包基只审核和构建一次，仅安装符合更新条件的分包。取消或失败会停止队列，已完成的安装会保留。
 
-请在审核窗口检查 `PKGBUILD` 和 `.SRCINFO`。构建脚本使用当前账户执行，安装钩子可能以 root 身份运行。只确认可信来源。缺少的纯 AUR 依赖需要先单独审核并安装。
+每次安装都重新下载源文件。构建目录为 `~/.cache/pacman-gui/包名/`，批量更新同一包基的分包时使用首个目标的目录。重新安装时，只有提交、脚本、`.SRCINFO` 和产物校验都匹配才复用缓存。请勿在构建目录中存放个人文件，重新构建时会替换整个目录。
+
+点击取消、按 Esc 或关闭窗口都会终止本次安装。请在审核窗口检查 `PKGBUILD` 和 `.SRCINFO`。构建脚本使用当前账户执行，安装钩子可能以 root 身份运行。只确认可信来源。缺少的纯 AUR 依赖需要先单独审核并安装。
 
 ## 兼容性
 
@@ -93,7 +97,7 @@ make PREFIX="$HOME/.local" install
 
 ## 主题与翻译
 
-默认主题在 [assets/default](assets/default)，由 [theme.toml](assets/theme.toml) 选择。设置 `SDLGUI_THEME_PATH` 可指定包含主题目录的搜索路径。Linux 和 macOS 使用冒号分隔路径，Windows 使用分号。安装 gettext 后执行 `make locale` 可重新生成简体中文翻译。Linux 下先查找 `PREFIX/share/locale` 和 `/usr/share/locale`，没有当前语言的翻译时再查找相对可执行文件的 `locale`、`../locale` 和 `../Resources/locale`。
+默认主题来自 SDLGUI 依赖的 [assets/default](https://github.com/lupupulu/sdlgui/tree/02fc0f9/assets/default)，由同目录的 [theme.toml](https://github.com/lupupulu/sdlgui/tree/02fc0f9/assets/theme.toml) 选择。设置 `SDLGUI_THEME_PATH` 可指定包含主题目录的搜索路径。Linux 和 macOS 使用冒号分隔路径，Windows 使用分号。安装 gettext 后执行 `make locale` 可重新生成简体中文翻译。Linux 下先查找 `PREFIX/share/locale` 和 `/usr/share/locale`，没有当前语言的翻译时再查找相对可执行文件的 `locale`、`../locale` 和 `../Resources/locale`。
 
 ## 许可证
 

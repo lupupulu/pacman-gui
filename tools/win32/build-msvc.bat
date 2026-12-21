@@ -30,7 +30,7 @@ if errorlevel 1 exit /b 1
 
 cd /d "%ROOT%"
 if not exist build\pacman_pixel_font.c (
-    python tools\ttf_to_c.py assets\PacmanPixel-ASCII.ttf -o build\pacman_pixel_font.c --symbol pacman_pixel_ttf
+    python tools\ttf_to_c.py src\sdlgui\assets\PacmanPixel-ASCII.ttf -o build\pacman_pixel_font.c --symbol pacman_pixel_ttf
     if errorlevel 1 exit /b 1
 )
 if not exist build\lost_icon.c (
@@ -40,6 +40,9 @@ if not exist build\lost_icon.c (
 
 if not exist "%OUT%" mkdir "%OUT%"
 xcopy /e /i /y assets "%OUT%\assets" >nul
+xcopy /e /i /y "%ROOT%\src\sdlgui\assets\default" "%OUT%\assets\default" >nul
+copy /y "%ROOT%\src\sdlgui\assets\theme.toml" "%OUT%\assets\" >nul
+copy /y "%ROOT%\src\sdlgui\assets\PacmanPixel-ASCII.ttf" "%OUT%\assets\" >nul
 if not exist "%OUT%\SDL3.dll" copy /y "%SDL3VC%\SDL3\lib\x64\SDL3.dll" "%OUT%" >nul
 if not exist "%OUT%\SDL3_image.dll" copy /y "%SDL3VC%\SDL3_image\lib\x64\SDL3_image.dll" "%OUT%" >nul
 if not exist "%OUT%\SDL3_ttf.dll" copy /y "%SDL3VC%\SDL3_ttf\lib\x64\SDL3_ttf.dll" "%OUT%" >nul

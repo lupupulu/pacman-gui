@@ -16,14 +16,18 @@ TARGET  := build/pacman-gui
 SRCDIR  := src
 CDS_DIR := $(SRCDIR)/CDS
 CDS_REPO ?= $(if $(wildcard ../CDS/.git),$(abspath ../CDS),https://github.com/lupupulu/CDS.git)
-CDS_TAG := v0.4.1
+CDS_TAG := v0.5.1
 CDS_SRC := $(CDS_DIR)/cds.c
 SDLGUI_DEP_DIR := $(SRCDIR)/sdlgui
 export SDLGUI_REPO ?= $(if $(wildcard ../sdlgui/.git),$(abspath ../sdlgui),https://github.com/lupupulu/sdlgui.git)
-SDLGUI_REF := 8c3a72d734c1bb51c9a972b0f9f901df904d8abe
+SDLGUI_REF := 02fc0f977d5d315a53aae44b118976c74619e35c
 SDLGUI_SRC := $(SDLGUI_DEP_DIR)/src
+SDLGUI_ASSETS := $(SDLGUI_DEP_DIR)/assets
+APP_ASSETS_DIR := build/assets
+APP_ASSETS_STAMP := $(APP_ASSETS_DIR)/.stamp
+APP_ASSETS := assets/icon.svg
 # 在展开源码列表前同步依赖。提交变化时让 make 重读规则，首次克隆及
-# 增删源文件都能在同一次并行构建中生效。清理、资源生成不需要联网。
+# 增删源文件都能在同一次并行构建中生效。清理、翻译和 lost 图标生成不需要联网。
 .DEFAULT_GOAL := all
 .PHONY: prepare-sdlgui
 prepare-sdlgui:
@@ -31,8 +35,8 @@ prepare-sdlgui:
 
 SDLGUI_REV_FILE := build/sdlgui.mk
 ifeq ($(MAKE_RESTARTS),)
-SDLGUI_SKIP := uninstall clean debug compdb font locale prepare-cds prepare-sdlgui android apk \
-               build/pacman_pixel_font.c build/lost_icon.c
+SDLGUI_SKIP := uninstall clean debug compdb locale prepare-cds prepare-sdlgui android apk \
+               build/lost_icon.c
 ifneq ($(filter-out $(SDLGUI_SKIP),$(or $(MAKECMDGOALS),all)),)
 $(SDLGUI_REV_FILE): prepare-sdlgui
 	@mkdir -p $(@D)
@@ -50,9 +54,9 @@ endif
 SDLGUI_OBJS := $(patsubst $(SDLGUI_SRC)/%.c,build/obj/sdlgui/%.o,$(wildcard $(SDLGUI_SRC)/*.c))
 SRCS := $(wildcard $(SRCDIR)/*.c) $(CDS_SRC)
 
-# 嵌入字体：构建时把 assets/ 里的 TTF 转成 build/pacman_pixel_font.c，
+# 嵌入字体：构建时把 SDLGUI 的 TTF 转成 build/pacman_pixel_font.c，
 # 再和 src/*.c 一起编译链接。生成物全部留在 build/ 下，make clean 会清掉。
-FONT_TTF := assets/PacmanPixel-ASCII.ttf
+FONT_TTF := $(SDLGUI_ASSETS)/PacmanPixel-ASCII.ttf
 FONT_C   := build/pacman_pixel_font.c
 FONT_SYM := pacman_pixel_ttf
 FONT_OBJ := build/obj/pacman_pixel_font.o
@@ -102,9 +106,9 @@ HAVE_HOMEBREW := $(if $(HOMEBREW_BIN),1,0)
 # 平台后端的编译期选择：
 # - 检测到依赖/命令时在 CFLAGS 里定义 HAVE_* 宏，pacman.c 用 #ifdef 注册；
 # - 未启用的后端实现源文件不参与编译。
-SRCS := $(filter-out $(SRCDIR)/pacman_alpm.c $(SRCDIR)/pacman_homebrew.c,$(SRCS))
+SRCS := $(filter-out $(SRCDIR)/pacman_alpm.c $(SRCDIR)/pacman_aur.c $(SRCDIR)/pacman_homebrew.c,$(SRCS))
 ifeq ($(HAVE_LIBALPM),1)
-  SRCS += $(SRCDIR)/pacman_alpm.c
+  SRCS += $(SRCDIR)/pacman_alpm.c $(SRCDIR)/pacman_aur.c
 endif
 ifeq ($(HAVE_HOMEBREW),1)
   SRCS += $(SRCDIR)/pacman_homebrew.c
@@ -129,12 +133,14 @@ LDFLAGS +=
 LDLIBS  +=
 
 ifeq ($(LTO),1)
-  CFLAGS  += -flto
-  LDFLAGS += $(OPT) -flto
+  # GCC 自动并行执行 LTRANS，不支持 auto 的编译器沿用 -flto。
+  LTO_FLAG := $(shell $(CC) -flto=auto -x c -c /dev/null -o /dev/null 2>/dev/null && echo -flto=auto || echo -flto)
+  CFLAGS  += $(LTO_FLAG)
+  LDFLAGS += $(OPT) $(LTO_FLAG)
 endif
 
 # OPT/LTO/BUILD 改变时自动重建，避免把不同优化级别的 .o 混在一起。
-BUILD_FLAGS      := $(SDLGUI_SRC)|$(CDS_TAG)|$(CC)|$(OPT)|$(LTO)|$(BUILD)|$(HAVE_LIBALPM)|$(HAVE_HOMEBREW)|$(PREFIX)
+BUILD_FLAGS      := $(SDLGUI_SRC)|$(CDS_TAG)|$(CC)|$(OPT)|$(LTO)|$(LTO_FLAG)|$(BUILD)|$(HAVE_LIBALPM)|$(HAVE_HOMEBREW)|$(PREFIX)
 BUILD_FLAGS_FILE := build/.build-flags
 BUILD_FLAGS_OLD  := $(shell cat $(BUILD_FLAGS_FILE) 2>/dev/null)
 ifneq ($(MAKECMDGOALS),uninstall)
@@ -180,8 +186,8 @@ else
 endif
 
 ifeq ($(HAVE_LIBALPM),1)
-  CFLAGS += -DHAVE_LIBALPM=1 $(shell $(PKGCONF) --cflags libalpm)
-  LDLIBS += $(shell $(PKGCONF) --libs libalpm)
+  CFLAGS += -DHAVE_LIBALPM=1 $(shell $(PKGCONF) --cflags libalpm json-c)
+  LDLIBS += $(shell $(PKGCONF) --libs libalpm json-c)
 endif
 ifeq ($(HAVE_HOMEBREW),1)
   CFLAGS += -DHAVE_HOMEBREW=1
@@ -220,22 +226,32 @@ $(CDS_DIR)/%.h: | prepare-cds
 prepare-cds:
 	@sh tools/prepare_cds.sh "$(CDS_DIR)" "$(CDS_REPO)" "$(CDS_TAG)"
 
-$(TARGET): $(OBJS)
+$(TARGET): $(OBJS) $(APP_ASSETS_STAMP)
 	@mkdir -p $(dir $@)
 	$(CC) $(OBJS) -o $@ $(LDFLAGS) $(LDLIBS)
 
-# DESTDIR 仅用于打包，运行时路径由 PREFIX 决定。
-THEME_FILES := assets/theme.toml $(wildcard assets/default/*.toml assets/default/icon/*.svg)
+# DESTDIR 仅用于打包，运行时路径由 PREFIX 决定。主题文件来自 SDLGUI 依赖。
+THEME_FILES := $(SDLGUI_ASSETS)/theme.toml \
+	$(wildcard $(SDLGUI_ASSETS)/default/*.toml $(SDLGUI_ASSETS)/default/icon/*.svg)
 DATA_ROOT := $(DESTDIR)$(PREFIX)/share
 .PHONY: install uninstall
-install: all $(INSTALL_MOS) packaging/pacman-gui.desktop assets/icon.svg $(THEME_FILES)
+
+$(APP_ASSETS_STAMP): $(APP_ASSETS) $(SDLGUI_REV_FILE)
+	@rm -rf $(APP_ASSETS_DIR)
+	@mkdir -p $(APP_ASSETS_DIR)
+	cp $(APP_ASSETS) $(APP_ASSETS_DIR)/
+	cp -R $(SDLGUI_ASSETS)/default $(APP_ASSETS_DIR)/
+	cp $(SDLGUI_ASSETS)/theme.toml $(FONT_TTF) $(APP_ASSETS_DIR)/
+	@touch $@
+
+install: all $(INSTALL_MOS) packaging/pacman-gui.desktop assets/icon.svg
 	install -Dm755 $(TARGET) "$(DESTDIR)$(PREFIX)/bin/pacman-gui"
 	install -Dm644 packaging/pacman-gui.desktop "$(DATA_ROOT)/applications/pacman-gui.desktop"
 	install -Dm644 assets/icon.svg "$(DATA_ROOT)/icons/hicolor/scalable/apps/pacman-gui.svg"
 	install -Dm644 LICENSE "$(DATA_ROOT)/licenses/pacman-gui/LICENSE"
 	install -Dm644 $(CDS_DIR)/LICENSE "$(DATA_ROOT)/licenses/pacman-gui/CDS-LICENSE"
 	@set -e; for file in $(THEME_FILES); do \
-		install -Dm644 "$$file" "$(DATA_ROOT)/pacman-gui/$${file#assets/}"; \
+		install -Dm644 "$$file" "$(DATA_ROOT)/pacman-gui/$${file#$(SDLGUI_ASSETS)/}"; \
 	done
 	@set -e; for file in $(INSTALL_MOS); do \
 		install -Dm644 "$$file" "$(DATA_ROOT)/$${file#build/}"; \
@@ -246,7 +262,7 @@ uninstall:
 		"$(DATA_ROOT)/icons/hicolor/scalable/apps/pacman-gui.svg" "$(DATA_ROOT)/licenses/pacman-gui/LICENSE" \
 		"$(DATA_ROOT)/licenses/pacman-gui/CDS-LICENSE"
 	@set -e; for file in $(THEME_FILES); do \
-		rm -f "$(DATA_ROOT)/pacman-gui/$${file#assets/}"; \
+		rm -f "$(DATA_ROOT)/pacman-gui/$${file#$(SDLGUI_ASSETS)/}"; \
 	done
 	@set -e; for file in $(INSTALL_MOS); do \
 		rm -f "$(DATA_ROOT)/$${file#build/}"; \
@@ -268,7 +284,7 @@ build/obj/sdlgui/%.o: $(SDLGUI_SRC)/%.c
 	$(CC) $(CFLAGS) $(COMPDB_FLAG) -c $< -o $@
 
 # 内嵌助手，运行时不从工作目录查找可执行脚本。
-build/obj/pacman_alpm.o build/obj/pacman_flatpak.o: build/package_helper.h
+build/obj/pacman_flatpak.o: build/package_helper.h
 build/package_helper.h: tools/package_helper.py
 	@mkdir -p build
 	$(PYTHON) -c 'import json,sys; print("static char package_helper[]="+json.dumps(sys.stdin.read(),ensure_ascii=False)+";")' < $< > $@
@@ -342,7 +358,7 @@ app: $(APP_BIN) $(ICNS) $(PLIST_SRC) $(LOCALE_MOS)
 	@mkdir -p $(APP)/Contents/Resources
 	cp $(PLIST_SRC) $(APP)/Contents/Info.plist
 	@rm -rf $(APP)/Contents/Resources/assets
-	cp -R assets $(APP)/Contents/Resources/assets
+	cp -R $(APP_ASSETS_DIR) $(APP)/Contents/Resources/assets
 	@if [ -d build/locale ]; then rm -rf $(APP)/Contents/Resources/locale; cp -R build/locale $(APP)/Contents/Resources/locale; fi
 	@echo "已生成 $(APP)"
 

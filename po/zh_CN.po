@@ -6,7 +6,7 @@
 # 非内置主题（加载了 config.toml）才会启用 gettext，内建主题保持英文。
 msgid ""
 msgstr ""
-"Project-Id-Version: pacman-gui 0.0.3\n"
+"Project-Id-Version: pacman-gui 0.0.4\n"
 "Report-Msgid-Bugs-To: \n"
 "PO-Revision-Date: 2026-12-12 22:20+0800\n"
 "Last-Translator: Zhang Cw\n"
@@ -288,3 +288,55 @@ msgstr "%s 更新失败"
 
 msgid "Update all"
 msgstr "更新所有软件包"
+
+#, c-format
+msgid "License: %s"
+msgstr "许可证：%s"
+
+#, c-format
+msgid "Author: %s"
+msgstr "作者：%s"
+
+msgid "Installing…"
+msgstr "正在安装…"
+
+msgid "Updating…"
+msgstr "正在更新…"
+
+msgid "Reinstalling…"
+msgstr "正在重新安装…"
+
+msgid "Removing…"
+msgstr "正在删除…"
+
+msgid "Updating sources…"
+msgstr "正在更新软件源…"
+
+msgid "Updating all…"
+msgstr "正在更新全部软件…"
+
+#, c-format
+msgid "Failed to start %s: %s"
+msgstr "无法启动 %s：%s"
+
+#, c-format
+msgid "%s exited with status %d"
+msgstr "%s 已退出，状态码为 %d"
+
+msgid "Review AUR build scripts"
+msgstr "审核 AUR 构建脚本"
+
+msgid "Install"
+msgstr "安装"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "This package is not managed by pacman-gui"
+msgstr "该包非pacman-gui管理"
+
+msgid "Show more PKGBUILD"
+msgstr "显示更多 PKGBUILD 内容"
+
+msgid "Failed to create page"
+msgstr "无法创建页面"

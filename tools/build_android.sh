@@ -11,10 +11,10 @@ cd "$root"
 abi=${1:-x86_64}
 api=${ANDROID_MIN_API:-21}
 sdlgui_dir=${SDLGUI_DEP_DIR:-src/sdlgui}
-sdlgui_tag=v0.0.3
+sdlgui_ref=02fc0f977d5d315a53aae44b118976c74619e35c
 
-# SDLGUI 源码走 v0.0.3 标签的依赖副本，Android 打包函数也由它提供。
-sh tools/prepare_sdlgui.sh "$sdlgui_dir" "$sdlgui_tag"
+# SDLGUI 使用固定提交的依赖副本，Android 打包函数也由它提供。
+sh tools/prepare_sdlgui.sh "$sdlgui_dir" "$sdlgui_ref"
 if [ ! -f "$sdlgui_dir/tools/android/common.sh" ]; then
     echo "android: $sdlgui_dir 太旧，缺少 tools/android/common.sh" >&2
     exit 1
@@ -44,7 +44,14 @@ fi
 
 make -s prepare-cds build/pacman_pixel_font.c build/lost_icon.c
 mkdir -p build/android
-python3 tools/gen_android_assets.py assets \
+# 应用图标与 SDLGUI 默认主题/字体一起打入 APK，运行时统一解压到内部存储。
+assets_dir=build/android/assets
+rm -rf "$assets_dir"
+mkdir -p "$assets_dir"
+cp -R assets/. "$assets_dir/"
+cp -R "$sdlgui_dir/assets/default" "$assets_dir/"
+cp "$sdlgui_dir/assets/theme.toml" "$sdlgui_dir/assets/PacmanPixel-ASCII.ttf" "$assets_dir/"
+python3 tools/gen_android_assets.py "$assets_dir" \
     -o build/android/pacman_assets.c --symbol pacman_android_assets
 
 # 从 SVG 渲染 Android 启动图标，避免在仓库里保留多套 PNG。
@@ -80,7 +87,7 @@ objdir=build/android/obj-$abi
 rm -rf "$objdir"
 mkdir -p "$objdir/sdlgui"
 
-# 仅修补 Android 构建目录中的 SDLGUI，保持固定标签的依赖副本干净。
+# 仅修补 Android 构建目录中的 SDLGUI，保持固定提交的依赖副本干净。
 cp "$sdlgui_dir/src/sdlgui.c" "$sdlgui_dir/src/layout.c" "$objdir/sdlgui/"
 patch -s -d "$objdir/sdlgui" -p1 < tools/patches/sdlgui-android-touch.patch
 
@@ -91,7 +98,7 @@ cflags="-std=c99 -O2 -g -fPIC -Wno-typedef-redefinition -D__ANDROID__=1 \
 sources=""
 for src in src/*.c; do
     case "$src" in
-        src/pacman_alpm.c|src/pacman_homebrew.c) continue ;;
+        src/pacman_alpm.c|src/pacman_aur.c|src/pacman_homebrew.c) continue ;;
     esac
     sources="$sources $src"
 done
@@ -134,4 +141,4 @@ ln -sfn "$ANDROID_DEPS/debug.keystore" build/android/deps/debug.keystore
 ANDROID_DEPS="$root/build/android/deps"
 android_package "$root/build/android/pacman-gui-$abi.apk" pacman-gui \
     io.github.lupupulu.pacman_gui build/android/AndroidManifest.xml \
-    assets "build/android/libmain-$abi.so" "$abi" "$res_dir"
+    "$assets_dir" "build/android/libmain-$abi.so" "$abi" "$res_dir"

@@ -21,9 +21,10 @@ SDL3_ttf、SDL3_image 的 Android 预编译包到 `build/android-deps/`。
 事件与布局源码复制到对象目录后应用 `patches/sdlgui-android-touch.patch`，使首次点按和
 同帧短按生效，并在列表滑动时取消按钮按压。这些补丁不修改依赖仓库，也不参与桌面构建。
 
-脚本会先同步 `src/sdlgui/` 的 `v0.0.3` 依赖，再编译 `src/*.c`（不含 alpm/Homebrew 后端）、
+脚本会先同步 `src/sdlgui/` 的 `02fc0f9` 依赖，再编译 `src/*.c`（不含 alpm/Homebrew 后端）、
 SDLGUI 源码、CDS、嵌入字体和图标，最后生成 `build/android/pacman-gui-<abi>.apk`。
-APK 里的 assets 由 `gen_android_assets.py` 生成清单，`src/main.c` 启动时调用
+`build_android.sh` 会把 `assets/` 与 SDLGUI 的默认主题/字体合并到 `build/android/assets/`，
+再由 `gen_android_assets.py` 生成清单；`src/main.c` 启动时调用
 `sdlgui_prepare_assets()` 解压到内部存储后设置 `SDLGUI_THEME_PATH`。
 
 ## `gen_android_locales.py`
@@ -38,7 +39,7 @@ Android 公共脚本经 `patches/sdlgui-android-package.patch` 后生成。
 APK 资源（APK 里的 assets 不能用 fopen 读取，CDS 等库只认文件系统路径）。
 
 ```sh
-python3 tools/gen_android_assets.py assets -o build/android/pacman_assets.c \
+python3 tools/gen_android_assets.py build/android/assets -o build/android/pacman_assets.c \
   --symbol pacman_android_assets
 ```
 
@@ -50,7 +51,7 @@ python3 tools/gen_android_assets.py assets -o build/android/pacman_assets.c \
 数组，链接进可执行文件后运行时不再需要外部字体文件。
 
 ```sh
-python3 tools/ttf_to_c.py assets/PacmanPixel-ASCII.ttf \
+python3 tools/ttf_to_c.py src/sdlgui/assets/PacmanPixel-ASCII.ttf \
   -o build/pacman_pixel_font.c \
   --symbol pacman_pixel_ttf
 ```
@@ -112,7 +113,7 @@ make font
 
 ### 当前项目里的结果
 
-- 字体：`assets/PacmanPixel-ASCII.ttf`（5,292 字节）
+- 字体：`src/sdlgui/assets/PacmanPixel-ASCII.ttf`（5,292 字节，来自 SDLGUI 依赖）
 - 构建时生成：`build/pacman_pixel_font.c`（约 33 KB 文本）
 - 可执行文件中的符号：`pacman_pixel_ttf`（5,292 字节）、`pacman_pixel_ttf_len`
 - 已验证：`TTF_OpenFontIO(SDL_IOFromConstMem(...))` 可直接渲染
@@ -120,7 +121,8 @@ make font
 
 ## `gen_ascii_font.py`
 
-生成 `assets/PacmanPixel-ASCII.ttf` 本身（5×7 等宽像素体，仅 ASCII）。
+生成 `PacmanPixel-ASCII.ttf` 本身（5×7 等宽像素体，仅 ASCII）。
+该字体由 SDLGUI 仓库提供，本项目构建时读取依赖中的副本。
 需要 Python 3.9+ 和 fontTools：
 
 ```sh
@@ -167,7 +169,7 @@ python3 tools/gen_lost_icon.py -o build/lost_icon.c
 ```
 
 加 `--png` 可以同时输出一份 PNG 副本；默认主题运行时优先直接加载
-`assets/default/icon/lost.svg`，一般不需要再用这个参数覆盖它。
+SDLGUI 的 `assets/default/icon/lost.svg`，一般不需要再用这个参数覆盖它。
 
 生成的数据由 `src/sdlgui/src/theme.c` 通过 `SDL_CreateSurfaceFrom()` 直接使用，
 作为没有外部主题图标时的最终回退。
@@ -175,7 +177,7 @@ python3 tools/gen_lost_icon.py -o build/lost_icon.c
 ## `gen_switch_icon.py`
 
 旧脚本：生成一个独立的 64×64 白色抗锯齿圆 PNG。默认主题的旋钮现在以
-`assets/default/icon/knob.svg` 为源，由 SDL3_image 在运行时直接加载。
+SDLGUI 的 `assets/default/icon/knob.svg` 为源，由 SDL3_image 在运行时直接加载。
 
 ```sh
 python3 tools/gen_switch_icon.py --png /tmp/knob.png
@@ -183,11 +185,11 @@ python3 tools/gen_switch_icon.py --png /tmp/knob.png
 
 ## `render_icons.sh`
 
-默认主题图标以 `assets/default/icon/*.svg` 为源文件，运行时由 SDL3_image
-直接加载。此脚本只在需要同名 PNG 兼容回退时使用：
+默认主题图标以 SDLGUI 的 `assets/default/icon/*.svg` 为源文件，运行时由 SDL3_image
+直接加载。此脚本把同名 PNG 导出到指定目录，只在需要兼容回退时使用：
 
 ```sh
-sh tools/render_icons.sh
+sh tools/render_icons.sh build/theme-icons
 ```
 
-需要 `rsvg-convert`（librsvg）。SVG 源文件必须保留在仓库中。
+需要 `rsvg-convert`（librsvg）。SVG 源文件保留在 SDLGUI 仓库中。

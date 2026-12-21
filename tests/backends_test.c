@@ -2,8 +2,46 @@
 #include <assert.h>
 #include <string.h>
 #include "pacman.h"
+#include "init.h"
 
 void pacman_register_windows(void);
+
+static void check_registry_memory(void){
+    pacman_t a={.name="test-a"},b={.name="test-b"};
+    char name[]="original",license[]="MIT",id[]="test-id";
+    char *licenses[]={license,NULL};
+    package_t pkg={
+        .from=&a,.name=name,.version="1",.licenses=licenses,
+        .meta_data=id,.owns_meta_data=1,.new_version="2"
+    };
+    assert(pkg_add_borrowed(&pkg));
+    package_t *first=pacman_installed_find(&a,"original");
+    assert(first&&first->name!=name&&first->licenses[0]!=license&&first->meta_data!=id);
+    pkg_available_add_borrowed(&pkg);
+    package_t *result=pacman_available_at(0);
+    assert(result&&result!=first&&result->name!=first->name);
+    name[0]=license[0]=id[0]='X';
+    assert(!strcmp(first->licenses[0],"MIT")&&!strcmp(first->meta_data,"test-id"));
+    assert(!strcmp(result->name,"original")&&!strcmp(result->new_version,"2"));
+    char key[32];
+    pkg.name=key;
+    for(int i=0;i<512;i++){
+        SDL_snprintf(key,sizeof(key),"pkg-%03d",i);
+        assert(pkg_add_borrowed(&pkg));
+    }
+    assert(pacman_installed_find(&a,"original")==first);
+    pkg.from=&b;
+    assert(pkg_add_borrowed(&pkg));
+    package_t *remaining=pacman_installed_find(&b,key);
+    assert(remaining);
+    pkg_del(first);
+    assert(!pacman_installed_find(&a,"original"));
+    pkg_del_from(&a);
+    assert(pacman_package_count()==1&&!strcmp(remaining->name,key));
+    pacman_clear_installed();
+    assert(!strcmp(result->version,"1"));
+    pacman_available_clear();
+}
 
 static void check_readonly(const char *backend,const char *name){
     pacman_t *from=pacman_backend_find((char *)backend);
@@ -13,17 +51,131 @@ static void check_readonly(const char *backend,const char *name){
     assert(!pacman_action_start(pkg,PACMAN_ACTION_UNINSTALL));
 }
 
+static layout_t *installed_page;
+
 static void run_action(package_t *pkg,pacman_action_t action){
+    size_t count=installed_page->son_size;
     assert(pacman_action_start(pkg,action));
+    package_t *pin=NULL;
+    assert((pacman_action_pin(&pin)!=0)==(action!=PACMAN_ACTION_UNINSTALL));
+    assert(pacman_action_matches(pkg));
+    if(pin){
+        assert(pin!=pkg&&pin->name!=pkg->name&&!strcmp(pin->name,pkg->name));
+    }
+    sdlgui_render_frame();
+    assert(installed_page->son_size==count+(pin!=NULL));
     Uint64 start=SDL_GetTicks();
     while(!pacman_action_poll()){
         assert(SDL_GetTicks()-start<5000);
         SDL_Delay(1);
     }
+    sdlgui_render_frame();
+    assert(installed_page->son_size==count&&!pacman_action_pin(NULL));
+}
+
+/* 控制后台输出的阶段，避免依赖线程调度或真实网络速度。 */
+static SDL_AtomicInt stage;
+
+static int test_update(package_t *pkg){
+    (void)pkg;
+    while(SDL_GetAtomicInt(&stage)==0){
+        SDL_Delay(1);
+    }
+    pacman_action_output("fetch 3",7);
+    pacman_action_output("7.5%\r",5);
+    while(SDL_GetAtomicInt(&stage)==1){
+        SDL_Delay(1);
+    }
+    pacman_action_output("100%\r",5);
+    return PACMAN_CANCELLED;
+}
+
+static void wait_progress(int value){
+    Uint64 start=SDL_GetTicks();
+    while(pacman_action_progress()!=value){
+        assert(SDL_GetTicks()-start<5000);
+        SDL_Delay(1);
+    }
+    sdlgui_render_frame();
+}
+
+static void check_progress(package_t *user,package_t *system){
+    assert(init_ui("assets/icon.svg")&&init_ui_begin_refresh_packages());
+    widget_sidebar_t *sidebar=(widget_sidebar_t *)layout_root_get()->sons[0];
+    widget_tabs_t *tabs=widget_sidebar_get_tabs(sidebar);
+    assert(tabs->pages[1]->son_size==0&&tabs->pages[2]->son_size==0&&tabs->pages[3]->son_size==0);
+    widget_tabs_select(tabs,1);
+    sdlgui_render_frame();
+    assert(tabs->pages[1]->son_size==1);
+    layout_t *page=tabs->pages[1]->sons[0];
+    layout_vlist_t *list=(layout_vlist_t *)page->sons[0];
+    size_t children=page->son_size;
+    size_t rows=list->count;
+    assert(rows==pacman_package_count());
+
+    pacman_t *backend=user->from;
+    int (*update)(package_t *)=backend->update_package;
+    backend->update_package=test_update;
+    assert(pacman_action_start(user,PACMAN_ACTION_UPDATE));
+    assert(pacman_action_matches(user)&&!pacman_action_matches(system));
+    wait_progress(-1);
+    assert(page->son_size==children+1&&list->count==rows-1);
+    layout_t *pin=page->sons[children];
+    assert(pin->y+pin->height==list->l.y&&pin->width>0);
+    widget_progress_t *bar=(widget_progress_t *)pin->sons[pin->son_size-2];
+    assert(bar->l.enable&&bar->l.animating&&bar->busy);
+    SDL_SetAtomicInt(&stage,1);
+    wait_progress(37);
+    assert(!bar->busy&&widget_progress_get_value(bar)==0.37f);
+    SDL_SetAtomicInt(&stage,2);
+    wait_progress(100);
+    assert(bar->busy&&bar->l.animating);
+    Uint64 start=SDL_GetTicks();
+    while(pacman_action_busy()){
+        assert(!pacman_action_poll());
+        assert(SDL_GetTicks()-start<5000);
+        SDL_Delay(1);
+    }
+    backend->update_package=update;
+    sdlgui_render_frame();
+    assert(page->son_size==children&&list->count==rows);
+
+    widget_tabs_select(tabs,2);
+    sdlgui_render_frame();
+    layout_list_t *managers=(layout_list_t *)tabs->pages[2]->sons[0]->sons[0];
+    assert(managers->sons.size==1);
+    layout_t *manager=managers->sons.arr[0];
+    size_t count=manager->son_size;
+    assert(pacman_maintenance_start(backend,0));
+    wait_progress(42);
+    assert(manager->son_size==count+2);
+    bar=(widget_progress_t *)manager->sons[count];
+    assert(!bar->busy&&bar->l.enable&&!manager->sons[1]->enable);
+    assert(widget_progress_get_value(bar)==0.42f);
+    start=SDL_GetTicks();
+    while(!pacman_action_poll()){
+        assert(SDL_GetTicks()-start<5000);
+        SDL_Delay(1);
+    }
+    sdlgui_render_frame();
+    assert(!bar->l.enable&&manager->sons[1]->enable);
+    widget_tabs_select(tabs,1);
+    sdlgui_render_frame();
+    widget_tabs_select(tabs,3);
+    sdlgui_render_frame();
+    init_ui_release_idle_pages(SDL_GetTicks()+61000);
+    assert(tabs->pages[3]->son_size==1);
+    assert(!tabs->pages[0]->son_size&&!tabs->pages[1]->son_size&&!tabs->pages[2]->son_size);
+    assert(init_ui_begin_refresh_packages());
+    widget_tabs_select(tabs,1);
+    sdlgui_render_frame();
+    installed_page=tabs->pages[1]->sons[0];
+    assert(((layout_vlist_t *)installed_page->sons[0])->count==rows);
 }
 
 int main(void){
-    assert(SDL_Init(0));
+    sdlgui_init("test",900,680,NULL,NULL);
+    check_registry_memory();
     assert(pacman_init_all()==3);
     pacman_list_installed_all();
     check_readonly("wine","Wine 示例");
@@ -37,6 +189,7 @@ int main(void){
     assert(user&&system&&user!=system);
     assert(user->update_available&&!system->update_available);
     assert(user->new_version&&strcmp(user->new_version,"2.0")==0);
+    check_progress(user,system);
     pacman_search_all("New Tool");
     assert(pacman_available_count()==1);
     package_t *result=pacman_available_at(0);
@@ -86,7 +239,8 @@ int main(void){
     run_action(pacman_available_at(0),PACMAN_ACTION_INSTALL);
     run_action(win,PACMAN_ACTION_UPDATE);
     run_action(win,PACMAN_ACTION_UNINSTALL);
-    pacman_quit_all();
-    SDL_Quit();
+    init_ui_stop_threads();
+    sdlgui_quit();
+    init_ui_quit();
     return 0;
 }

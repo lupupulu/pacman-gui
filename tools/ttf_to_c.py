@@ -7,7 +7,7 @@ TTF_OpenFontIO() -- no font file is needed at runtime.
 
 Example:
 
-    python3 tools/ttf_to_c.py assets/PacmanPixel-ASCII.ttf \
+    python3 tools/ttf_to_c.py src/sdlgui/assets/PacmanPixel-ASCII.ttf \
         -o build/pacman_pixel_font.c \
         --symbol pacman_pixel_ttf
 

@@ -13,7 +13,7 @@ else
 TEST_SDLGUI_OBJS := $(filter build/obj/sdlgui/% build/obj/CDS/%,$(OBJS)) $(FONT_OBJ) $(LOST_ICON_OBJ)
 
 ifeq ($(shell uname -s),Linux)
-build/obj/backend_pacman.o: src/pacman.c
+build/obj/backend_pacman.o: src/pacman.c | prepare-cds
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -UHAVE_LIBALPM -UHAVE_HOMEBREW -c $< -o $@
 
@@ -25,12 +25,21 @@ build/obj/test_winget.o: src/pacman_windows.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DTEST_WINGET -D_POSIX_C_SOURCE=200809L -c $< -o $@
 
-build/backends-test: build/obj/backends_test.o build/obj/test_winget.o build/obj/backend_pacman.o build/obj/pacman_linux.o build/obj/pacman_flatpak.o $(TEST_SDLGUI_OBJS)
+build/backends-test: build/obj/backends_test.o build/obj/init.o build/obj/test_winget.o build/obj/backend_pacman.o build/obj/pacman_linux.o build/obj/pacman_flatpak.o $(TEST_SDLGUI_OBJS)
 	$(CC) $^ -o $@ $(LDFLAGS) $(LDLIBS)
+
+ifeq ($(HAVE_LIBALPM),1)
+build/aur-test: tests/aur_test.c build/obj/pacman_aur.o $(TEST_SDLGUI_OBJS)
+	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS) -Wl,--wrap=SDL_CreateProcess,--wrap=SDL_RenderPresent,--wrap=geteuid $(LDLIBS)
+
+test-backends: build/aur-test
+endif
 
 test-backends: build/backends-test
 	$(PYTHON) tests/backends_test.py
+ifeq ($(HAVE_LIBALPM),1)
 	$(PYTHON) tests/package_helper_test.py
+endif
 
 test: test-backends
 else

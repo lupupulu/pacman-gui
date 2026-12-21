@@ -27,6 +27,9 @@
 #include "sdlgui_i18n.h"
 #include "pacman.h"
 #include "init.h"
+#ifdef HAVE_LIBALPM
+#include "pacman_aur.h"
+#endif
 
 #define WINDOW_TITLE "pacman-gui"
 #define WINDOW_W 960
@@ -43,10 +46,6 @@ extern const char *const pacman_android_assets[];
 #define TRUE 1
 #define FALSE 0
 
-/* 每帧最多创建的 installed 卡片数：每加完这一批就回到事件循环，
- * 用户不必等所有卡片一次性建完。 */
-#define PACKAGE_UI_BATCH 32
-
 /* 后台枚举线程完成后置 1；主线程据此 join 并刷新 installed 页。 */
 static SDL_AtomicInt packages_ready;
 
@@ -62,15 +61,20 @@ int main(int argc,char *argv[]){
     (void)argv;
 
     /* 应用名/版本/标识符；macOS 的菜单栏和包信息会用到 */
-    SDL_SetAppMetadata(WINDOW_TITLE,"0.0.3","io.github.lupupulu.pacman-gui");
+    SDL_SetAppMetadata(WINDOW_TITLE,"0.0.4","io.github.lupupulu.pacman-gui");
 
 #if defined(__linux__)&&!defined(__ANDROID__)
     /* 让桌面环境按 pacman-gui.desktop 匹配窗口和应用图标。 */
     SDL_SetHint(SDL_HINT_APP_ID,"pacman-gui");
 #endif
 
-    /* 包管理器先于 SDL 和窗口初始化；这里只打开后端，不枚举软件包。
+    /* 包管理器先于 SDL 和窗口初始化；这里只注册并初始化后端，不枚举软件包。
      * 枚举放到 init_ui() 之后的后台线程，避免阻塞窗口出现。 */
+#ifdef HAVE_LIBALPM
+    if(argc==3&&SDL_strcmp(argv[1],"--aur-review")==0){
+        return pacman_aur_review(argv[2]);
+    }
+#endif
     int backends_initialized=pacman_init_all();
 
     const char *icon_path="assets/icon.svg";
@@ -92,10 +96,28 @@ int main(int argc,char *argv[]){
         }
         SDL_free(asset_dir);
     }
+#else
+    /* 从其他目录启动时，窗口和设置页共用同一个资源路径。 */
+    const char *base=SDL_GetBasePath();
+    if(base!=NULL&&!SDL_GetPathInfo(icon_path,NULL)){
+        const char *dirs[]={"assets","../assets"};
+        for(size_t i=0;i<SDL_arraysize(dirs);i++){
+            char *candidate=NULL;
+            if(SDL_asprintf(&candidate,"%s%s/icon.svg",base,dirs[i])<0){
+                continue;
+            }
+            if(SDL_GetPathInfo(candidate,NULL)){
+                icon_owned=candidate;
+                icon_path=icon_owned;
+                break;
+            }
+            SDL_free(candidate);
+        }
+    }
 #endif
 
     sdlgui_init(WINDOW_TITLE,WINDOW_W,WINDOW_H,icon_path,NULL);
-    SDL_free(icon_owned);
+    sdlgui_i18n_init("pacman-gui");
 #ifdef SDL_PLATFORM_ANDROID
     pacman_i18n_init();
 #endif
@@ -107,7 +129,10 @@ int main(int argc,char *argv[]){
     /* 窗口可以缩小到手机竖屏宽度，方便在窄窗口里检查紧凑侧栏布局 */
     sdlgui_set_min_window_size(WINDOW_MIN_W,WINDOW_MIN_H);
 
-    if(!init_ui()){
+    int ui_ready=init_ui(icon_path);
+    SDL_free(icon_owned);
+    if(!ui_ready){
+        sdlgui_i18n_quit();
         sdlgui_quit();
         init_ui_quit();
         return 1;
@@ -122,22 +147,19 @@ int main(int argc,char *argv[]){
 #endif
 
     /* UI 已经就绪：在后台线程枚举所有后端的已安装包。主循环只轮询完成
-     * 标志；完成后 join，再按 PACKAGE_UI_BATCH 每帧追加一批卡片，保持界面
-     * 在枚举和建卡期间都可交互。 */
+     * 标志；完成后 join 并刷新快照，卡片由虚拟列表按需生成，保持界面
+     * 在枚举期间可交互。 */
     SDL_SetAtomicInt(&packages_ready,0);
     pthread_t loader;
     int loader_started=pthread_create(&loader,NULL,load_installed_packages,NULL)==0;
     int loader_done=0;
-    int packages_refreshing=0;
     int installed_progress_seen=0;
     if(!loader_started){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      _("Failed to create the package loader thread"));
         pacman_list_installed_all();
         loader_done=1;
-        if(init_ui_begin_refresh_packages()){
-            packages_refreshing=1;
-        }else{
+        if(!init_ui_begin_refresh_packages()){
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                          _("Failed to refresh the installed package list"));
         }
@@ -163,8 +185,9 @@ int main(int argc,char *argv[]){
         int installed_progress=pacman_installed_progress();
         if(installed_progress!=installed_progress_seen){
             installed_progress_seen=installed_progress;
-            if(init_ui_begin_refresh_packages()){
-                packages_refreshing=1;
+            if(!init_ui_begin_refresh_packages()){
+                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                             _("Failed to refresh the installed package list"));
             }
         }
 
@@ -177,9 +200,7 @@ int main(int argc,char *argv[]){
                              _("Failed to join the package loader thread: %d"),join_error);
             }
             installed_progress_seen=pacman_installed_progress();
-            if(init_ui_begin_refresh_packages()){
-                packages_refreshing=1;
-            }else{
+            if(!init_ui_begin_refresh_packages()){
                 SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                              _("Failed to refresh the installed package list"));
             }
@@ -196,22 +217,21 @@ int main(int argc,char *argv[]){
             init_ui_begin_refresh_packages();
             pacman_clear_installed();
             init_ui_begin_refresh_packages();
-            packages_refreshing=0;
             installed_progress_seen=0;
             SDL_SetAtomicInt(&packages_ready,0);
             loader_started=pthread_create(&loader,NULL,load_installed_packages,NULL)==0;
             loader_done=!loader_started;
             if(!loader_started){
                 pacman_list_installed_all();
-                packages_refreshing=init_ui_begin_refresh_packages();
+                if(!init_ui_begin_refresh_packages()){
+                    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                                 _("Failed to refresh the installed package list"));
+                }
                 init_ui_refresh_available_packages();
             }
         }
 
-        if(packages_refreshing&&!init_ui_refresh_packages_batch(PACKAGE_UI_BATCH)){
-            packages_refreshing=0;
-        }
-
+        init_ui_release_idle_pages(SDL_GetTicks());
         sdlgui_render_frame();
     }
 
@@ -229,6 +249,7 @@ int main(int argc,char *argv[]){
 
     init_ui_stop_threads();
 
+    sdlgui_i18n_quit();
     sdlgui_quit();
     init_ui_quit();
     return 0;

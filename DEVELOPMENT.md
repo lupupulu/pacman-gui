@@ -6,10 +6,10 @@
 ## 依赖
 
 - C99 编译器（gcc / clang）
-- SDLGUI（构建前通过 Git 同步 `v0.0.3` 标签）
+- SDLGUI（构建前通过 Git 同步 `02fc0f9` 提交）
 - SDL3 + SDL3_ttf + SDL3_image 开发包
 - make
-- git（首次构建时克隆 CDS v0.4.1）
+- git（首次构建时克隆 CDS v0.5.1）
 - Python 3.9+（构建时运行 `tools/ttf_to_c.py`，把字体嵌成 C）
 - 字体解析：macOS 用系统 CoreText；Linux 用 fontconfig
 - gettext（可选，仅用于本地化）
@@ -51,21 +51,22 @@ make OPT=-Os LTO=1
 make OPT=-O3 LTO=1
 ```
 
-首次构建用 Git 从同级 `../CDS` 或上游克隆 CDS `v0.4.1` 到 `src/CDS/`，可用 `CDS_REPO` 指定来源；
-如果当前提交已经是 `v0.4.1`，`prepare-cds` 会跳过拉取。
+首次构建用 Git 从同级 `../CDS` 或上游克隆 CDS `v0.5.1` 到 `src/CDS/`，可用 `CDS_REPO` 指定来源；
+如果当前提交已经是 `v0.5.1`，`prepare-cds` 会跳过拉取。
 
 `make prepare-sdlgui` 可单独同步 SDLGUI。普通构建优先同步同级 `../sdlgui` 的
-`v0.0.3` 标签，没有同级仓库时从 `https://github.com/lupupulu/sdlgui.git` 获取该标签；
+`02fc0f9` 提交，没有同级仓库时从 `https://github.com/lupupulu/sdlgui.git` 获取该提交；
 也可用 `SDLGUI_REPO` 指定其他 Git 地址或本地路径。请在独立仓库开发，
-`src/sdlgui/` 是构建副本。有未提交修改或无法获取标签时会停止构建。
-已有目标标签时允许离线构建。`build/sdlgui.mk` 记录本次使用的提交，
+`src/sdlgui/` 是构建副本。有未提交修改或无法获取提交时会停止构建。
+已有目标提交时允许离线构建。`build/sdlgui.mk` 记录本次使用的提交，
 版本变化时 Make 会重新收集源文件。`make clean` 无需联网。
+`make` 会把应用图标与 SDLGUI 的默认主题/字体合并到 `build/assets/`，供开发构建运行。
 
 `make` 在 macOS 上没有装 pkg-config 也能工作：Makefile 会退回
 `$(brew --prefix)` 下的 `include/` 和 `lib/`；装了 pkg-config 则自动使用
 `sdl3`、`sdl3-ttf`（或 `SDL3_ttf`）和 `sdl3-image`（或 `SDL3_image`）模块。
 Linux 上如果 `pkg-config` 能找到
-`libalpm`，Makefile 会定义 `HAVE_LIBALPM`、编译 alpm 后端并链接 `-lalpm`；
+`libalpm`，Makefile 会定义 `HAVE_LIBALPM`、编译 alpm 后端并链接 `-lalpm -ljson-c`；
 找不到时不编译该后端，`pacman.c` 里对应的注册分支也不会生效。
 
 macOS 上 `make app` 会生成标准应用包：
@@ -75,8 +76,8 @@ build/pacman-gui.app/Contents/
 ├── Info.plist
 ├── MacOS/pacman-gui
 └── Resources/
-    ├── assets/           主题配置与图标
-    └── pacman-gui.icns   由 assets/icon-1024.png 生成
+    ├── assets/           应用图标与 SDLGUI 主题/字体
+    └── pacman-gui.icns   由 build/icon-1024.png 生成
 ```
 
 Dock 图标、菜单栏名称和高分屏支持都来自这个包；直接运行
@@ -137,31 +138,26 @@ src/sdlgui/src/
   theme.c/.h        主题、配色、字体缓存与 TOML 配置
   fontlookup.c/.h   字体族名 -> 字体文件（macOS CoreText / Linux fontconfig）
   sdlgui_i18n.h     本地化入口
-src/CDS/       构建时克隆的 CDS v0.4.1（不纳入本仓库）
+src/CDS/       构建时克隆的 CDS v0.5.1（不纳入本仓库）
 src/CDS/cds.c  CDS 实现单元（Windows 下由 SDLGUI 的 input.c 补充行编辑实现）
 tools/prepare_cds.sh  克隆、校验并切换 CDS 标签
 packaging/macos/Info.plist   macOS 应用包信息
 build/pacman_pixel_font.c    构建时生成的嵌入字体源（已被 .gitignore 忽略）
 build/lost_icon.c            构建时生成的内置 lost 图标源（已被 .gitignore 忽略）
+build/assets/                应用图标与 SDLGUI 主题/字体合并后的运行资源（已被 .gitignore 忽略）
 build/locale/<lang>/LC_MESSAGES/pacman-gui.mo  由 po/*.po 编译的翻译（已被 .gitignore 忽略）
 po/*.po                      界面翻译源文件
-assets/theme.toml            主题名映射（theme 参数 -> 主题目录名）
-assets/default/config.toml   默认主题的共享设置与切片文件映射
-assets/default/light.toml    浅色配色
-assets/default/dark.toml     深色配色
-assets/default/icon/*.svg     默认主题图标源文件，运行时由 SDL3_image 直接加载
-assets/default/icon/*.png     可选 PNG 回退资源
-assets/icon.svg               应用窗口图标，运行时直接加载
-assets/icon.png               桌面/打包用 PNG 图标
-assets/icon-1024.png          macOS ICNS 母版
+src/sdlgui/assets/theme.toml        SDLGUI 主题名映射（theme 参数 -> 主题目录名）
+src/sdlgui/assets/default/          SDLGUI 默认主题配置与图标
+assets/icon.svg                     应用窗口图标，运行时直接加载
 tools/         字体、图标、icns 与编译数据库生成脚本
-assets/        主题、字体、图标
+assets/        应用图标
 build/         构建产物（已被 .gitignore 忽略）
 ```
 
 `Makefile` 分别编译 `src/*.c` 和 `$(SDLGUI_DEP_DIR)/src/sdlgui/*.c`，并显式加入
 `src/CDS/cds.c`。所有对象都依赖 `prepare-cds`：首次构建会先克隆 CDS 并切换到
-`v0.4.1`；当前提交已经是 `v0.4.1` 时跳过拉取。
+`v0.5.1`；当前提交已经是 `v0.5.1` 时跳过拉取。
 
 ## 代码要点
 
@@ -186,7 +182,7 @@ build/         构建产物（已被 .gitignore 忽略）
 
 ## 系统字体与嵌入字体
 
-`assets/PacmanPixel-ASCII.ttf` 在构建时由 `tools/ttf_to_c.py` 转成
+`src/sdlgui/assets/PacmanPixel-ASCII.ttf` 在构建时由 `tools/ttf_to_c.py` 转成
 `build/pacman_pixel_font.c`，随后编译并自动链接进可执行文件，运行时不需要外部字体文件。
 生成物只留在 `build/` 下，`make clean` 会一起清掉；修改字体后普通 `make` 会自动重新生成，
 也可以显式运行 `make font`。
@@ -236,14 +232,14 @@ build/         构建产物（已被 .gitignore 忽略）
 由 `tools/gen_lost_icon.py` 在构建时生成到 `build/lost_icon.c`，和嵌入字体一样
 链接进可执行文件，运行时不需要外部图片。
 
-开关旋钮图标是纯运行时主题资源，默认文件为 `assets/default/icon/knob.svg`；
+开关旋钮图标是纯运行时主题资源，默认文件为 SDLGUI 的 `assets/default/icon/knob.svg`；
 它不会嵌入可执行文件。实际加载的旋钮保持原色，如果主题没有提供旋钮，则回退到
 lost 问号并按文字色着色。其余图标都按当前 `TEXT_CONTEXT` 的文字颜色着色，
 因此浅色和深色配色下都能看清。默认主题提供 `lost`、`knob`、`package`、
 `installed`、`install`、`update`、`delete`、`settings` 和 `warning` 图标。
 
-默认主题直接加载 `assets/default/icon/*.svg`，不需要预先渲染 PNG。仓库保留的
-同名 PNG 仅用于兼容旧主题或作为可选回退；确实需要导出时可运行：
+默认主题直接加载 SDLGUI 的 `assets/default/icon/*.svg`，不需要预先渲染 PNG。
+需要同名 PNG 作为兼容回退时，可用脚本导出到 `build/theme-icons/`：
 
 ```sh
 sh tools/render_icons.sh
@@ -253,7 +249,7 @@ sh tools/render_icons.sh
 
 ```sh
 python3 tools/gen_lost_icon.py -o build/lost_icon.c \
-    --png assets/default/icon/lost.png
+    --png build/lost-icon.png
 ```
 
 ### 图标 + 文字
@@ -306,7 +302,7 @@ int on = sw->on;
 
 开关悬停时不会额外高亮，只保留开/关两种轨道颜色。
 
-旋钮使用主题图标 `knob`（默认文件 `assets/default/icon/knob.svg`），
+旋钮使用主题图标 `knob`（默认文件为 SDLGUI 的 `assets/default/icon/knob.svg`），
 通过 `theme_obtain_icon("knob",knob_height)` 取得；按原图颜色绘制，不再按颜色字段
 着色。图标默认铺满开关高度，因此圆形边缘与开关上下外沿对齐；主题没有提供该
 图标时回退到 lost 问号。
@@ -352,7 +348,7 @@ if(cb!=NULL){
 `widget_checkbox_set()` 只设置状态并启动动画。快速反向切换会从当前进度继续。
 设置 `controllable=0` 可禁止用户切换。
 
-勾号使用主题图标 `check`，默认文件为 `assets/default/icon/check.svg`，颜色由 `checkbox.check` 指定。
+勾号使用主题图标 `check`，默认文件为 SDLGUI 的 `assets/default/icon/check.svg`，颜色由 `checkbox.check` 指定。
 侧栏每组默认全选。点击第一项可全选或清空本组，逐项勾选时第一项同步反映是否全选。
 同组取并集，来源与安装原因取交集。全选表示不限，空选不匹配任何包。
 
@@ -607,7 +603,7 @@ layout_label_t *label = layout_label_create(
   `pacman_package_is_critical()` 写入 `package_t.need_warning`：第一次点击
   只把按钮文字改成 `\\warning + 原操作`（例如 `\\warning \\install reinstall`），
   第二次点击才真正启动操作；操作被后端拒绝时按钮恢复原文。图标名是
-  `warning`，默认主题提供 `assets/default/icon/warning.svg`。
+  `warning`，默认主题提供 SDLGUI 的 `assets/default/icon/warning.svg`。
 - 关键包规则在 `pacman.c` 的 `package_critical_rules[]`，按名字前缀 +
   `-` 边界匹配，包含 `linux*`、`nvidia*`、`xf86-video*`、`mesa*`、
   `amdgpu*`、`dkms*`、`systemd*`、`glibc*`、`gcc-libs*`、`grub*`、
@@ -615,23 +611,13 @@ layout_label_t *label = layout_label_create(
   `pam*`、`openssl*`、`dbus*`、`mkinitcpio*`、`dracut*`、`plymouth*`、
   `sudo*`、`bash*`、`coreutils*`。
 
-`init.c` 里创建 tabs 和页面布局，`main.c` 只负责初始化和事件循环：
-- `package` 页：搜索可安装包，结果卡片带 install 按钮
-- `installed` 页：所有已注册后端的已安装包列表，可滚动，右侧带滑块
-- `settings` 页：空矩形
+`init.c` 为探索、已安装、软件包维护和设置页创建轻量占位布局，首次进入时才创建页面内容。
+隐藏满 60 秒后，主循环在事件遍历之外调用 `init_ui_release_idle_pages()` 回收控件和纹理，
+保留搜索词和滚动位置。尚在后台搜索的页面等线程完成后再回收，已有搜索结果保留在独立注册表中。
 
-installed 页是一个容器，里面放 `layout_list_t`、右侧 `widget_slider_t`，
-顶部还有一行搜索框（`widget_search_input_create()`）和空结果提示；
-滑块通过 `layout_list_get_content_height()` 获取内容总长度，并在页面更新时同步
-`layout_list_get_slide()`。卡片宽度由所在的 `layout_list_t` 决定，内部标签和按钮会在
-`package_update()` 中按卡片宽度重新定位。后端没有提供 maintainer/submitter 时，
-人员信息行会被省略。UI 初始化时列表为空；后台枚举每完成一个后端，
-`pacman_installed_progress()` 就递增一次。主循环发现进度变化后调用
-`init_ui_begin_refresh_packages()`：它从当前注册表取一份稳定指针快照
-`pacman_package_snapshot()`，清空旧卡片后从快照补卡片；每帧同时受
-`PAGE_CARDS_PER_FRAME` 和 4 ms 时间预算限制，避免输入时长时间占用主线程。因此 alpm 先枚举完时可以先显示 alpm 的包，不必等
-Homebrew 或其他后端全部结束；后续后端完成时再取新快照重建。包操作完成后的
-整表重建会先记下滚动位置，等卡片重新长到足够高再恢复，更新单个包不会跳回顶部。
+已安装页使用 `layout_vlist_t`，按视口生成卡片。每完成一个后端，主循环调用
+`init_ui_begin_refresh_packages()` 更新已创建页面的指针快照、筛选结果和虚拟列表。
+尚未访问或已回收的页面在打开时取最新快照。重建列表后恢复原滚动位置。
 
 搜索框的 `change_callback` 只记录过滤词和脏标记，清空列表并重新扫描放在
 `installed_page_update()` 里做，避免在遍历子布局的过程中删除列表项。
@@ -683,7 +669,12 @@ for(size_t i=0;i<count;i++){
 ```
 
 `pkg_installed` 以 `package_t.name` 升序排列，增删由 `pacman.c` 统一负责。
-数组里存的是独立 malloc 的 `package_t *`，追加/排序只移动指针，不移动
+每个后端用独立的 CDS `arena_t` 存放已安装记录和固定字符串，搜索结果共用另一个池。
+`pkg_add_borrowed()` 和 `pkg_available_add_borrowed()` 直接从临时数据复制，调用方仍拥有输入。
+`meta_data` 在 `owns_meta_data` 置位时复制，否则借用长期有效的常量。
+版本替换使用 `pacman_package_set_version()`，新版本提示单独释放。单包删除时池内空间
+留到该后端清空时回收。glibc 环境每轮枚举和更新检查结束后调用一次 `malloc_trim(0)`。
+数组追加和排序只移动指针，不移动
 `package_t` 本身；因此 UI 卡片可以持有稳定指针，后台线程继续加载也不会失效。
 注册表数组由 `registry_lock` 保护，`pacman_package_snapshot()` 在锁内复制一份
 指针快照供 UI 逐帧建卡。
@@ -752,9 +743,9 @@ Linux 下运行 `make test-backends`，测试用临时目录和模拟命令验�
 `pacman_alpm.c` 用于读取本机 pacman 本地数据库：
 
 - 只有编译时检测到 `libalpm`，并且 `/var/lib/pacman/local` 可读时才启用；
-- `init()` 用 `alpm_initialize("/","/var/lib/pacman/",&err)` 打开数据库；
+- 枚举和单包查询分别打开自己的数据库句柄，复制完成后立即释放；
 - `list_installed()` 通过 `alpm_get_localdb()` / `alpm_db_get_pkgcache()`
-  遍历已安装包，并用 `pkg_add()` 加入全局数组；
+  遍历已安装包，并用 `pkg_add_borrowed()` 加入全局数组；
 - 通过 `alpm_pkg_get_reason()` 记录显式安装或依赖安装，按包名搜索覆盖两者；
 - 填入名称、版本、描述、许可证、packager、安装大小；
 - `stat = PKG_STAT_INSTALLED`，`from` 指向 `pacman_alpm()` 返回的后端。
@@ -781,10 +772,9 @@ Linux 下运行 `make test-backends`，测试用临时目录和模拟命令验�
   安装，`pacman -S` 会重装，而 `--asexplicit` 保证安装原因变为 explicit，
   刷新后可在“显式安装”条件下找到该包。
   普通用户下优先用 `pkexec` 触发 polkit；没有 pkexec 时退回
-  `sudo -n`，没有提权工具就报错。命令通过 argv 传给 `execvp`，不经过 shell。
-  动作不捕获 pacman 的 stdout/stderr，只看退出码：pacman hook 可能 fork 出
-  继承管道的后台进程，如果等待 pipe EOF，包已经删掉但后台线程会一直不结束，
-  主循环就不会重新枚举注册表。
+  `sudo -n`，没有提权工具就报错。命令通过参数数组交给 SDL 子进程接口，不经过 shell。
+  `pacman_action_execute()` 非阻塞读取标准输出中的百分比，只等待直接子进程退出，
+  避免 pacman hook 继承管道后导致等待 EOF 卡住。
 - `official = 1` 且（包本身不是 foreign，或后端的 `foreign_manageable = 1`）
   时才允许这些操作；alpm 设置 official，并设置
   `foreign_manageable`，把 foreign 包的安装/更新交给 helper。
@@ -796,14 +786,14 @@ Linux 下运行 `make test-backends`，测试用临时目录和模拟命令验�
 
 ### AUR 支持
 
-alpm 后端调用构建时内嵌的 `tools/package_helper.py`，使用 Python 隔离模式。搜索通过 RPC v5 查询，保留同名官方包的优先级。更新检查按每批最多 50 个外部包查询，只记录版本更高的结果。详情页取 RPC 元数据，网络不可用时仍可查看本地数据。
+`src/pacman_aur.c` 通过 curl 获取数据，用 json-c 解析响应。Python 助手只用于 Flathub。搜索通过 RPC v5 查询，保留同名官方包的优先级。更新检查按每批最多 50 个外部包查询，只记录版本更高的结果。详情页优先读取包名目录或分包构建记录对应目录中的 PKGBUILD 和 .SRCINFO。缺少匹配的 .SRCINFO 时仅读取脚本中的静态字段并显示原文，不运行脚本。找不到可读的 PKGBUILD 时，页首提示该包非 pacman-gui 管理，再使用 RPC 和本机 pacman 查询结果。
 
-安装和更新先将 PackageBase 对应的 Git 仓库克隆到私有临时目录，展示版本提交、哈希、PKGBUILD 和 .SRCINFO。取消或文件改变会中止操作。审核过的两个文件按包名和提交保存在 `$XDG_CACHE_HOME/pacman-gui/aur`（默认 `~/.cache/pacman-gui/aur`）。普通用户执行 makepkg，官方依赖通过 PACMAN_AUTH 调用 pkexec，单包操作仅将名称匹配的产物交给 pkexec pacman -U。批量更新按 PackageBase 合并构建，只安装名称匹配且版本高于本机已安装版本的分包。构建没有沙箱，请只接受可信来源。删除沿用 pacman -R。
+安装前通过 Git 下载包基，在 `~/.cache/pacman-gui/包名/` 中准备构建。独立的 sdlgui 窗口显示 PKGBUILD 和 .SRCINFO，关闭窗口、取消或文件改变会中止操作。重新安装时比对 Git 提交、两个文件、目标包名和产物 SHA256。缓存未命中时用 pacman -T 检查依赖，pkexec pacman -S --needed --asdeps 安装缺失的官方依赖，普通用户执行 makepkg。最后用 pkexec pacman -U 安装选中的产物。批量更新按 PackageBase 合并构建，只安装名称匹配且版本高于本机已安装版本的分包。构建没有沙箱，请只接受可信来源。删除沿用 pacman -R。
 
 `make test-backends` 使用临时命令替身验证 Flatpak 范围、WinGet 列解析和 AUR 确认流程，不触发真实安装。
 
 Makefile 通过 `pkg-config --exists libalpm` 做编译期判断：找到时定义
-`HAVE_LIBALPM=1`、编译 `pacman_alpm.c` 并链接 `-lalpm`；没找到时不把该源文件
+`HAVE_LIBALPM=1`、编译 `pacman_alpm.c` 和 `pacman_aur.c` 并链接 `-lalpm -ljson-c`；没找到时不把该源文件
 加入 `SRCS`。`pacman.c` 用 `#ifdef HAVE_LIBALPM` 决定是否包含头文件并注册后端。
 
 ### Homebrew 后端
@@ -847,7 +837,7 @@ Makefile 在构建时检查 `PATH`、`HOMEBREW_PREFIX`、`/opt/homebrew`、
 `pacman_list_installed_all()`，该线程通过各后端的 `list_installed()` /
 `pkg_add()` 填充全局数组。每完成一个后端，`pacman_installed_progress()`
 递增；主循环发现进度变化就调用 `init_ui_begin_refresh_packages()` 取当前
-快照并重建列表，之后每帧按 `PAGE_CARDS_PER_FRAME` 补卡片。因此第一个后端
+快照并刷新已创建的虚拟列表。因此第一个后端
 结束时就能看到它的包，不必等所有后端完成。
 
 后台线程只追加注册表项；UI 读取的是快照指针，`package_t` 本身不会因数组
@@ -1093,7 +1083,7 @@ widget_input_focus(search);                   // 直接聚焦
 `default/config.toml`，仍找不到则使用内置主题。主题加载逻辑独立在
 `sdlgui_theme_init()` 中，由 `sdlgui_init()` 调用。
 
-例如仓库里的 `assets/theme.toml`：
+例如 SDLGUI 的 `src/sdlgui/assets/theme.toml`：
 
 ```toml
 default = "default"
@@ -1114,7 +1104,7 @@ Linux 读取 KDE 的 `kdeglobals`，其他平台保留切片颜色。Windows 标
 
 未设置 `SDLGUI_THEME_PATH` 时，搜索路径依次是：
 
-- 可执行文件/应用包所在目录下的 `assets`、`../assets`（开发时的仓库根）、`themes`
+- 可执行文件/应用包所在目录下的 `assets`、`../assets`、`themes`；开发时由构建生成到 `build/assets/`
 - macOS：`~/Library/Application Support/sdlgui`、`/Library/Application Support/sdlgui`、
   `/opt/homebrew/share/sdlgui`、`/usr/local/share/sdlgui`
 - Linux：`/usr/share/sdlgui`、`~/.local/share/sdlgui`、`~/.config/sdlgui`
@@ -1122,7 +1112,7 @@ Linux 读取 KDE 的 `kdeglobals`，其他平台保留切片颜色。Windows 标
 `SDLGUI_THEME_PATH` 环境变量会完全覆盖这份列表。例如在仓库根目录测试示例主题：
 
 ```bash
-SDLGUI_THEME_PATH=assets ./build/pacman-gui
+SDLGUI_THEME_PATH=build/assets ./build/pacman-gui
 ```
 
 应用图标同理：`sdlgui_init()` 先按当前目录/绝对路径找，再找
@@ -1267,7 +1257,7 @@ Android 目标的编译入口是 `make android`（`tools/build_android.sh`），
 额外做四件事：
 
 - **按 dp 布局**：SDLGUI 在 Android 上把窗口像素尺寸除以屏幕密度作为逻辑尺寸，
-  字体按密度栅格化，所以 `assets/default/config.toml` 里的 pt/px 数值在手机和桌面上
+  字体按密度栅格化，所以 `src/sdlgui/assets/default/config.toml` 里的 pt/px 数值在手机和桌面上
   观感一致；窗口最小尺寸由系统管理，`sdlgui_set_min_window_size()` 在 Android 上不生效。
 - **事件坐标**：触摸/鼠标事件在入队前换算成逻辑坐标；单指上下拖动由 SDLGUI 滚动
   手指下的列表或整页，点击仍走合成的鼠标事件。输入框获得焦点时调用 SDL_StartTextInput
@@ -1275,7 +1265,8 @@ Android 目标的编译入口是 `make android`（`tools/build_android.sh`），
 - **系统字体**：Android 没有 fontconfig，SDLGUI 的 Android 字体后端从 `/system/fonts`
   选字体；主题里的 `sans-serif` 会解析到 Noto Sans CJK 的简体中文 face。
 - **assets 解压**：APK 里的 assets 只能通过 SDL_IOFromFile 读取，而 CDS 的 `confc_load`
-  用 fopen。构建时 `tools/gen_android_assets.py` 把 `assets/` 的文件清单生成
+  用 fopen。构建时 `tools/build_android.sh` 先把 `assets/` 与 SDLGUI 主题/字体合并到
+  `build/android/assets/`，再由 `tools/gen_android_assets.py` 生成文件清单
   `build/android/pacman_assets.c`，`src/main.c` 启动时调用
   `sdlgui_prepare_assets("assets", pacman_android_assets)` 解压到应用内部存储，
   再把 `SDLGUI_THEME_PATH` 和窗口图标指向解压后的绝对路径。

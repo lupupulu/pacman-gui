@@ -25,7 +25,7 @@ if ! git -C "$CDS_DIR" rev-parse --verify --quiet "refs/tags/$CDS_TAG^{commit}" 
 fi
 target=$(git -C "$CDS_DIR" rev-parse --verify "refs/tags/$CDS_TAG^{commit}")
 if [ "$(git -C "$CDS_DIR" rev-parse HEAD)" != "$target" ]; then
-    # 旧版已应用的颜色补丁会阻止切换 confc.h，仅撤销本项目添加的补丁。
+    # 旧版依赖副本可能有本项目添加的整数补丁，仅在升级前撤销。
     for patch in "$PATCH_DIR/cds-json-yaml-int64.patch" "$PATCH_DIR/cds-toml-int64.patch"; do
         if git -C "$CDS_DIR" apply --reverse --check "$patch" 2>/dev/null; then
             git -C "$CDS_DIR" apply --reverse "$patch"
@@ -37,10 +37,3 @@ if [ ! -f "$CDS_DIR/cds.c" ]; then
     echo "CDS 标签 $CDS_TAG 中缺少 cds.c" >&2
     exit 1
 fi
-
-# v0.4.1 的配置整数仍使用 long，Windows 下需要 64 位才能容纳 RGBA。
-for patch in "$PATCH_DIR/cds-toml-int64.patch" "$PATCH_DIR/cds-json-yaml-int64.patch"; do
-    if ! git -C "$CDS_DIR" apply --reverse --check "$patch" 2>/dev/null; then
-        git -C "$CDS_DIR" apply "$patch"
-    fi
-done

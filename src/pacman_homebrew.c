@@ -44,27 +44,13 @@ static char *homebrew_strdup(const char *text){
     return copy;
 }
 
-/* 读取一个 brew 条目并交给全局注册表，字段所有权同时转交 pkg_add()。 */
 static int homebrew_append(const char *name,const char *version,const char *meta,pkg_reason_t reason){
-    package_t pkg;
-    memset(&pkg,0,sizeof(pkg));
-
-    pkg.reason=reason;
-    pkg.from=homebrew_self();
-    pkg.meta_data=(char *)meta;
-    pkg.name=homebrew_strdup(name);
-    pkg.version=homebrew_strdup(version);
-    pkg.stat=PKG_STAT_INSTALLED;
-    pkg.size=(unsigned long)-1;
-
-    if(pkg.name==NULL||pkg.version==NULL){
-        free(pkg.name);
-        free(pkg.version);
-        return 0;
-    }
-
-    pkg_add(&pkg);
-    return 1;
+    package_t pkg={
+        .from=homebrew_self(),.reason=reason,.meta_data=(char *)meta,
+        .name=(char *)name,.version=(char *)version,
+        .stat=PKG_STAT_INSTALLED,.size=(unsigned long)-1
+    };
+    return version&&pkg_add_borrowed(&pkg);
 }
 
 static const char *homebrew_binary(void){
@@ -308,20 +294,11 @@ static int homebrew_search_flag(const char *flag,const char *meta,const char *ke
             continue;
         }
 
-        package_t pkg;
-        memset(&pkg,0,sizeof(pkg));
-        pkg.from=homebrew_self();
-        pkg.meta_data=(char *)meta;
-        pkg.name=homebrew_strdup(name);
-        pkg.version=homebrew_strdup("unknown");
-        pkg.stat=PKG_STAT_NULL;
-        pkg.size=(unsigned long)-1;
-        if(pkg.name==NULL||pkg.version==NULL){
-            free(pkg.name);
-            free(pkg.version);
-            continue;
-        }
-        pkg_available_add(&pkg);
+        package_t pkg={
+            .from=homebrew_self(),.meta_data=(char *)meta,.name=name,
+            .version="unknown",.stat=PKG_STAT_NULL,.size=(unsigned long)-1
+        };
+        pkg_available_add_borrowed(&pkg);
     }
 
     int status=pclose(pipe);
@@ -369,6 +346,7 @@ static int homebrew_name_valid(const char *name){
 
 /* 运行一条 brew 命令并保留最后几行输出：失败时把尾部日志打出来。 */
 static int homebrew_run(const char *command){
+    pacman_action_output(NULL,0);
     FILE *pipe=popen(command,"r");
     if(pipe==NULL){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
@@ -382,11 +360,24 @@ static int homebrew_run(const char *command){
     size_t tail_next=0;
 
     char line[TAIL_SIZE];
-    while(fgets(line,sizeof(line),pipe)!=NULL){
-        size_t length=strlen(line);
-        while(length>0&&(line[length-1]=='\n'||line[length-1]=='\r')){
-            line[--length]='\0';
+    /* 下载进度通常用回车覆盖当前行，不能一直等到换行才刷新。 */
+    for(;;){
+        size_t length=0;
+        int c=EOF;
+        while(length+1<sizeof(line)&&(c=fgetc(pipe))!=EOF){
+            line[length++]=(char)c;
+            if(c=='\r'||c=='\n'){
+                break;
+            }
         }
+        if(!length){
+            break;
+        }
+        pacman_action_output(line,length);
+        if(c=='\r'||c=='\n'){
+            length--;
+        }
+        line[length]='\0';
         if(length==0){
             continue;
         }
@@ -524,8 +515,7 @@ static int homebrew_query_installed(package_t *pkg){
     if(version==NULL){
         return 0;
     }
-    free(pkg->version);
-    pkg->version=version;
+    pacman_package_set_version(pkg,version);
     free(pkg->new_version);
     pkg->new_version=NULL;
     pkg->update_available=0;

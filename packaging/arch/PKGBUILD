@@ -1,25 +1,25 @@
 pkgname=pacman-gui
-pkgver=0.0.3
-pkgrel=2
+pkgver=0.0.4
+pkgrel=1
 pkgdesc="SDL3 graphical package manager for pacman, AUR, Flatpak and Homebrew"
 arch=('x86_64')
 url="https://github.com/lupupulu/pacman-gui"
 license=('LGPL-3.0-or-later' 'MIT')
-depends=('glibc' 'pacman' 'sdl3' 'sdl3_image' 'sdl3_ttf' 'fontconfig' 'python')
+depends=('glibc' 'pacman' 'sdl3' 'sdl3_image' 'sdl3_ttf' 'fontconfig' 'python' 'json-c' 'curl')
 makedepends=('git' 'gettext' 'pkgconf')
 checkdepends=('desktop-file-utils')
 optdepends=('polkit: graphical authentication for package operations'
             'base-devel: build AUR packages'
             'git: clone AUR package sources'
-            'zenity: review AUR builds and confirm adding Flathub'
+            'zenity: confirm adding Flathub'
             'flatpak: manage Flatpak applications')
 options=('!debug')
 source=("$pkgname::git+$url.git#tag=v$pkgver"
-        'CDS::git+https://github.com/lupupulu/CDS.git#tag=v0.4.1'
-        'sdlgui::git+https://github.com/lupupulu/sdlgui.git#tag=v0.0.3')
+        'CDS::git+https://github.com/lupupulu/CDS.git#tag=v0.5.1'
+        'sdlgui::git+https://github.com/lupupulu/sdlgui.git#commit=02fc0f977d5d315a53aae44b118976c74619e35c')
 sha256sums=('SKIP'
-            '25c0bd7c007709906df86bc564fd7cc6dded9a3f020336a884a0f20c95dac304'
-            '3d35ed2871d16bad8fd9e1c96b159d4248def3b37f9e8fdbbab6fed4c5812148')
+            'a1242f3fbf40afa8530184df0fcf3271fd01dae6f2a6df81bbd2c890fa0383df'
+            '8805526f3d9f61983e9c46204905c9c653af08f8158906d9d767beddcec9ab53')
 
 # 依赖由 makepkg 预取。构建机不必安装 brew，运行时再检测。
 _build() {

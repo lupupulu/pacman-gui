@@ -27,7 +27,11 @@ fetch_sdl SDL_image SDL3_image 3.4.10 d9ed0783f26544dc579875924783950be08bf93c80
 fetch_sdl SDL_ttf SDL3_ttf 3.2.2 bb57f26787d6a2e108158562feb061fcdf6f68a110f9c8cf9af42ff343d4e41c
 
 make prepare-cds prepare-sdlgui build/pacman_pixel_font.c build/lost_icon.c
-cp -R assets "$app/"
+rm -rf "$app/assets"
+mkdir -p "$app/assets"
+cp -R assets/. "$app/assets/"
+cp -R src/sdlgui/assets/default "$app/assets/"
+cp src/sdlgui/assets/theme.toml src/sdlgui/assets/PacmanPixel-ASCII.ttf "$app/assets/"
 cp "$sdk"/bin/SDL3*.dll "$app/"
 cp -R "$sdk/share/licenses" "$app/"
 cp "$(dirname "$($cc -print-file-name=libwinpthread.a)")/../bin/libwinpthread-1.dll" "$app/"

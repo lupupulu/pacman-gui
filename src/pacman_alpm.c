@@ -33,18 +33,14 @@
 #include "pacman_alpm.h"
 #include "sdlgui_i18n.h"
 #include <alpm.h>
-#include "../build/package_helper.h"
+#include "CDS/darray.h"
+#include "pacman_aur.h"
 
 static pacman_t alpm_backend;
 static pacman_t *alpm_self(void);
 static void alpm_search_aur(const char *keyword);
 static int alpm_check_aur_updates(void);
 static int alpm_run_aur_action(package_t *pkg,int action);
-static alpm_handle_t *alpm_handle=NULL;
-/* 外部 pacman 事务不会更新本进程的 libalpm 本地数据库缓存；每次重新
- * 枚举前重建 handle，避免删除后还从缓存里读到旧包。递归 resync 期间
- * 不能重开 handle，否则外层遍历的 alpm_pkg_t 会失效。 */
-static int alpm_listing_depth=0;
 /* pacman -Qm 的缓存，用于查询本地包是否来自 AUR。 */
 static char **alpm_foreign_names=NULL;
 static size_t alpm_foreign_name_count=0;
@@ -62,119 +58,50 @@ static char *alpm_strdup(const char *text){
     return copy;
 }
 
-/* 把 alpm 的许可证链表复制成以 NULL 结尾的字符串数组。
- * 没有许可证或分配失败时返回 NULL。 */
-static char **alpm_copy_licenses(alpm_list_t *licenses){
-    if(licenses==NULL){
-        return NULL;
-    }
-
-    size_t count=0;
-    for(alpm_list_t *i=licenses;i!=NULL;i=i->next){
-        const char *text=(const char *)i->data;
-        if(text!=NULL&&text[0]!='\0'){
-            count++;
-        }
-    }
-    if(count==0){
-        return NULL;
-    }
-
-    char **result=calloc(count+1,sizeof(*result));
-    if(result==NULL){
-        return NULL;
-    }
-
-    size_t out=0;
-    for(alpm_list_t *i=licenses;i!=NULL;i=i->next){
-        const char *text=(const char *)i->data;
-        if(text==NULL||text[0]=='\0'){
-            continue;
-        }
-        result[out]=alpm_strdup(text);
-        if(result[out]==NULL){
-            for(size_t j=0;j<out;j++){
-                free(result[j]);
-            }
-            free(result);
-            return NULL;
-        }
-        out++;
-    }
-    result[out]=NULL;
-    return result;
-}
-
-static void alpm_free_licenses(char **licenses){
-    if(licenses==NULL){
-        return;
-    }
-    for(char **i=licenses;*i!=NULL;i++){
-        free(*i);
-    }
-    free(licenses);
-}
-
 int pacman_alpm_available(void){
     return access("/var/lib/pacman/local",R_OK)==0;
 }
 
-/* 打开本地数据库句柄；重复调用直接复用。pacman_quit_all() 负责释放。 */
-static int alpm_open(void){
-    if(alpm_handle!=NULL){
-        return 1;
-    }
-
+/* 每次查询独立持有数据库。递归重扫和并发查询不会使外层包指针失效。 */
+static alpm_handle_t *alpm_open(void){
     alpm_errno_t error=ALPM_ERR_OK;
-    alpm_handle=alpm_initialize("/","/var/lib/pacman/",&error);
-    if(alpm_handle==NULL){
+    alpm_handle_t *handle=alpm_initialize("/","/var/lib/pacman/",&error);
+    if(!handle){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "alpm: initialize failed: %s",alpm_strerror(error));
-        return 0;
+            "alpm: initialize failed: %s",alpm_strerror(error)
+        );
     }
-    return 1;
+    return handle;
 }
 
-/* 丢弃 libalpm 的本地数据库缓存，重新打开 handle。 */
-static int alpm_reopen(void){
-    if(alpm_handle!=NULL){
-        alpm_release(alpm_handle);
-        alpm_handle=NULL;
+typedef darray_t(char *) alpm_licenses_t;
+
+/* 临时指针数组跨包复用，许可证和其他字段在登记时只复制一次。 */
+static int alpm_append(alpm_pkg_t *source,alpm_licenses_t *licenses){
+    da_reset(licenses);
+    for(alpm_list_t *i=alpm_pkg_get_licenses(source);i;i=i->next){
+        char *text=i->data;
+        if(text&&*text&&da_add(sizeof(text),licenses,&text)){
+            return 0;
+        }
     }
-    return alpm_open();
-}
-
-/* 读取一个 alpm 包并交给全局注册表，字段所有权同时转交 pkg_add()。
- * 安装原因与名称一起保留，供两页共用的筛选器查询。 */
-static int alpm_append(alpm_pkg_t *source){
-    package_t pkg;
-    memset(&pkg,0,sizeof(pkg));
-
-    pkg.from=alpm_self();
-    pkg.meta_data="local";
-    pkg.reason=alpm_pkg_get_reason(source)==ALPM_PKG_REASON_DEPEND?PKG_REASON_DEPENDENCY:PKG_REASON_EXPLICIT;
-    pkg.name=alpm_strdup(alpm_pkg_get_name(source));
-    pkg.version=alpm_strdup(alpm_pkg_get_version(source));
-    pkg.description=alpm_strdup(alpm_pkg_get_desc(source));
-    pkg.licenses=alpm_copy_licenses(alpm_pkg_get_licenses(source));
-    pkg.submitter=alpm_strdup(alpm_pkg_get_packager(source));
-    pkg.stat=PKG_STAT_INSTALLED;
-    pkg.progress=0.0;
-
-    off_t installed_size=alpm_pkg_get_isize(source);
-    pkg.size=installed_size>=0?(unsigned long)installed_size:(unsigned long)-1;
-
-    if(pkg.name==NULL||pkg.version==NULL){
-        free(pkg.name);
-        free(pkg.version);
-        free(pkg.description);
-        alpm_free_licenses(pkg.licenses);
-        free(pkg.submitter);
+    char *end=NULL;
+    if(licenses->size&&da_add(sizeof(end),licenses,&end)){
         return 0;
     }
-
-    pkg_add(&pkg);
-    return 1;
+    off_t size=alpm_pkg_get_isize(source);
+    package_t pkg={
+        .from=alpm_self(),.meta_data="local",
+        .reason=alpm_pkg_get_reason(source)==ALPM_PKG_REASON_DEPEND?PKG_REASON_DEPENDENCY:PKG_REASON_EXPLICIT,
+        .name=(char *)alpm_pkg_get_name(source),
+        .version=(char *)alpm_pkg_get_version(source),
+        .description=(char *)alpm_pkg_get_desc(source),
+        .licenses=licenses->size?licenses->arr:NULL,
+        .submitter=(char *)alpm_pkg_get_packager(source),
+        .stat=PKG_STAT_INSTALLED,
+        .size=size>=0?(unsigned long)size:(unsigned long)-1
+    };
+    return pkg.version&&pkg_add_borrowed(&pkg);
 }
 
 /* ---- pacman CLI：官方仓库搜索、更新检查和包操作 ----
@@ -212,7 +139,7 @@ static const char *alpm_find_tool(const char *name){
 
 /* 运行命令并可选捕获 stdout/stderr；返回退出码，-1 表示 fork/exec 失败。
  * 不经过 shell，包名和关键词都作为独立参数传入。 */
-static int alpm_run_cancelable(char *const argv[],char **output,SDL_AtomicInt *stop){
+int alpm_run_cancelable(char *const argv[],char **output,SDL_AtomicInt *stop){
     if(output!=NULL){
         *output=NULL;
     }
@@ -335,7 +262,7 @@ static int alpm_run(char *const argv[],char **output){
     return alpm_run_cancelable(argv,output,NULL);
 }
 
-static int alpm_name_valid(const char *name){
+int alpm_name_valid(const char *name){
     if(name==NULL||name[0]=='\0'||name[0]=='-'){
         return 0;
     }
@@ -376,38 +303,21 @@ static char *alpm_search_description(const char *line){
     return copy;
 }
 
-/* RPC 返回的字段均已压平到一行。版本比较由 libalpm 完成。 */
-static void aur_rows(char *text,int updates){
-    char *save=NULL;
-    for(char *line=strtok_r(text,"\n",&save);line;line=strtok_r(NULL,"\n",&save)){
-        char *version=strchr(line,'\t');
-        if(!version){
-            continue;
+static void alpm_aur_row(const char *name,const char *version,const char *description,int updates){
+    if(updates){
+        package_t *pkg=pacman_installed_find(alpm_self(),name);
+        if(pkg&&pkg->foreign&&pkg->version&&alpm_pkg_vercmp(version,pkg->version)>0){
+            free(pkg->new_version);
+            pkg->new_version=alpm_strdup(version);
+            pkg->update_available=pkg->new_version!=NULL;
         }
-        *version++='\0';
-        char *description=strchr(version,'\t');
-        if(!description||!alpm_name_valid(line)){
-            continue;
-        }
-        *description++='\0';
-        if(!*version){
-            continue;
-        }
-        if(updates){
-            package_t *pkg=pacman_installed_find(alpm_self(),line);
-            if(pkg&&pkg->foreign&&pkg->version&&alpm_pkg_vercmp(version,pkg->version)>0){
-                free(pkg->new_version);
-                pkg->new_version=alpm_strdup(version);
-                pkg->update_available=pkg->new_version!=NULL;
-            }
-        }else if(!alpm_available_has_name(line)){
-            package_t pkg={
-                .from=alpm_self(),.name=alpm_strdup(line),.version=alpm_strdup(version),
-                .description=alpm_strdup(description),.meta_data="aur",.foreign=1,
-                .size=(unsigned long)-1
-            };
-            pkg_available_add(&pkg);
-        }
+    }else if(!alpm_available_has_name(name)){
+        package_t pkg={
+            .from=alpm_self(),.name=(char *)name,.version=(char *)version,
+            .description=(char *)description,.meta_data="aur",.foreign=1,
+            .size=(unsigned long)-1
+        };
+        pkg_available_add_borrowed(&pkg);
     }
 }
 
@@ -415,12 +325,7 @@ static void alpm_search_aur(const char *keyword){
     if(!keyword||strlen(keyword)<2||pacman_search_is_cancelled()){
         return;
     }
-    char *args[]={"/usr/bin/python3","-I","-c",package_helper,"search",(char *)keyword,NULL};
-    char *text=NULL;
-    if(alpm_run(args,&text)==0&&text){
-        aur_rows(text,0);
-    }
-    free(text);
+    pacman_aur_query(keyword,NULL,0,alpm_aur_row);
 }
 
 /* 由 pacman 输出“仓库/包名 版本”和下一行的摘要。 */
@@ -487,20 +392,13 @@ static void alpm_search(const char *keyword){
             continue;
         }
 
-        package_t pkg;
-        memset(&pkg,0,sizeof(pkg));
-        pkg.from=alpm_self();
-        pkg.name=alpm_strdup(name);
-        pkg.version=alpm_strdup(version);
-        pkg.stat=PKG_STAT_NULL;
-        pkg.size=(unsigned long)-1;
-        if(pkg.name==NULL||pkg.version==NULL){
-            free(pkg.name);
-            free(pkg.version);
-            continue;
-        }
-        pkg.description=alpm_search_description(cursor);
-        pkg_available_add(&pkg);
+        package_t pkg={
+            .from=alpm_self(),.name=name,.version=version,
+            .stat=PKG_STAT_NULL,.size=(unsigned long)-1,
+            .description=alpm_search_description(cursor)
+        };
+        pkg_available_add_borrowed(&pkg);
+        free(pkg.description);
     }
     free(text);
     if(pacman_search_is_cancelled()){
@@ -526,23 +424,7 @@ static void alpm_clear_updates(void){
 }
 
 static int alpm_check_aur_updates(void){
-    for(size_t i=0;i<alpm_foreign_name_count;){
-        char *args[56]={"/usr/bin/python3","-I","-c",package_helper,"updates"};
-        size_t n=5;
-        while(i<alpm_foreign_name_count&&n<55){
-            args[n++]=alpm_foreign_names[i++];
-        }
-        char *text=NULL;
-        int status=alpm_run(args,&text);
-        if(status==0&&text){
-            aur_rows(text,1);
-        }
-        free(text);
-        if(status!=0){
-            return 0;
-        }
-    }
-    return 1;
+    return pacman_aur_query(NULL,alpm_foreign_names,alpm_foreign_name_count,alpm_aur_row);
 }
 
 /* 用 pacman -Qu 取可升级包。同步数据库的刷新仍由 pacman -Sy 负责，
@@ -622,10 +504,7 @@ static int aur_run(const char *command,char *name){
         SDL_Log("AUR: %s %s",command,name?name:"");
         return 1;
     }
-    char *args[]={"/usr/bin/python3","-I","-c",package_helper,(char *)command,name,NULL};
-    SDL_AtomicInt stop={0};
-    int status=alpm_run_cancelable(args,NULL,&stop);
-    return status==2?PACMAN_CANCELLED:status==0;
+    return pacman_aur_install(name);
 }
 
 static int alpm_run_aur_action(package_t *pkg,int action){
@@ -643,7 +522,7 @@ static int aur_update_all(void){
 /* 已安装包和搜索仍由 alpm 统一提供，避免重复枚举。 */
 pacman_t *pacman_aur(void){
     static pacman_t aur={.name="aur"};
-    const char *tools[]={"python3","git","makepkg","pacman","vercmp","zenity","pkexec"};
+    const char *tools[]={"curl","git","makepkg","pacman","pkexec"};
     aur.update_all=NULL;
     if(geteuid()!=0){
         for(size_t i=0;i<SDL_arraysize(tools);i++){
@@ -697,20 +576,20 @@ static int alpm_run_package_action(package_t *pkg,int action){
         operation[operation_count++]="--noconfirm";
     }
 
-    char *argv[12];
+    const char *argv[12];
     size_t used=0;
     if(geteuid()==0){
-        argv[used++]=(char *)pacman;
+        argv[used++]=pacman;
     }else{
         const char *pkexec=alpm_find_tool("pkexec");
         const char *sudo=alpm_find_tool("sudo");
         if(pkexec!=NULL){
-            argv[used++]=(char *)pkexec;
-            argv[used++]=(char *)pacman;
+            argv[used++]=pkexec;
+            argv[used++]=pacman;
         }else if(sudo!=NULL){
-            argv[used++]=(char *)sudo;
+            argv[used++]=sudo;
             argv[used++]="-n";
-            argv[used++]=(char *)pacman;
+            argv[used++]=pacman;
         }else{
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                          "alpm: no pkexec/sudo available for package operation");
@@ -718,11 +597,11 @@ static int alpm_run_package_action(package_t *pkg,int action){
         }
     }
     for(size_t i=0;i<operation_count&&used+3<sizeof(argv)/sizeof(argv[0]);i++){
-        argv[used++]=(char *)operation[i];
+        argv[used++]=operation[i];
     }
     if(pkg){
         argv[used++]="--";
-        argv[used++]=(char *)pkg->name;
+        argv[used++]=pkg->name;
     }
     argv[used]=NULL;
 
@@ -743,16 +622,7 @@ static int alpm_run_package_action(package_t *pkg,int action){
         return 1;
     }
 
-    /* 不要捕获 pacman 的输出：pkexec/hook 可能 fork 出继承 stdout 的
-     * 子进程，父进程等 pipe EOF 会一直卡住，表现为包已经删掉但操作线程
-     * 永远不结束，UI 也就不会刷新。动作只关心退出码。 */
-    int status=alpm_run(argv,NULL);
-    int ok=status==0;
-    if(!ok){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "alpm: operation on %s failed (%d)",pkg?pkg->name:operation[0],status);
-    }
-    return ok;
+    return pacman_action_execute(argv);
 }
 
 static int alpm_update_sources(void){
@@ -818,31 +688,27 @@ static int alpm_is_foreign_name(const char *name){
 
 /* 供 packages 页识别本地包及其安装原因。 */
 static int alpm_query_installed(package_t *pkg){
-    if(pkg==NULL||pkg->name==NULL||!alpm_open()){
+    if(!pkg||!pkg->name){
         return 0;
     }
-
-    alpm_db_t *local=alpm_get_localdb(alpm_handle);
-    if(local==NULL){
+    alpm_handle_t *handle=alpm_open();
+    if(!handle){
         return 0;
     }
-    alpm_pkg_t *source=alpm_db_get_pkg(local,pkg->name);
-    if(source==NULL){
+    alpm_db_t *local=alpm_get_localdb(handle);
+    alpm_pkg_t *source=local?alpm_db_get_pkg(local,pkg->name):NULL;
+    char *version=source?alpm_strdup(alpm_pkg_get_version(source)):NULL;
+    if(!version){
+        alpm_release(handle);
         return 0;
     }
-
-    char *version=alpm_strdup(alpm_pkg_get_version(source));
-    if(version==NULL){
-        return 0;
-    }
-
-    free(pkg->version);
-    pkg->version=version;
+    pkg->reason=alpm_pkg_get_reason(source)==ALPM_PKG_REASON_DEPEND?PKG_REASON_DEPENDENCY:PKG_REASON_EXPLICIT;
+    alpm_release(handle);
+    pacman_package_set_version(pkg,version);
     free(pkg->new_version);
     pkg->new_version=NULL;
     pkg->update_available=0;
     pkg->stat=PKG_STAT_INSTALLED;
-    pkg->reason=alpm_pkg_get_reason(source)==ALPM_PKG_REASON_DEPEND?PKG_REASON_DEPENDENCY:PKG_REASON_EXPLICIT;
     pkg->foreign=alpm_is_foreign_name(pkg->name)?1u:0u;
     return 1;
 }
@@ -914,41 +780,37 @@ static void alpm_mark_foreign(void){
 }
 
 static void alpm_list_installed(void){
-    if(alpm_listing_depth==0){
-        if(!alpm_reopen()){
-            return;
-        }
-    }else if(!alpm_open()){
+    alpm_handle_t *handle=alpm_open();
+    if(!handle){
         return;
     }
-    alpm_listing_depth++;
-
-    alpm_db_t *local=alpm_get_localdb(alpm_handle);
-    if(local==NULL){
+    alpm_db_t *local=alpm_get_localdb(handle);
+    if(!local){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "alpm: local database unavailable: %s",
-                     alpm_strerror(alpm_errno(alpm_handle)));
-        alpm_listing_depth--;
+            "alpm: local database unavailable: %s",alpm_strerror(alpm_errno(handle))
+        );
+        alpm_release(handle);
         return;
     }
 
-    for(alpm_list_t *i=alpm_db_get_pkgcache(local);i!=NULL;i=i->next){
-        alpm_pkg_t *source=(alpm_pkg_t *)i->data;
-        if(!alpm_append(source)){
+    alpm_licenses_t licenses={0};
+    /* 预留失败时 da_add 仍会按实际用量申请。 */
+    da_reserve(sizeof(*licenses.arr),&licenses,4);
+    for(alpm_list_t *i=alpm_db_get_pkgcache(local);i;i=i->next){
+        alpm_pkg_t *source=i->data;
+        if(!alpm_append(source,&licenses)){
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                         "alpm: failed to add package %s",
-                         alpm_pkg_get_name(source));
+                "alpm: failed to add package %s",alpm_pkg_get_name(source)
+            );
         }
     }
+    da_clear(&licenses);
+    alpm_release(handle);
     alpm_mark_foreign();
-    alpm_listing_depth--;
 }
 
 static int alpm_init(void){
     if(!pacman_alpm_available()){
-        return 0;
-    }
-    if(!alpm_open()){
         return 0;
     }
     if(alpm_find_tool("pacman")){
@@ -961,10 +823,6 @@ static int alpm_init(void){
 
 static void alpm_quit(void){
     alpm_foreign_clear();
-    if(alpm_handle!=NULL){
-        alpm_release(alpm_handle);
-        alpm_handle=NULL;
-    }
 }
 
 static pacman_t *alpm_self(void){
@@ -978,8 +836,8 @@ typedef struct {
     SDL_AtomicInt done,stop;
     int blocks,more;
     char *name,*version,*description;
-    char *local,*sync,*files;
-    int installed,foreign;
+    char *local,*sync,*files,*script;
+    int installed,foreign,update_available;
     float width,scale;
 }alpm_description_t;
 
@@ -1000,11 +858,7 @@ static char *description_query(alpm_description_t *page,char *option){
 static int SDLCALL description_load(void *p){
     alpm_description_t *page=p;
     if(page->foreign){
-        char *args[]={"/usr/bin/python3","-I","-c",package_helper,"aur",page->name,NULL};
-        if(alpm_run_cancelable(args,&page->sync,&page->stop)!=0){
-            free(page->sync);
-            page->sync=NULL;
-        }
+        page->sync=pacman_aur_details(page->name,&page->stop,&page->script);
     }else{
         page->sync=description_query(page,"-Si");
     }
@@ -1028,6 +882,7 @@ static void description_clear(void *p){
     free(page->local);
     free(page->sync);
     free(page->files);
+    free(page->script);
 }
 
 /* pacman 将较长的依赖列表折到缩进行，保留每一项。 */
@@ -1082,6 +937,43 @@ static float description_text(alpm_description_t *page,float x,float y,float wid
     return height;
 }
 
+typedef struct {
+    layout_t l;
+    draft_texture_t *icon;
+}description_warning_t;
+
+static int description_warning_event(void *data,layout_event_t event,...){
+    description_warning_t *warning=data;
+    if(event==LAYOUT_EV_DRAW){
+        draft_draw_texture(warning->icon);
+        return 0;
+    }
+    if(event==LAYOUT_EV_CLEAR&&warning->icon){
+        draft_texture_clear(warning->icon);
+        free(warning->icon);
+        return 0;
+    }
+    return LAYOUT_EVENT_UNHANDLED;
+}
+
+static float description_warning(alpm_description_t *page,float y,float width){
+    description_warning_t *warning=layout_create(
+        sizeof(*warning),&page->scroll->to_draw,20,22,description_warning_event,
+        ALIGN_POS(ALIGN_START,ALIGN_START,24,y),ALIGN_SIZE_FIXED
+    );
+    if(warning){
+        TTF_Font *font=theme_obtain_font(theme_get_font(TEXT_SUBTITLE),theme_get_text_size(TEXT_SUBTITLE));
+        warning->icon=draft_create_icon_with_text(
+            ALIGN_POS_LEFT,ALIGN_SIZE_FIXED,font,"\\warning",20,18,theme_get_text_color(TEXT_SUBTITLE)
+        );
+        if(warning->icon){
+            warning->icon->parent=(sublayout_t *)&warning->l;
+        }
+    }
+    float h=description_text(page,50,y,width-26,_("This package is not managed by pacman-gui"),TEXT_SUBTITLE);
+    return SDL_max(22,h)+12;
+}
+
 static void description_more(int status,void *data){
     alpm_description_t *page=data;
     if(status==BUTTON_STATUS_TRIGGER){
@@ -1101,7 +993,10 @@ static void description_link(int status,void *data){
 
 static void description_install(int status,void *data){
     alpm_description_t *page=data;
-    package_t pkg={.from=alpm_self(),.name=page->name,.foreign=1,.meta_data="aur"};
+    package_t pkg={
+        .from=alpm_self(),.name=page->name,.foreign=1,.meta_data="aur",
+        .version=page->version,.update_available=page->update_available
+    };
     if(status==BUTTON_STATUS_TRIGGER&&!pacman_action_start(&pkg,
         page->installed?PACMAN_ACTION_UPDATE:PACMAN_ACTION_INSTALL)){
         sdlgui_message_fmt(_("Cannot start package operation"));
@@ -1113,6 +1008,9 @@ static void description_build(alpm_description_t *page){
     float width=page->width-48;
     float y=12;
     if(page->foreign){
+        if(!page->thread&&!page->script){
+            y+=description_warning(page,y,width);
+        }
         widget_button_create(&page->scroll->to_draw,130,ALIGN_POS(ALIGN_START,ALIGN_START,24,y),
             ALIGN_SIZE_FIXED,_("View AUR"),description_link,page);
         if(!page->thread&&page->sync){
@@ -1181,10 +1079,14 @@ static void description_build(alpm_description_t *page){
     if(!page->local&&!page->sync){
         description_text(page,24,y,width,_("Additional package information unavailable"),TEXT_CONTEXT);
     }
-    if(page->files&&*page->files){
-        y+=description_text(page,24,y,width,_("Installed files"),TEXT_SUBTITLE)+6;
-        /* 按小段生成纹理，避免文件列表超过渲染器的纹理高度。 */
-        char *line=page->files;
+    char *sections[]={page->script,page->files};
+    for(size_t section=0;section<SDL_arraysize(sections);section++){
+        char *line=sections[section];
+        if(!line||!*line){
+            continue;
+        }
+        y+=description_text(page,24,y,width,section?_("Installed files"):"PKGBUILD",TEXT_SUBTITLE)+6;
+        /* 按小段生成纹理，避免脚本或文件列表超过渲染器的纹理高度。 */
         for(int block=0;*line&&block<page->blocks;block++){
             char *end=line;
             for(int i=0;i<16&&*end;i++){
@@ -1203,8 +1105,9 @@ static void description_build(alpm_description_t *page){
         if(*line){
             widget_button_create(
                 &page->scroll->to_draw,180,ALIGN_POS(ALIGN_START,ALIGN_START,24,y+8),
-                ALIGN_SIZE_FIXED,_("Show more files"),description_more,page
+                ALIGN_SIZE_FIXED,section?_("Show more files"):_("Show more PKGBUILD"),description_more,page
             );
+            y+=52;
         }
     }
 }
@@ -1254,6 +1157,7 @@ static layout_t *alpm_create_description(package_t *pkg){
     page->version=alpm_strdup(pkg->version);
     page->description=alpm_strdup(pkg->description);
     page->installed=pkg->stat==PKG_STAT_INSTALLED;
+    page->update_available=pkg->update_available;
     page->foreign=pkg->foreign;
     page->scroll=layout_tab_create(page,1,1,ALIGN_POS_TOP_LEFT,ALIGN_SIZE_FILL,0.0,NULL);
     if(!page->name||!page->scroll){

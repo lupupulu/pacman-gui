@@ -186,16 +186,14 @@ static void winget_list(void){
     winget_query(NULL);
 }
 
-static int windows_execute(const char *const *args);
-
 static int winget_sources(void){
     const char *args[]={winget_exe,"source","update","--disable-interactivity",NULL};
-    return windows_execute(args);
+    return pacman_action_execute(args);
 }
 
 static int winget_all(void){
     const char *args[]={winget_exe,"upgrade","--all","--disable-interactivity",NULL};
-    return winget_sources()&&windows_execute(args);
+    return winget_sources()&&pacman_action_execute(args);
 }
 
 static int winget_action(package_t *pkg,const char *operation){
@@ -204,18 +202,7 @@ static int winget_action(package_t *pkg,const char *operation){
     }
     const char *args[]={winget_exe,operation,"--id",pkg->meta_data,"--exact",
         "--source","winget","--disable-interactivity","--interactive",NULL};
-    return windows_execute(args);
-}
-
-static int windows_execute(const char *const *args){
-    SDL_Process *process=SDL_CreateProcess(args,false);
-    if(!process){
-        return 0;
-    }
-    int status=-1;
-    SDL_WaitProcess(process,true,&status);
-    SDL_DestroyProcess(process);
-    return status==0;
+    return pacman_action_execute(args);
 }
 
 static int winget_install(package_t *pkg){
@@ -262,12 +249,12 @@ static void msys_list(void){
 
 static int msys_sources(void){
     const char *args[]={msys_exe,"-Sy","--noconfirm",NULL};
-    return windows_execute(args);
+    return pacman_action_execute(args);
 }
 
 static int msys_all(void){
     const char *args[]={msys_exe,"-Syu","--noconfirm",NULL};
-    return windows_execute(args);
+    return pacman_action_execute(args);
 }
 
 static pacman_t msys2={
