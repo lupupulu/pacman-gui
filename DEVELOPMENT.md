@@ -66,7 +66,7 @@ make OPT=-O3 LTO=1
 `$(brew --prefix)` 下的 `include/` 和 `lib/`；装了 pkg-config 则自动使用
 `sdl3`、`sdl3-ttf`（或 `SDL3_ttf`）和 `sdl3-image`（或 `SDL3_image`）模块。
 Linux 上如果 `pkg-config` 能找到
-`libalpm`，Makefile 会定义 `HAVE_LIBALPM`、编译 alpm 后端并链接 `-lalpm`；
+`libalpm`，Makefile 会定义 `HAVE_LIBALPM`、编译 alpm 后端并链接 `-lalpm -ljson-c`；
 找不到时不编译该后端，`pacman.c` 里对应的注册分支也不会生效。
 
 macOS 上 `make app` 会生成标准应用包：
@@ -791,14 +791,14 @@ Linux 下运行 `make test-backends`，测试用临时目录和模拟命令验�
 
 ### AUR 支持
 
-alpm 后端调用构建时内嵌的 `tools/package_helper.py`，使用 Python 隔离模式。搜索通过 RPC v5 查询，保留同名官方包的优先级。更新检查按每批最多 50 个外部包查询，只记录版本更高的结果。详情页取 RPC 元数据，网络不可用时仍可查看本地数据。
+`src/pacman_aur.c` 通过 curl 获取数据，用 json-c 解析响应。Python 助手只用于 Flathub。搜索通过 RPC v5 查询，保留同名官方包的优先级。更新检查按每批最多 50 个外部包查询，只记录版本更高的结果。详情页优先读取包名目录或分包构建记录对应目录中的 PKGBUILD 和 .SRCINFO。缺少匹配的 .SRCINFO 时仅读取脚本中的静态字段并显示原文，不运行脚本。找不到可读的 PKGBUILD 时，页首提示该包非 pacman-gui 管理，再使用 RPC 和本机 pacman 查询结果。
 
-安装和更新先将 PackageBase 对应的 Git 仓库克隆到私有临时目录，展示版本提交、哈希、PKGBUILD 和 .SRCINFO。取消或文件改变会中止操作。审核过的两个文件按包名和提交保存在 `$XDG_CACHE_HOME/pacman-gui/aur`（默认 `~/.cache/pacman-gui/aur`）。普通用户执行 makepkg，官方依赖通过 PACMAN_AUTH 调用 pkexec，单包操作仅将名称匹配的产物交给 pkexec pacman -U。批量更新按 PackageBase 合并构建，只安装名称匹配且版本高于本机已安装版本的分包。构建没有沙箱，请只接受可信来源。删除沿用 pacman -R。
+安装前通过 Git 下载包基，在 `~/.cache/pacman-gui/包名/` 中准备构建。独立的 sdlgui 窗口显示 PKGBUILD 和 .SRCINFO，关闭窗口、取消或文件改变会中止操作。重新安装时比对 Git 提交、两个文件、目标包名和产物 SHA256。缓存未命中时用 pacman -T 检查依赖，pkexec pacman -S --needed --asdeps 安装缺失的官方依赖，普通用户执行 makepkg。最后用 pkexec pacman -U 安装选中的产物。批量更新按 PackageBase 合并构建，只安装名称匹配且版本高于本机已安装版本的分包。构建没有沙箱，请只接受可信来源。删除沿用 pacman -R。
 
 `make test-backends` 使用临时命令替身验证 Flatpak 范围、WinGet 列解析和 AUR 确认流程，不触发真实安装。
 
 Makefile 通过 `pkg-config --exists libalpm` 做编译期判断：找到时定义
-`HAVE_LIBALPM=1`、编译 `pacman_alpm.c` 并链接 `-lalpm`；没找到时不把该源文件
+`HAVE_LIBALPM=1`、编译 `pacman_alpm.c` 和 `pacman_aur.c` 并链接 `-lalpm -ljson-c`；没找到时不把该源文件
 加入 `SRCS`。`pacman.c` 用 `#ifdef HAVE_LIBALPM` 决定是否包含头文件并注册后端。
 
 ### Homebrew 后端

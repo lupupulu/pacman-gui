@@ -39,7 +39,7 @@ makepkg -si
 在 Arch Linux 上准备依赖，然后在项目根目录执行：
 
 ```sh
-sudo pacman -S --needed base-devel git python gettext sdl3 sdl3_ttf sdl3_image fontconfig
+sudo pacman -S --needed base-devel git curl json-c python gettext sdl3 sdl3_ttf sdl3_image fontconfig
 make
 ./build/pacman-gui
 ```
@@ -82,9 +82,11 @@ make PREFIX="$HOME/.local" install
 
 ### AUR 助手
 
-安装和更新需要 Python 3、Git、base-devel、Zenity、Polkit 和桌面认证代理。助手读取 `pacman -Qm`，跳过 AUR 未收录或没有新版的外部包。每个包基只审核和构建一次，仅安装符合更新条件的分包。取消或失败会停止队列，已完成的安装会保留。
+AUR 后端使用 C99 和 json-c，安装和更新需要 curl、Git、base-devel、Polkit 和桌面认证代理。助手读取 `pacman -Qm`，跳过 AUR 未收录或没有新版的外部包。每个包基只审核和构建一次，仅安装符合更新条件的分包。取消或失败会停止队列，已完成的安装会保留。
 
-请在审核窗口检查 `PKGBUILD` 和 `.SRCINFO`。构建脚本使用当前账户执行，安装钩子可能以 root 身份运行。只确认可信来源。缺少的纯 AUR 依赖需要先单独审核并安装。
+每次安装都重新下载源文件。构建目录为 `~/.cache/pacman-gui/包名/`，批量更新同一包基的分包时使用首个目标的目录。重新安装时，只有提交、脚本、`.SRCINFO` 和产物校验都匹配才复用缓存。请勿在构建目录中存放个人文件，重新构建时会替换整个目录。
+
+点击取消、按 Esc 或关闭窗口都会终止本次安装。请在审核窗口检查 `PKGBUILD` 和 `.SRCINFO`。构建脚本使用当前账户执行，安装钩子可能以 root 身份运行。只确认可信来源。缺少的纯 AUR 依赖需要先单独审核并安装。
 
 ## 兼容性
 

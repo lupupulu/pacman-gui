@@ -5,13 +5,13 @@ pkgdesc="SDL3 graphical package manager for pacman, AUR, Flatpak and Homebrew"
 arch=('x86_64')
 url="https://github.com/lupupulu/pacman-gui"
 license=('LGPL-3.0-or-later' 'MIT')
-depends=('glibc' 'pacman' 'sdl3' 'sdl3_image' 'sdl3_ttf' 'fontconfig' 'python')
+depends=('glibc' 'pacman' 'sdl3' 'sdl3_image' 'sdl3_ttf' 'fontconfig' 'python' 'json-c' 'curl')
 makedepends=('git' 'gettext' 'pkgconf')
 checkdepends=('desktop-file-utils')
 optdepends=('polkit: graphical authentication for package operations'
             'base-devel: build AUR packages'
             'git: clone AUR package sources'
-            'zenity: review AUR builds and confirm adding Flathub'
+            'zenity: confirm adding Flathub'
             'flatpak: manage Flatpak applications')
 options=('!debug')
 source=("$pkgname::git+$url.git#tag=v$pkgver"

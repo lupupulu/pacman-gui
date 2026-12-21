@@ -27,6 +27,9 @@
 #include "sdlgui_i18n.h"
 #include "pacman.h"
 #include "init.h"
+#ifdef HAVE_LIBALPM
+#include "pacman_aur.h"
+#endif
 
 #define WINDOW_TITLE "pacman-gui"
 #define WINDOW_W 960
@@ -67,6 +70,11 @@ int main(int argc,char *argv[]){
 
     /* 包管理器先于 SDL 和窗口初始化；这里只打开后端，不枚举软件包。
      * 枚举放到 init_ui() 之后的后台线程，避免阻塞窗口出现。 */
+#ifdef HAVE_LIBALPM
+    if(argc==3&&SDL_strcmp(argv[1],"--aur-review")==0){
+        return pacman_aur_review(argv[2]);
+    }
+#endif
     int backends_initialized=pacman_init_all();
 
     const char *icon_path="assets/icon.svg";

@@ -1,166 +1,156 @@
-"""隔离外部命令，验证 AUR 审核、提权与分包选择。"""
-import io
+"""使用隔离的进程替身验证 C 版 AUR 后端。"""
+import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-import package_helper as helper
 
 
-class CreditsTest(unittest.TestCase):
-    def test_credits(self):
-        header = b"# Author: Ada\n# Contributor: Bo\n# Contributor: Bo\n# Contributor: Cy\npkgname=demo\n# Author: ignored"
-        with patch.object(helper, "urlopen", return_value=io.BytesIO(header)), \
-                patch("sys.stdout", new_callable=io.StringIO) as out:
-            helper.aur_credits("demo")
-            self.assertEqual(out.getvalue(), "Author: Ada\nContributors: Bo, Cy\n")
-
-    def test_missing_header(self):
-        with patch.object(helper, "urlopen", side_effect=TimeoutError), \
-                patch("sys.stdout", new_callable=io.StringIO) as out:
-            helper.aur_credits("demo")
-            self.assertEqual(out.getvalue(), "")
-
-
-class UpgradeTest(unittest.TestCase):
-    def setUp(self):
-        self.foreign = subprocess.CompletedProcess([], 0, "demo 1\nlibdemo 1\nlocal 1\nsame 2\nold 3\nnext 1\n", "")
-        self.rows = [{"Name": name, "PackageBase": base, "Version": "2"} for name, base in
-                     (("demo", "suite"), ("libdemo", "suite"), ("same", "same"),
-                      ("old", "old"), ("next", "next"))]
-        for mock in (patch.object(helper.os, "geteuid", return_value=1000),
-                     patch.object(helper.subprocess, "run", return_value=self.foreign),
-                     patch.object(helper, "info", return_value=self.rows),
-                     patch.object(helper, "output", side_effect=lambda args, cwd: str(int(args[1]) - int(args[2])))):
-            mock.start()
-            self.addCleanup(mock.stop)
-
-    def test_upgrade_split(self):
-        with patch.object(helper, "build", return_value=0) as build:
-            self.assertEqual(helper.main("upgrade"), 0)
-            self.assertEqual(build.call_count, 2)
-            self.assertEqual(build.call_args_list[0].args,
-                             ("suite", ["demo", "libdemo"], {"demo": "1", "libdemo": "1"}))
-            self.assertEqual(build.call_args.args, ("next", ["next"], {"next": "1"}))
-
-    def test_cancel_stops_queue(self):
-        with patch.object(helper, "build", return_value=2) as build:
-            self.assertEqual(helper.upgrade(), 2)
-            build.assert_called_once()
-
-    def test_empty_or_failed_query(self):
-        self.foreign.returncode = 1
-        self.foreign.stdout = ""
-        self.assertEqual(helper.upgrade(), 0)
-        self.foreign.stderr = "database unavailable"
-        with self.assertRaises(subprocess.CalledProcessError):
-            helper.upgrade()
-
-    def test_incomplete_rpc(self):
-        self.foreign.stdout = "".join(f"pkg{i} 1\n" for i in range(51))
-        first = [{"Name": "pkg0", "PackageBase": "pkg0", "Version": "2"}]
-        with patch.object(helper, "info", side_effect=[first, TimeoutError]), \
-                patch.object(helper, "build") as build:
-            with self.assertRaises(TimeoutError):
-                helper.upgrade()
-            build.assert_not_called()
+def mock(tool, *args):
+    home = Path.home()
+    with (home / "calls").open("a") as log:
+        print(json.dumps([tool, *args]), file=log)
+    if tool == "/usr/bin/env" and "clone" in args:
+        repo = Path(args[-1])
+        (repo / ".git").mkdir()
+        (repo / "PKGBUILD").write_text("pkgname=demo\n")
+        (repo / ".SRCINFO").write_text(
+            "pkgbase = demo\n\tpkgver = " + os.getenv("VERSION", "2") +
+            "\n\tmakedepends = compiler>=1\n\tdepends = libc\npkgname = demo\n"
+            "pkgname = extra\n\tdepends = other\n")
+    elif tool == "/usr/bin/git":
+        print("a" * 40)
+    elif tool == "/proc/self/exe":
+        assert args[0] == "--aur-review"
+        if os.getenv("CHANGE"):
+            (Path(args[1]) / "PKGBUILD").write_text("changed")
+        return int(os.getenv("CANCEL", "0"))
+    elif tool == "/usr/bin/pacman":
+        if args[0] == "-T":
+            assert "compiler>=1" in args and "libc" in args
+            print("compiler>=1")
+            return 127
+        if args[0] == "-Qp":
+            print(Path(args[-1]).read_text())
+        else:
+            raise AssertionError(args)
+    elif tool == "/usr/bin/env" and args[0] == "-C":
+        repo = Path(args[1])
+        assert repo == home / ".cache/pacman-gui/demo"
+        assert args[2:] == ("PKGDEST=" + str(repo), "/usr/bin/makepkg", "--noconfirm")
+        for name in ("demo", "extra"):
+            (repo / (name + ".pkg.tar.zst")).write_text(name + " " + os.getenv("VERSION", "2"))
+    elif tool == "/usr/bin/pkexec":
+        assert args[0] == "/usr/bin/pacman"
+        if args[1] == "-S":
+            assert args[-2:] == ("--", "compiler")
+            return int(os.getenv("DENY", "0"))
+        assert args[1] == "-U"
+    elif tool == "/usr/bin/rm":
+        assert Path(args[-1]).parent == home / ".cache/pacman-gui"
+        shutil.rmtree(args[-1])
+    else:
+        raise AssertionError((tool, args))
+    return 0
 
 
-class ReviewTest(unittest.TestCase):
+class AurTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.cache = Path(tmp.name)
-        self.script = b"pkgname=demo\n# $(touch SHOULD_NOT_RUN)\n" + b"# tail\n" * 6000
-        self.calls = []
-        self.mode = "accept"
-        for mock in (patch.dict(os.environ, XDG_CACHE_HOME=tmp.name),
-                     patch.object(helper.os, "geteuid", return_value=1000),
-                     patch.object(helper, "info", return_value=[{"Name": "demo", "PackageBase": "suite"}]),
-                     patch.object(helper, "output", side_effect=self.output),
-                     patch.object(helper.subprocess, "run", side_effect=self.run_command)):
-            mock.start()
-            self.addCleanup(mock.stop)
+        self.home = Path(tmp.name)
+        self.repo = self.home / ".cache/pacman-gui/demo"
+        self.log = self.home / "calls"
 
-    def output(self, args, cwd):
-        if args[0] == "/usr/bin/git":
-            return "a" * 40
-        if args[0] == "/usr/bin/vercmp":
-            return "0" if self.mode == "stale" else "1"
-        self.assertEqual(args[:3], ["/usr/bin/pacman", "-Qp", "--"])
-        return Path(args[-1]).name.split(".")[0] + " 1.0"
+    def action(self, *args, status=1, **options):
+        self.log.write_text("")
+        rows = [dict(Name=n, PackageBase="demo", Version="2")
+                for n in (["demo"] if args else ["demo", "extra"])]
+        env = dict(os.environ, HOME=str(self.home), RPC=json.dumps(dict(results=rows)))
+        env.update(options)
+        result = subprocess.run(["build/aur-test", *args], env=env, timeout=15)
+        self.assertEqual(result.returncode, status, self.log.read_text())
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
 
-    def run_command(self, args, **kwargs):
-        tool = Path(args[0]).name
-        self.calls.append(tool)
-        if tool == "git":
-            self.assertEqual(args[-2], "https://aur.archlinux.org/suite.git")
-            self.repo = Path(args[-1])
-            self.repo.mkdir()
-            (self.repo / "PKGBUILD").write_bytes(self.script)
-            (self.repo / ".SRCINFO").write_text("pkgbase = suite\npkgname = demo\npkgname = other\n")
-        elif tool == "zenity":
-            self.assertIn(self.script, kwargs["input"])
-            if self.mode == "tamper":
-                (self.repo / "PKGBUILD").write_bytes(b"changed")
-            return subprocess.CompletedProcess(args, int(self.mode == "cancel"))
-        elif tool == "makepkg":
-            self.assertEqual(kwargs["env"]["PACMAN_AUTH"], "/usr/bin/pkexec")
-            self.assertNotIn("--install", args)
-            for name in ("demo", "other"):
-                (self.repo / (name + ".pkg.tar.zst")).touch()
-        elif tool == "pkexec":
-            self.assertEqual(args[1:3], ["/usr/bin/pacman", "-U"])
-            selected = ["demo.pkg.tar.zst"]
-            if self.mode == "split":
-                selected.append("other.pkg.tar.zst")
-            self.assertEqual([Path(arg).name for arg in args[5:]], selected)
-        else:
-            self.fail(args)
-        return subprocess.CompletedProcess(args, 0)
+    def test_metadata(self):
+        self.action("details")
+        for name in (".", "..", "../demo", "-demo"):
+            self.assertFalse(self.action(name, status=0))
+        self.assertFalse(self.action("demo", status=0, MOCK_ROOT="1"))
+        self.assertFalse(self.action("demo", status=0, RPC="{}"))
+        self.assertFalse(self.action("demo", status=0, RPC="invalid"))
+
+    def test_local_details(self):
+        self.repo.mkdir(parents=True)
+        info = self.repo / ".SRCINFO"
+        info.write_text("pkgbase = base\npkgver = 3\npkgrel = 2\nepoch = 1\n"
+                        "depends = libc\npkgname = demo\npkgdesc = Local package\n"
+                        "depends = python\npkgname = extra\ndepends = unrelated\n")
+        self.action("details")
+        script = self.repo / "PKGBUILD"
+        script.write_text("# Author: Local\npkgver=4\npkgdesc='Script only'\ntouch $HOME/executed\n")
+
+        def details():
+            result = subprocess.run(["build/aur-test", "details"], capture_output=True, text=True,
+                                    env=dict(os.environ, HOME=str(self.home), OFFLINE="1"), timeout=5)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertFalse((self.home / "executed").exists())
+            return result.stdout
+
+        text = details()
+        self.assertIn("Author: Local", text)
+        self.assertIn("Description: Local package", text)
+        self.assertIn("Version: 1:3-2", text)
+        self.assertIn("Depends On: libc, python", text)
+        self.assertNotIn("unrelated", text)
+        info.unlink()
+        self.assertIn("Description: Script only", details())
+        self.assertIn("Version: 4", details())
+        (self.repo / ".git").mkdir()
+        (self.repo / ".git/pacman-gui.json").write_text('{"archives":{"demo":{}}}')
+        self.repo.rename(self.repo.with_name("extra"))
+        self.assertIn("Author: Local", details())
+
+    def test_cache(self):
+        calls = self.action("demo")
+        self.assertEqual([c[2] for c in calls if c[0].endswith("pkexec")], ["-S", "-U"])
+        self.assertEqual(calls[-1][5:], [str(self.repo / "demo.pkg.tar.zst")])
+        calls = self.action("demo")
+        self.assertIn("clone", calls[0])
+        self.assertFalse(any("-C" in c and c[0].endswith("env") for c in calls))
+        self.assertEqual([c[2] for c in calls if c[0].endswith("pkexec")], ["-U"])
+        archive = self.repo / "demo.pkg.tar.zst"
+        for reason in ("update", "missing", "damaged"):
+            if reason == "missing":
+                archive.unlink()
+            elif reason == "damaged":
+                archive.write_text("demo 9")
+            calls = self.action("demo", VERSION="3")
+            self.assertTrue(any("/usr/bin/makepkg" in c for c in calls))
 
     def test_cancel(self):
-        self.mode = "cancel"
-        self.assertEqual(helper.install("demo"), 2)
-        self.assertEqual(self.calls, ["git", "zenity"])
+        for opts, status in [({"CANCEL": "2"}, 255), ({"CHANGE": "1"}, 0), ({"DENY": "126"}, 255)]:
+            calls = self.action("demo", status=status, **opts)
+            self.assertFalse(any("/usr/bin/makepkg" in c or "-U" in c for c in calls))
 
-    def test_changed(self):
-        self.mode = "tamper"
-        with self.assertRaises(ValueError):
-            helper.install("demo")
-        self.assertEqual(self.calls, ["git", "zenity"])
+    def test_split(self):
+        calls = self.action()
+        self.assertEqual(sum("/usr/bin/makepkg" in c for c in calls), 1)
+        self.assertEqual(len(calls[-1][5:]), 2)
+        calls = self.action(VERSION="1", status=0)
+        self.assertFalse(any("-U" in c for c in calls))
 
-    def test_approved(self):
-        self.assertEqual(helper.install("demo"), 0)
-        self.assertEqual(self.calls, ["git", "zenity", "makepkg", "pkexec"])
-        self.assertEqual(next(self.cache.rglob("PKGBUILD")).read_bytes(), self.script)
-
-    def test_build_split_once(self):
-        self.mode = "split"
-        targets = {"demo": "0.9", "other": "0.9"}
-        self.assertEqual(helper.build("suite", list(targets), targets), 0)
-        self.assertEqual(self.calls, ["git", "zenity", "makepkg", "pkexec"])
-
-    def test_reject_stale_archive(self):
-        self.mode = "stale"
-        with self.assertRaises(ValueError):
-            helper.build("suite", ["demo"], {"demo": "1.0"})
-        self.assertNotIn("pkexec", self.calls)
-
-    def test_refuse_root_and_invalid_names(self):
-        with patch.object(helper.os, "geteuid", return_value=0):
-            with self.assertRaises(PermissionError):
-                helper.install("demo")
-        for name in ("../demo", "-S", "demo;id", "unknown"):
-            with self.assertRaises(ValueError):
-                helper.install(name)
-        self.assertFalse(self.calls)
+    def test_close(self):
+        self.action("demo", CANCEL="2", status=255)
+        for choice, status in (("close", 2), ("cancel", 2), ("install", 0)):
+            self.action(choice, str(self.repo), status=status, SDL_VIDEO_DRIVER="offscreen",
+                        SDL_RENDER_DRIVER="software")
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["mock"]:
+        sys.exit(mock(*sys.argv[2:]))
     unittest.main()

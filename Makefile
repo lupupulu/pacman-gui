@@ -106,9 +106,9 @@ HAVE_HOMEBREW := $(if $(HOMEBREW_BIN),1,0)
 # 平台后端的编译期选择：
 # - 检测到依赖/命令时在 CFLAGS 里定义 HAVE_* 宏，pacman.c 用 #ifdef 注册；
 # - 未启用的后端实现源文件不参与编译。
-SRCS := $(filter-out $(SRCDIR)/pacman_alpm.c $(SRCDIR)/pacman_homebrew.c,$(SRCS))
+SRCS := $(filter-out $(SRCDIR)/pacman_alpm.c $(SRCDIR)/pacman_aur.c $(SRCDIR)/pacman_homebrew.c,$(SRCS))
 ifeq ($(HAVE_LIBALPM),1)
-  SRCS += $(SRCDIR)/pacman_alpm.c
+  SRCS += $(SRCDIR)/pacman_alpm.c $(SRCDIR)/pacman_aur.c
 endif
 ifeq ($(HAVE_HOMEBREW),1)
   SRCS += $(SRCDIR)/pacman_homebrew.c
@@ -186,8 +186,8 @@ else
 endif
 
 ifeq ($(HAVE_LIBALPM),1)
-  CFLAGS += -DHAVE_LIBALPM=1 $(shell $(PKGCONF) --cflags libalpm)
-  LDLIBS += $(shell $(PKGCONF) --libs libalpm)
+  CFLAGS += -DHAVE_LIBALPM=1 $(shell $(PKGCONF) --cflags libalpm json-c)
+  LDLIBS += $(shell $(PKGCONF) --libs libalpm json-c)
 endif
 ifeq ($(HAVE_HOMEBREW),1)
   CFLAGS += -DHAVE_HOMEBREW=1
@@ -284,7 +284,7 @@ build/obj/sdlgui/%.o: $(SDLGUI_SRC)/%.c
 	$(CC) $(CFLAGS) $(COMPDB_FLAG) -c $< -o $@
 
 # 内嵌助手，运行时不从工作目录查找可执行脚本。
-build/obj/pacman_alpm.o build/obj/pacman_flatpak.o: build/package_helper.h
+build/obj/pacman_flatpak.o: build/package_helper.h
 build/package_helper.h: tools/package_helper.py
 	@mkdir -p build
 	$(PYTHON) -c 'import json,sys; print("static char package_helper[]="+json.dumps(sys.stdin.read(),ensure_ascii=False)+";")' < $< > $@

@@ -322,3 +322,18 @@ msgstr "无法启动 %s：%s"
 #, c-format
 msgid "%s exited with status %d"
 msgstr "%s 已退出，状态码为 %d"
+
+msgid "Review AUR build scripts"
+msgstr "审核 AUR 构建脚本"
+
+msgid "Install"
+msgstr "安装"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "This package is not managed by pacman-gui"
+msgstr "该包非pacman-gui管理"
+
+msgid "Show more PKGBUILD"
+msgstr "显示更多 PKGBUILD 内容"

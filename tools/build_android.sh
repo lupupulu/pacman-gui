@@ -98,7 +98,7 @@ cflags="-std=c99 -O2 -g -fPIC -Wno-typedef-redefinition -D__ANDROID__=1 \
 sources=""
 for src in src/*.c; do
     case "$src" in
-        src/pacman_alpm.c|src/pacman_homebrew.c) continue ;;
+        src/pacman_alpm.c|src/pacman_aur.c|src/pacman_homebrew.c) continue ;;
     esac
     sources="$sources $src"
 done
