@@ -125,8 +125,8 @@ LTO      ?= $(if $(filter debug,$(BUILD)),0,1)
 
 CFLAGS  += -std=c99 -Wall -Wextra -Wshadow $(OPT) -g -MMD -MP -I$(SRCDIR) -I$(SDLGUI_SRC)
 ifeq ($(UNAME_S),Linux)
+  # 主题搜索路径沿用 sdlgui.h 的默认值（先用户目录、后全局目录），不在这里覆盖。
   CFLAGS += -DSDLGUI_LOCALEDIR='"$(PREFIX)/share/locale"' \
-            -DSDLGUI_THEME_PATH='"/etc/sdlgui:~/.config/sdlgui:~/.local/share/sdlgui:$(PREFIX)/share/pacman-gui:/usr/share/sdlgui"' \
             -DPACMAN_GUI_ICON='"$(PREFIX)/share/icons/hicolor/scalable/apps/pacman-gui.svg"'
 endif
 LDFLAGS +=
@@ -251,7 +251,7 @@ install: all $(INSTALL_MOS) packaging/pacman-gui.desktop assets/icon.svg
 	install -Dm644 LICENSE "$(DATA_ROOT)/licenses/pacman-gui/LICENSE"
 	install -Dm644 $(CDS_DIR)/LICENSE "$(DATA_ROOT)/licenses/pacman-gui/CDS-LICENSE"
 	@set -e; for file in $(THEME_FILES); do \
-		install -Dm644 "$$file" "$(DATA_ROOT)/pacman-gui/$${file#$(SDLGUI_ASSETS)/}"; \
+		install -Dm644 "$$file" "$(DATA_ROOT)/sdlgui/$${file#$(SDLGUI_ASSETS)/}"; \
 	done
 	@set -e; for file in $(INSTALL_MOS); do \
 		install -Dm644 "$$file" "$(DATA_ROOT)/$${file#build/}"; \
@@ -261,14 +261,20 @@ uninstall:
 	rm -f "$(DESTDIR)$(PREFIX)/bin/pacman-gui" "$(DATA_ROOT)/applications/pacman-gui.desktop" \
 		"$(DATA_ROOT)/icons/hicolor/scalable/apps/pacman-gui.svg" "$(DATA_ROOT)/licenses/pacman-gui/LICENSE" \
 		"$(DATA_ROOT)/licenses/pacman-gui/CDS-LICENSE"
+	# 清理旧版本安装到 share/pacman-gui 的主题。
 	@set -e; for file in $(THEME_FILES); do \
 		rm -f "$(DATA_ROOT)/pacman-gui/$${file#$(SDLGUI_ASSETS)/}"; \
+	done
+	@set -e; for file in $(THEME_FILES); do \
+		rm -f "$(DATA_ROOT)/sdlgui/$${file#$(SDLGUI_ASSETS)/}"; \
 	done
 	@set -e; for file in $(INSTALL_MOS); do \
 		rm -f "$(DATA_ROOT)/$${file#build/}"; \
 	done
 	@rmdir "$(DATA_ROOT)/pacman-gui/default/icon" "$(DATA_ROOT)/pacman-gui/default" \
-		"$(DATA_ROOT)/pacman-gui" "$(DATA_ROOT)/licenses/pacman-gui" 2>/dev/null || :
+		"$(DATA_ROOT)/pacman-gui" "$(DATA_ROOT)/sdlgui/default/icon" \
+		"$(DATA_ROOT)/sdlgui/default" "$(DATA_ROOT)/sdlgui" \
+		"$(DATA_ROOT)/licenses/pacman-gui" 2>/dev/null || :
 
 locale: $(INSTALL_MOS)
 

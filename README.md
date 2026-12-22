@@ -97,7 +97,7 @@ AUR 后端使用 C99 和 json-c，安装和更新需要 curl、Git、base-devel�
 
 ## 主题与翻译
 
-默认主题来自 SDLGUI 依赖的 [assets/default](https://github.com/lupupulu/sdlgui/tree/02fc0f9/assets/default)，由同目录的 [theme.toml](https://github.com/lupupulu/sdlgui/tree/02fc0f9/assets/theme.toml) 选择。设置 `SDLGUI_THEME_PATH` 可指定包含主题目录的搜索路径。Linux 和 macOS 使用冒号分隔路径，Windows 使用分号。安装 gettext 后执行 `make locale` 可重新生成简体中文翻译。Linux 下先查找 `PREFIX/share/locale` 和 `/usr/share/locale`，没有当前语言的翻译时再查找相对可执行文件的 `locale`、`../locale` 和 `../Resources/locale`。
+默认主题来自 SDLGUI 依赖的 [assets/default](https://github.com/lupupulu/sdlgui/tree/02fc0f9/assets/default)，由同目录的 [theme.toml](https://github.com/lupupulu/sdlgui/tree/02fc0f9/assets/theme.toml) 选择。Linux 下主题安装到 `PREFIX/share/sdlgui`；未设置 `SDLGUI_THEME_PATH` 时使用 SDLGUI 默认查找顺序，先查用户目录（`~/.local/share/sdlgui`、`~/.config/sdlgui`），再查系统目录（`/etc/sdlgui`、`/usr/share/sdlgui`）。设置 `SDLGUI_THEME_PATH` 可覆盖搜索路径。Linux 和 macOS 使用冒号分隔路径，Windows 使用分号。安装 gettext 后执行 `make locale` 可重新生成简体中文翻译。Linux 下先查找 `PREFIX/share/locale` 和 `/usr/share/locale`，没有当前语言的翻译时再查找相对可执行文件的 `locale`、`../locale` 和 `../Resources/locale`。
 
 ## 许可证
 

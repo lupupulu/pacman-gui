@@ -1,0 +1,22 @@
+diff --git a/Makefile b/Makefile
+index f55e6a3..1aaaa2d 100644
+--- a/Makefile
++++ b/Makefile
+@@ -127,0 +128 @@ ifeq ($(UNAME_S),Linux)
++  # 主题搜索路径沿用 sdlgui.h 的默认值（先用户目录、后全局目录），不在这里覆盖。
+@@ -129 +129,0 @@ ifeq ($(UNAME_S),Linux)
+-            -DSDLGUI_THEME_PATH='"/etc/sdlgui:~/.config/sdlgui:~/.local/share/sdlgui:$(PREFIX)/share/pacman-gui:/usr/share/sdlgui"' \
+@@ -254 +254 @@ install: all $(INSTALL_MOS) packaging/pacman-gui.desktop assets/icon.svg
+-		install -Dm644 "$$file" "$(DATA_ROOT)/pacman-gui/$${file#$(SDLGUI_ASSETS)/}"; \
++		install -Dm644 "$$file" "$(DATA_ROOT)/sdlgui/$${file#$(SDLGUI_ASSETS)/}"; \
+@@ -263,0 +264 @@ uninstall:
++	# 清理旧版本安装到 share/pacman-gui 的主题。
+@@ -266,0 +268,3 @@ uninstall:
++	@set -e; for file in $(THEME_FILES); do \
++		rm -f "$(DATA_ROOT)/sdlgui/$${file#$(SDLGUI_ASSETS)/}"; \
++	done
+@@ -271 +275,3 @@ uninstall:
+-		"$(DATA_ROOT)/pacman-gui" "$(DATA_ROOT)/licenses/pacman-gui" 2>/dev/null || :
++		"$(DATA_ROOT)/pacman-gui" "$(DATA_ROOT)/sdlgui/default/icon" \
++		"$(DATA_ROOT)/sdlgui/default" "$(DATA_ROOT)/sdlgui" \
++		"$(DATA_ROOT)/licenses/pacman-gui" 2>/dev/null || :

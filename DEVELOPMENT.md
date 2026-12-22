@@ -1107,7 +1107,10 @@ Linux 读取 KDE 的 `kdeglobals`，其他平台保留切片颜色。Windows 标
 - 可执行文件/应用包所在目录下的 `assets`、`../assets`、`themes`；开发时由构建生成到 `build/assets/`
 - macOS：`~/Library/Application Support/sdlgui`、`/Library/Application Support/sdlgui`、
   `/opt/homebrew/share/sdlgui`、`/usr/local/share/sdlgui`
-- Linux：`/usr/share/sdlgui`、`~/.local/share/sdlgui`、`~/.config/sdlgui`
+- Linux：`~/.local/share/sdlgui`、`~/.config/sdlgui`、`/etc/sdlgui`、`/usr/share/sdlgui`
+
+pacman-gui 的 Linux 安装把主题放到 `PREFIX/share/sdlgui`，并沿用上述默认搜索顺序，
+不覆盖 `SDLGUI_THEME_PATH`。
 
 `SDLGUI_THEME_PATH` 环境变量会完全覆盖这份列表。例如在仓库根目录测试示例主题：
 
