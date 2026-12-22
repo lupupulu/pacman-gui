@@ -1,6 +1,6 @@
 pkgname=pacman-gui
 pkgver=0.0.4
-pkgrel=1
+pkgrel=2
 pkgdesc="SDL3 graphical package manager for pacman, AUR, Flatpak and Homebrew"
 arch=('x86_64')
 url="https://github.com/lupupulu/pacman-gui"
@@ -16,10 +16,17 @@ optdepends=('polkit: graphical authentication for package operations'
 options=('!debug')
 source=("$pkgname::git+$url.git#tag=v$pkgver"
         'CDS::git+https://github.com/lupupulu/CDS.git#tag=v0.5.1'
-        'sdlgui::git+https://github.com/lupupulu/sdlgui.git#commit=02fc0f977d5d315a53aae44b118976c74619e35c')
+        'sdlgui::git+https://github.com/lupupulu/sdlgui.git#commit=02fc0f977d5d315a53aae44b118976c74619e35c'
+        'pacman-gui-0.0.4-sdlgui-default-theme.patch')
 sha256sums=('SKIP'
             'a1242f3fbf40afa8530184df0fcf3271fd01dae6f2a6df81bbd2c890fa0383df'
-            '8805526f3d9f61983e9c46204905c9c653af08f8158906d9d767beddcec9ab53')
+            '8805526f3d9f61983e9c46204905c9c653af08f8158906d9d767beddcec9ab53'
+            '7263cd0249f2ba8c5639287e0c1af616f641a896060c6c6f811b6d4ccc01166b')
+
+prepare() {
+    cd "$srcdir/$pkgname"
+    patch -Np1 -i "$srcdir/pacman-gui-0.0.4-sdlgui-default-theme.patch"
+}
 
 # 依赖由 makepkg 预取。构建机不必安装 brew，运行时再检测。
 _build() {
