@@ -248,6 +248,7 @@ int main(int argc,char *argv[]){
 #endif
 
     init_ui_stop_threads();
+    init_ui_save_state();
 
     sdlgui_i18n_quit();
     sdlgui_quit();

@@ -1590,6 +1590,111 @@ void init_ui_release_idle_pages(Uint64 now){
     }
 }
 
+static char *ui_state_path(int create){
+    const char *home=SDL_getenv("HOME");
+    if(!home||!*home){
+        home=SDL_GetUserFolder(SDL_FOLDER_HOME);
+    }
+    char *dir=NULL;
+    if(!home||SDL_asprintf(&dir,"%s/.config/pacman-gui",home)<0){
+        return NULL;
+    }
+    char *path=NULL;
+    if(!create||SDL_CreateDirectory(dir)){
+        if(SDL_asprintf(&path,"%s/state.conf",dir)<0){
+            path=NULL;
+        }
+    }
+    SDL_free(dir);
+    return path;
+}
+
+static void ui_state_load(widget_sidebar_t *sidebar){
+    char *path=ui_state_path(0);
+    char *text=path?SDL_LoadFile(path,NULL):NULL;
+    SDL_free(path);
+    if(!text){
+        return;
+    }
+
+    filter_group_t *source=&filters->source;
+    int collapsed=sidebar->collapsed;
+    size_t page=sidebar->tabs->now_page;
+    char *next=NULL;
+    for(char *line=SDL_strtok_r(text,"\r\n",&next);line;line=SDL_strtok_r(NULL,"\r\n",&next)){
+        char *value=strchr(line,'=');
+        if(!value){
+            continue;
+        }
+        *value++='\0';
+        if(strcmp(line,"page")==0){
+            char *end=NULL;
+            unsigned long index=strtoul(value,&end,10);
+            if(end!=value&&!*end&&index<PAGE_COUNT){
+                page=index;
+            }
+            continue;
+        }
+        if(strcmp(value,"0")!=0&&strcmp(value,"1")!=0){
+            continue;
+        }
+        int on=*value=='1';
+        if(strcmp(line,"sidebar")==0){
+            collapsed=!on;
+        }else if(strncmp(line,"backend.",8)==0){
+            /* 使用注册名匹配，新增的后端保留默认勾选状态。 */
+            for(size_t i=1;i<source->count;i++){
+                if(strcmp(line+8,pacman_backend_at(i-1)->name)==0){
+                    source->rows[i]->on=on;
+                    source->rows[i]->progress=on;
+                    break;
+                }
+            }
+        }
+    }
+    SDL_free(text);
+
+    for(size_t i=1;i<source->count;i++){
+        if(!source->rows[i]->on){
+            source->rows[0]->on=0;
+            source->rows[0]->progress=0.0f;
+            break;
+        }
+    }
+    widget_tabs_select(sidebar->tabs,page);
+    widget_sidebar_set_collapsed(sidebar,collapsed,0);
+}
+
+void init_ui_save_state(void){
+    if(!main_sidebar){
+        return;
+    }
+    char *path=ui_state_path(1);
+    char *tmp=NULL;
+    int saved=0;
+    /* 写完再替换，避免退出时写入失败导致上次的配置丢失。 */
+    if(path&&SDL_asprintf(&tmp,"%s.tmp",path)>=0){
+        SDL_IOStream *file=SDL_IOFromFile(tmp,"wb");
+        if(file){
+            int ok=SDL_IOprintf(file,"sidebar=%d\npage=%zu\n",!main_sidebar->collapsed,
+                main_sidebar->tabs->now_page)>0;
+            filter_group_t *source=&filters->source;
+            for(size_t i=1;ok&&i<source->count;i++){
+                ok=SDL_IOprintf(file,"backend.%s=%d\n",pacman_backend_at(i-1)->name,source->rows[i]->on)>0;
+            }
+            saved=SDL_CloseIO(file)&&ok&&SDL_RenamePath(tmp,path);
+            if(!saved){
+                SDL_RemovePath(tmp);
+            }
+        }
+        SDL_free(tmp);
+    }
+    if(!saved){
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,_("Failed to save UI state: %s"),SDL_GetError());
+    }
+    SDL_free(path);
+}
+
 int init_ui(const char *icon_path){
     layout_root_update();
     const widget_sidebar_item_t navigation[PAGE_COUNT]={
@@ -1641,6 +1746,7 @@ int init_ui(const char *icon_path){
     }
     sidebar->controls=&filters->l;
     main_sidebar=sidebar;
+    ui_state_load(sidebar);
     layout_root_update();
     return 1;
 

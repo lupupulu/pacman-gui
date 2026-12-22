@@ -41,6 +41,8 @@ int init_ui_refresh_packages_batch(size_t max_items);
 int init_ui_refresh_available_packages(void);
 /* 停止搜索等 UI 后台线程；必须在 sdlgui_quit() 之前调用。 */
 void init_ui_stop_threads(void);
+/* 布局销毁前保存侧栏、当前页和软件包来源。 */
+void init_ui_save_state(void);
 /* 释放 pacman 后端和已安装包数据；应在界面销毁后调用。 */
 void init_ui_quit(void);
 
