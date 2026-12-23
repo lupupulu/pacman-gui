@@ -6,7 +6,7 @@
 ## 依赖
 
 - C99 编译器（gcc / clang）
-- SDLGUI（构建前通过 Git 同步 `02fc0f9` 提交）
+- SDLGUI（构建前通过 Git 同步 `52a0f15` 提交）
 - SDL3 + SDL3_ttf + SDL3_image 开发包
 - make
 - git（首次构建时克隆 CDS v0.5.1）
@@ -35,7 +35,8 @@ Times New Roman。没有 gettext 时 `_()` 会退化成英文原文，程序照�
 ## 编译与运行
 
 ```sh
-make          # 生成 build/pacman-gui
+make          # 默认 BUILD=RELEASE，使用 -s -O2 -flto 生成 build/pacman-gui
+make BUILD=DEBUG  # 调试构建，使用 -g，优先查找开发资源
 make run      # 编译并运行
 make debug    # ASan/UBSan 版本，查内存问题
 make app      # macOS：生成 build/pacman-gui.app
@@ -55,12 +56,12 @@ make OPT=-O3 LTO=1
 如果当前提交已经是 `v0.5.1`，`prepare-cds` 会跳过拉取。
 
 `make prepare-sdlgui` 可单独同步 SDLGUI。普通构建优先同步同级 `../sdlgui` 的
-`02fc0f9` 提交，没有同级仓库时从 `https://github.com/lupupulu/sdlgui.git` 获取该提交；
+`52a0f15` 提交，没有同级仓库时从 `https://github.com/lupupulu/sdlgui.git` 获取该提交；
 也可用 `SDLGUI_REPO` 指定其他 Git 地址或本地路径。请在独立仓库开发，
 `src/sdlgui/` 是构建副本。有未提交修改或无法获取提交时会停止构建。
 已有目标提交时允许离线构建。`build/sdlgui.mk` 记录本次使用的提交，
 版本变化时 Make 会重新收集源文件。`make clean` 无需联网。
-`make` 会把应用图标与 SDLGUI 的默认主题/字体合并到 `build/assets/`，供开发构建运行。
+切换 BUILD 会自动重编译，无需清理。`make BUILD=DEBUG` 会把应用图标与 SDLGUI 的默认主题/字体合并到 `build/assets/`，供开发构建运行。
 
 `make` 在 macOS 上没有装 pkg-config 也能工作：Makefile 会退回
 `$(brew --prefix)` 下的 `include/` 和 `lib/`；装了 pkg-config 则自动使用
@@ -788,7 +789,7 @@ Linux 下运行 `make test-backends`，测试用临时目录和模拟命令验�
 
 `src/pacman_aur.c` 通过 curl 获取数据，用 json-c 解析响应。Python 助手只用于 Flathub。搜索通过 RPC v5 查询，保留同名官方包的优先级。更新检查按每批最多 50 个外部包查询，只记录版本更高的结果。详情页优先读取包名目录或分包构建记录对应目录中的 PKGBUILD 和 .SRCINFO。缺少匹配的 .SRCINFO 时仅读取脚本中的静态字段并显示原文，不运行脚本。找不到可读的 PKGBUILD 时，页首提示该包非 pacman-gui 管理，再使用 RPC 和本机 pacman 查询结果。
 
-安装前通过 Git 下载包基，在 `~/.cache/pacman-gui/包名/` 中准备构建。独立的 sdlgui 窗口显示 PKGBUILD 和 .SRCINFO，关闭窗口、取消或文件改变会中止操作。重新安装时比对 Git 提交、两个文件、目标包名和产物 SHA256。缓存未命中时用 pacman -T 检查依赖，pkexec pacman -S --needed --asdeps 安装缺失的官方依赖，普通用户执行 makepkg。最后用 pkexec pacman -U 安装选中的产物。批量更新按 PackageBase 合并构建，只安装名称匹配且版本高于本机已安装版本的分包。构建没有沙箱，请只接受可信来源。删除沿用 pacman -R。
+安装前通过 Git 下载包基，在 `~/.cache/pacman-gui/包名/` 中准备构建。操作线程将 PKGBUILD 和 .SRCINFO 的快照交给主线程，通过条件变量等待审核。主线程在 sdlgui 子窗口中用 `widget_textbox_t` 展示脚本，关闭窗口、取消或文件改变会中止操作。重新安装时比对 Git 提交、两个文件、目标包名和产物 SHA256。缓存未命中时以普通用户运行 pacman -T 检查依赖，仅在缺少官方依赖时用 pkexec pacman -S --needed --asdeps 安装，普通用户执行 makepkg。最后用 pkexec pacman -U 安装选中的产物。批量更新按 PackageBase 合并构建，只安装名称匹配且版本高于本机已安装版本的分包。构建没有沙箱，请只接受可信来源。删除沿用 pacman -R。
 
 `make test-backends` 使用临时命令替身验证 Flatpak 范围、WinGet 列解析和 AUR 确认流程，不触发真实安装。
 
@@ -1104,10 +1105,10 @@ Linux 读取 KDE 的 `kdeglobals`，其他平台保留切片颜色。Windows 标
 
 未设置 `SDLGUI_THEME_PATH` 时，搜索路径依次是：
 
-- 可执行文件/应用包所在目录下的 `assets`、`../assets`、`themes`；开发时由构建生成到 `build/assets/`
+- 仅 DEBUG 优先查找可执行文件所在目录下的 `assets`、`../assets`、`themes`；开发时由构建生成到 `build/assets/`
 - macOS：`~/Library/Application Support/sdlgui`、`/Library/Application Support/sdlgui`、
   `/opt/homebrew/share/sdlgui`、`/usr/local/share/sdlgui`
-- Linux：`~/.local/share/sdlgui`、`~/.config/sdlgui`、`/etc/sdlgui`、`/usr/share/sdlgui`
+- Linux：`~/.local/share/sdlgui`、`~/.config/sdlgui`、`/etc/sdlgui`、`PREFIX/share/sdlgui`、`/usr/share/sdlgui`
 
 pacman-gui 的 Linux 安装把主题放到 `PREFIX/share/sdlgui`，并沿用上述默认搜索顺序，
 不覆盖 `SDLGUI_THEME_PATH`。
@@ -1115,11 +1116,10 @@ pacman-gui 的 Linux 安装把主题放到 `PREFIX/share/sdlgui`，并沿用上�
 `SDLGUI_THEME_PATH` 环境变量会完全覆盖这份列表。例如在仓库根目录测试示例主题：
 
 ```bash
-SDLGUI_THEME_PATH=build/assets ./build/pacman-gui
+SDLGUI_THEME_PATH=src/sdlgui/assets ./build/pacman-gui
 ```
 
-应用图标同理：`sdlgui_init()` 先按当前目录/绝对路径找，再找
-`<可执行文件目录>/assets` 和 `<可执行文件目录>/../assets`。
+Linux 发布构建使用 `PREFIX/share/icons/hicolor/scalable/apps/pacman-gui.svg`，调试构建使用可执行文件旁的 `assets/icon.svg`。
 macOS 的窗口图标 API 本身不生效，图标由应用包里的 `.icns` 提供。
 
 ### 主题配置格式 0.0.2
@@ -1205,14 +1205,8 @@ text = [0x232629FF, 0x4E5964FF, 0x232629FF]
 `make` 和 `make locale` 都会生成；没有安装 `msgfmt` 时跳过，界面回退英文。
 仓库里的 `po/zh_CN.po` 只翻译界面文字，日志保持英文 msgid，方便对照源码排查。
 
-运行时依次查找：
-
-1. `<可执行文件目录>/locale`
-2. `<可执行文件目录>/../locale`（开发时从 `build/` 回到仓库根）
-3. `<可执行文件目录>/../Resources/locale`（macOS 应用包）
-4. 编译时的 `SDLGUI_LOCALEDIR`（默认当前目录的 `locale`）
-
-也可以用 `-DSDLGUI_LOCALEDIR=\"...\"` 指定其他目录。
+Linux 运行时先查找 `~/.local/share/locale`，再查找 `PREFIX/share/locale`、`/usr/local/share/locale` 和 `/usr/share/locale`。
+仅 DEBUG 会继续查找可执行文件相对的 `locale`、`../locale` 和 `../Resources/locale`。macOS 和 Windows 发布包保留自己的 `locale` 目录。
 
 `sdlgui_init()` 先把 locale 固定为 C，再加载主题：
 

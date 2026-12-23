@@ -70,19 +70,9 @@ int main(int argc,char *argv[]){
 
     /* 包管理器先于 SDL 和窗口初始化；这里只注册并初始化后端，不枚举软件包。
      * 枚举放到 init_ui() 之后的后台线程，避免阻塞窗口出现。 */
-#ifdef HAVE_LIBALPM
-    if(argc==3&&SDL_strcmp(argv[1],"--aur-review")==0){
-        return pacman_aur_review(argv[2]);
-    }
-#endif
     int backends_initialized=pacman_init_all();
 
-    const char *icon_path="assets/icon.svg";
-#ifdef PACMAN_GUI_ICON
-    if(SDL_GetPathInfo(PACMAN_GUI_ICON,NULL)){
-        icon_path=PACMAN_GUI_ICON;
-    }
-#endif
+    const char *icon_path=NULL;
     char *icon_owned=NULL;
 #ifdef SDL_PLATFORM_ANDROID
     /* APK 里的 assets 不能被 fopen 读取，先解压到内部存储。主题配置由
@@ -96,23 +86,15 @@ int main(int argc,char *argv[]){
         }
         SDL_free(asset_dir);
     }
-#else
-    /* 从其他目录启动时，窗口和设置页共用同一个资源路径。 */
+#elif defined(DEBUG)||defined(__APPLE__)||defined(_WIN32)
+    /* 调试目录和桌面应用包都以可执行文件的资源目录为基准。 */
     const char *base=SDL_GetBasePath();
-    if(base!=NULL&&!SDL_GetPathInfo(icon_path,NULL)){
-        const char *dirs[]={"assets","../assets"};
-        for(size_t i=0;i<SDL_arraysize(dirs);i++){
-            char *candidate=NULL;
-            if(SDL_asprintf(&candidate,"%s%s/icon.svg",base,dirs[i])<0){
-                continue;
-            }
-            if(SDL_GetPathInfo(candidate,NULL)){
-                icon_owned=candidate;
-                icon_path=icon_owned;
-                break;
-            }
-            SDL_free(candidate);
-        }
+    if(base&&SDL_asprintf(&icon_owned,"%sassets/icon.svg",base)>=0){
+        icon_path=icon_owned;
+    }
+#elif defined(PACMAN_GUI_ICON)
+    if(SDL_GetPathInfo(PACMAN_GUI_ICON,NULL)){
+        icon_path=PACMAN_GUI_ICON;
     }
 #endif
 
@@ -176,11 +158,27 @@ int main(int argc,char *argv[]){
                 refresh_requested=1;
             }
 #endif
-            if(!init_ui_handle_event(&ev)&&!sdlgui_handle_event(&ev)){
+#ifdef HAVE_LIBALPM
+            if(pacman_aur_review_event(&ev)){
+                continue;
+            }
+#endif
+            SDL_Window *target=SDL_GetWindowFromEvent(&ev);
+            if((!target||target==sdlgui_get_window())&&init_ui_handle_event(&ev)){
+                continue;
+            }
+            if(!sdlgui_handle_event(&ev)){
                 running=FALSE;
+                break;
             }
         }
 
+        if(!running){
+            break;
+        }
+#ifdef HAVE_LIBALPM
+        pacman_aur_review_poll();
+#endif
         /* 每完成一个后端就刷新一次 installed 列表，不必等所有后端结束。 */
         int installed_progress=pacman_installed_progress();
         if(installed_progress!=installed_progress_seen){
@@ -237,6 +235,9 @@ int main(int argc,char *argv[]){
 
     /* 退出前先取消外部 pacman 或 AUR 查询 命令，再等待枚举线程；否则网络卡住时
      * 关闭窗口会一直卡在 pthread_join()。 */
+#ifdef HAVE_LIBALPM
+    pacman_aur_review_stop();
+#endif
     pacman_search_cancel();
     if(loader_started){
         pthread_join(loader,NULL);

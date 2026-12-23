@@ -22,6 +22,7 @@
 #if defined(__linux__)&&!defined(__ANDROID__)
 #define _POSIX_C_SOURCE 200809L
 #include "pacman_linux.h"
+#include <SDL3_ttf/SDL_ttf.h>
 #include <SDL3_image/SDL_image.h>
 #include "../build/package_helper.h"
 #include "sdlgui_i18n.h"

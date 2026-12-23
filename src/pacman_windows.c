@@ -1,5 +1,7 @@
 #if defined(_WIN32)||defined(TEST_WINGET)
 #include <stdlib.h>
+#include <SDL3/SDL_log.h>
+#include <SDL3/SDL_filesystem.h>
 #include <string.h>
 #include "pacman.h"
 #include "sdlgui_i18n.h"

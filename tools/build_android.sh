@@ -11,7 +11,7 @@ cd "$root"
 abi=${1:-x86_64}
 api=${ANDROID_MIN_API:-21}
 sdlgui_dir=${SDLGUI_DEP_DIR:-src/sdlgui}
-sdlgui_ref=02fc0f977d5d315a53aae44b118976c74619e35c
+sdlgui_ref=52a0f154c02157e5f5e7bdda8d30d5622b769101
 
 # SDLGUI 使用固定提交的依赖副本，Android 打包函数也由它提供。
 sh tools/prepare_sdlgui.sh "$sdlgui_dir" "$sdlgui_ref"
@@ -89,7 +89,7 @@ mkdir -p "$objdir/sdlgui"
 
 # 仅修补 Android 构建目录中的 SDLGUI，保持固定提交的依赖副本干净。
 cp "$sdlgui_dir/src/sdlgui.c" "$sdlgui_dir/src/layout.c" "$objdir/sdlgui/"
-patch -s -d "$objdir/sdlgui" -p1 < tools/patches/sdlgui-android-touch.patch
+patch -s -F0 -d "$objdir/sdlgui" -p1 < tools/patches/sdlgui-android-touch.patch
 
 # shellcheck disable=SC2046
 cflags="-std=c99 -O2 -g -fPIC -Wno-typedef-redefinition -D__ANDROID__=1 \

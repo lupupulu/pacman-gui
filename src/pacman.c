@@ -1415,10 +1415,10 @@ static void package_update_progress(layout_package_t *card,float x,float center)
         card->status->l.enable=running;
     }
     if(card->primary){
-        card->primary->l.active=card->primary->l.enable=!running;
+        layout_base(card->primary)->active=layout_base(card->primary)->enable=!running;
     }
     if(card->secondary){
-        card->secondary->l.active=card->secondary->l.enable=!running;
+        layout_base(card->secondary)->active=layout_base(card->secondary)->enable=!running;
     }
     if(!running){
         widget_progress_set_busy(card->progress,0);
@@ -1507,10 +1507,10 @@ static void package_update(void *p){
     float step=paired?button_height+PACKAGE_BUTTON_GAP:0.0f;
     float button_y=top+(height-button_height-step)/2.0f;
     if(card->primary){
-        package_set_box(&card->primary->l,button_x,button_y,PACKAGE_PRIMARY_WIDTH,button_height);
+        package_set_box(layout_base(card->primary),button_x,button_y,PACKAGE_PRIMARY_WIDTH,button_height);
     }
     if(card->secondary){
-        package_set_box(&card->secondary->l,button_x,button_y+step,PACKAGE_PRIMARY_WIDTH,button_height);
+        package_set_box(layout_base(card->secondary),button_x,button_y+step,PACKAGE_PRIMARY_WIDTH,button_height);
     }
 }
 
@@ -1894,8 +1894,8 @@ layout_rect_t *layout_package_create(package_t *package){
             card
         );
         if(card->primary!=NULL){
-            card->primary->l.align_pos=ALIGN_POS_FREE;
-            card->primary->l.align_size=ALIGN_SIZE_FIXED;
+            layout_base(card->primary)->align_pos=ALIGN_POS_FREE;
+            layout_base(card->primary)->align_size=ALIGN_SIZE_FIXED;
         }
 
         if(package->stat!=PKG_STAT_NULL){
@@ -1908,8 +1908,8 @@ layout_rect_t *layout_package_create(package_t *package){
                 card
             );
             if(card->secondary!=NULL){
-                card->secondary->l.align_pos=ALIGN_POS_FREE;
-                card->secondary->l.align_size=ALIGN_SIZE_FIXED;
+                layout_base(card->secondary)->align_pos=ALIGN_POS_FREE;
+                layout_base(card->secondary)->align_size=ALIGN_SIZE_FIXED;
             }
         }
     }

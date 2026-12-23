@@ -9,6 +9,7 @@
 #include <json-c/json.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -416,22 +417,6 @@ char *pacman_aur_details(char *name,SDL_AtomicInt *stop,char **raw_script){
     return text;
 }
 
-typedef struct {
-    TTF_Font *font;
-    char **lines;
-    size_t count;
-} aur_preview_t;
-
-static layout_t *aur_line(size_t index,void *data){
-    aur_preview_t *preview=data;
-    layout_label_t *label=layout_label_create(NULL,840,26,ALIGN_POS_LEFT,ALIGN_SIZE_FILL_WIDTH,
-        ALIGN_POS_LEFT,preview->font,preview->lines[index],theme_get_text_color(TEXT_CONTEXT));
-    if(!label){
-        return NULL;
-    }
-    return &label->l;
-}
-
 static char *aur_expand_tabs(const char *text){
     size_t size=strlen(text);
     char *copy=malloc(size*4+1);
@@ -451,92 +436,115 @@ static char *aur_expand_tabs(const char *text){
     return copy;
 }
 
-static int aur_wrap(aur_preview_t *preview,char *text){
-    char *line;
-    while((line=strsep(&text,"\n"))){
-        do{
-            size_t n=0;
-            int width;
-            if(*line&&(!TTF_MeasureString(preview->font,line,0,810,&width,&n)||!n)){
-                return 0;
-            }
-            if(preview->count%128==0){
-                char **lines=realloc(preview->lines,(preview->count+128)*sizeof(*lines));
-                if(!lines){
-                    return 0;
-                }
-                preview->lines=lines;
-            }
-            char *part=strndup(line,n);
-            if(!part){
-                return 0;
-            }
-            preview->lines[preview->count++]=part;
-            line+=n;
-        }while(*line);
+/* 操作线程保留待审核的快照，只有主线程创建窗口和处理按钮。 */
+static pthread_mutex_t review_lock=PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t review_done=PTHREAD_COND_INITIALIZER;
+static const char *review_text;
+static const char *review_base;
+static int review_stopping;
+static int review_result;
+static layout_window_t *review_window;
+static SDL_WindowID review_id;
+static int review_choice;
+static int review_install=1;
+static int review_cancel=PACMAN_CANCELLED;
+
+static int aur_review(const char *base,const char *script,const char *info){
+    char *text=NULL;
+    if(asprintf(&text,"PKGBUILD\n%s\n\n.SRCINFO\n%s",script,info)<0){
+        return 0;
     }
-    return 1;
+    char *expanded=aur_expand_tabs(text);
+    free(text);
+    if(!expanded){
+        return 0;
+    }
+    int result=PACMAN_CANCELLED;
+    pthread_mutex_lock(&review_lock);
+    if(!review_stopping&&!review_text){
+        review_text=expanded;
+        review_base=base;
+        while(review_text){
+            pthread_cond_wait(&review_done,&review_lock);
+        }
+        result=review_result;
+    }
+    pthread_mutex_unlock(&review_lock);
+    free(expanded);
+    return result;
 }
 
 static void aur_decide(int status,void *data){
     if(status==BUTTON_STATUS_TRIGGER){
-        *(int *)data=1;
+        review_choice=*(int *)data;
     }
 }
 
-/* sdlgui 的根布局和事件循环为进程全局状态，审核窗口单独启动。 */
-int pacman_aur_review(const char *dir){
-    char *script=aur_read(dir,"PKGBUILD");
-    char *info=aur_read(dir,".SRCINFO");
-    char *text=NULL;
-    if(!script||!info||asprintf(&text,"PKGBUILD\n%s\n\n.SRCINFO\n%s",script,info)<0){
-        free(script);
-        free(info);
-        return 1;
-    }
-    free(script);
-    free(info);
-    char *expanded=aur_expand_tabs(text);
-    free(text);
-    if(!expanded){
-        return 1;
-    }
-    sdlgui_i18n_init("pacman-gui");
-    sdlgui_init("pacman-gui",920,720,NULL,NULL);
-    const char *name=strrchr(dir,'/');
+static int aur_open_review(void){
     char title[512];
-    snprintf(title,sizeof(title),"%s — %s",_("Review AUR build scripts"),name?name+1:dir);
-    SDL_SetWindowTitle(sdlgui_get_window(),title);
-    sdlgui_set_min_window_size(880,320);
+    snprintf(title,sizeof(title),"%s — %s",_("Review AUR build scripts"),review_base);
+    layout_window_t *previous=sdlgui_window_current();
+    review_window=sdlgui_window_create(title,920,720,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    if(!review_window||!sdlgui_window_set_current(review_window)){
+        return 0;
+    }
+    review_id=SDL_GetWindowID(sdlgui_get_window());
+    sdlgui_set_min_window_size(380,240);
     layout_root_update();
-    aur_preview_t preview={.font=theme_obtain_font("monospace",16)};
-    int install=0,cancel=0;
-    int ready=preview.font&&aur_wrap(&preview,expanded)&&
-        layout_vlist_create(NULL,0,0,ALIGN_POS(ALIGN_CENTER,ALIGN_START,0,12),
-            ALIGN_SIZE_OFFSET(-32,-84),0,preview.count,aur_line,&preview,160)&&
-        widget_button_create(layout_root_get_layout(),140,ALIGN_POS(ALIGN_END,ALIGN_END,-172,-14),
-            ALIGN_SIZE_FIXED,_("Cancel"),aur_decide,&cancel)&&
-        widget_button_create(layout_root_get_layout(),140,ALIGN_POS(ALIGN_END,ALIGN_END,-16,-14),
-            ALIGN_SIZE_FIXED,_("Install"),aur_decide,&install);
-    while(ready&&!cancel&&!install){
-        SDL_Event ev;
-        while(SDL_PollEvent(&ev)){
-            if(ev.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED||ev.type==SDL_EVENT_QUIT||
-                (ev.type==SDL_EVENT_KEY_DOWN&&ev.key.key==SDLK_ESCAPE)||!sdlgui_handle_event(&ev)){
-                cancel=1;
-                break;
-            }
-        }
-        sdlgui_render_frame();
+    layout_t *root=sdlgui_window_root(review_window);
+    widget_textbox_t *box=widget_textbox_create(
+        root,888,636,ALIGN_POS(ALIGN_CENTER,ALIGN_START,0,12),ALIGN_SIZE_OFFSET(-32,-84),review_text
+    );
+    if(box){
+        box->l.name="aur-script";
     }
-    sdlgui_quit();
-    sdlgui_i18n_quit();
-    for(size_t i=0;i<preview.count;i++){
-        free(preview.lines[i]);
+    int ready=box&&box->text.height>0&&
+        widget_button_create(root,140,ALIGN_POS(ALIGN_END,ALIGN_END,-172,-14),
+            ALIGN_SIZE_FIXED,_("Cancel"),aur_decide,&review_cancel)&&
+        widget_button_create(root,140,ALIGN_POS(ALIGN_END,ALIGN_END,-16,-14),
+            ALIGN_SIZE_FIXED,_("Install"),aur_decide,&review_install);
+    sdlgui_window_set_current(previous);
+    return ready;
+}
+
+static void aur_finish_review(int result){
+    if(review_window){
+        sdlgui_window_close(review_window);
     }
-    free(preview.lines);
-    free(expanded);
-    return cancel?2:install?0:1;
+    review_window=NULL;
+    review_id=0;
+    review_choice=0;
+    review_result=result;
+    review_text=NULL;
+    review_base=NULL;
+    pthread_cond_signal(&review_done);
+}
+
+void pacman_aur_review_poll(void){
+    pthread_mutex_lock(&review_lock);
+    if(review_choice){
+        aur_finish_review(review_choice);
+    }else if(review_text&&!review_window&&!aur_open_review()){
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("Failed to open AUR review window: %s"),SDL_GetError());
+        aur_finish_review(0);
+    }
+    pthread_mutex_unlock(&review_lock);
+}
+
+int pacman_aur_review_event(const SDL_Event *event){
+    if(review_id&&((event->type==SDL_EVENT_WINDOW_CLOSE_REQUESTED&&event->window.windowID==review_id)||
+        (event->type==SDL_EVENT_KEY_DOWN&&event->key.windowID==review_id&&event->key.key==SDLK_ESCAPE))){
+        review_choice=PACMAN_CANCELLED;
+        return 1;
+    }
+    return 0;
+}
+
+void pacman_aur_review_stop(void){
+    pthread_mutex_lock(&review_lock);
+    review_stopping=1;
+    aur_finish_review(PACMAN_CANCELLED);
+    pthread_mutex_unlock(&review_lock);
 }
 
 /* 事务命令不经过 shell，stdout 与诊断分开，避免把错误消息当作包名。 */
@@ -620,6 +628,9 @@ static int aur_authorize(const char **args){
 
 static int aur_dependencies(json_object *deps){
     size_t count=json_object_object_length(deps);
+    if(!count){
+        return 1;
+    }
     const char **args=calloc(count+9,sizeof(*args));
     if(!args){
         return 0;
@@ -636,8 +647,8 @@ static int aur_dependencies(json_object *deps){
     int status=aur_run(args,&missing);
     int result=0;
     if(status==0){
-        /* 没有缺失依赖时也先完成授权检查，再执行用户脚本。 */
-        result=aur_authorize((const char *[]){POLKIT,PACMAN,"-T",NULL});
+        /* 依赖齐全时直接以普通用户构建，安装产物时再请求授权。 */
+        result=1;
     }else if(status==127&&missing){
         n=0;
         args[n++]=POLKIT;
@@ -856,11 +867,11 @@ static int aur_build(const char *base,json_object *targets){
     if(!files&&!aur_record(record,rev,NULL)){
         goto done;
     }
-    int status=aur_run((const char *[]){"/proc/self/exe","--aur-review",dir,NULL},NULL);
-    if(status){
-        result=status==2?PACMAN_CANCELLED:0;
+    result=aur_review(base,script,info);
+    if(result!=1){
         goto done;
     }
+    result=0;
     if(!aur_same(dir,"PKGBUILD",script)||!aur_same(dir,".SRCINFO",info)){
         goto done;
     }

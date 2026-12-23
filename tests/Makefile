@@ -35,11 +35,14 @@ build/aur-test: tests/aur_test.c build/obj/pacman_aur.o $(TEST_SDLGUI_OBJS)
 test-backends: build/aur-test
 endif
 
+test-backends: export SDLGUI_THEME_PATH := $(abspath $(SDLGUI_ASSETS))
 test-backends: build/backends-test
 	$(PYTHON) tests/backends_test.py
 ifeq ($(HAVE_LIBALPM),1)
 	$(PYTHON) tests/package_helper_test.py
 endif
+
+build/obj/backend_pacman.o build/obj/backends_test.o build/obj/test_winget.o: $(BUILD_FLAGS_FILE)
 
 test: test-backends
 else
