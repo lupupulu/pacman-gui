@@ -1,6 +1,8 @@
 #define _GNU_SOURCE
 #include "pacman_aur.h"
 #include "sdlgui.h"
+#include "widget.h"
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,9 +50,36 @@ static const char *choice;
 bool __real_SDL_RenderPresent(SDL_Renderer *renderer);
 bool __wrap_SDL_RenderPresent(SDL_Renderer *renderer){
     static int frame;
+    if(sdlgui_window_current()==sdlgui_window_main()){
+        return __real_SDL_RenderPresent(renderer);
+    }
     frame++;
+    SDL_WindowID id=SDL_GetWindowID(sdlgui_get_window());
+    if(frame==1){
+        widget_textbox_t *box=(widget_textbox_t *)layout_find(layout_root_get_layout(),"aur-script");
+        if(!layout_is(box,WIDGET_TEXTBOX)||!strstr(widget_textbox_text(box),"pkgname=demo")||
+            !strstr(widget_textbox_text(box),".SRCINFO")){
+            abort();
+        }
+        if(getenv("CHANGE")){
+            char path[4096];
+            snprintf(path,sizeof(path),"%s/.cache/pacman-gui/demo/PKGBUILD",getenv("HOME"));
+            FILE *file=fopen(path,"w");
+            if(!file){
+                abort();
+            }
+            fputs("changed",file);
+            fclose(file);
+        }
+    }
     if(frame==3&&!strcmp(choice,"close")){
-        SDL_Event event={.type=SDL_EVENT_WINDOW_CLOSE_REQUESTED};
+        SDL_Event event={.window={.type=SDL_EVENT_WINDOW_CLOSE_REQUESTED,.windowID=id}};
+        SDL_PushEvent(&event);
+    }else if(frame==3&&!strcmp(choice,"escape")){
+        SDL_Event event={.key={.type=SDL_EVENT_KEY_DOWN,.windowID=id,.key=SDLK_ESCAPE}};
+        SDL_PushEvent(&event);
+    }else if(frame==3&&!strcmp(choice,"quit")){
+        SDL_Event event={.type=SDL_EVENT_QUIT};
         SDL_PushEvent(&event);
     }else if(frame==1||frame==3||frame==6){
         sdlgui_set_mouse_pos(!strcmp(choice,"install")?830:680,686);
@@ -62,11 +91,16 @@ bool __wrap_SDL_RenderPresent(SDL_Renderer *renderer){
     return __real_SDL_RenderPresent(renderer);
 }
 
+static SDL_AtomicInt finished;
+static int result;
+
+static void *install_thread(void *name){
+    result=pacman_aur_install(name);
+    SDL_SetAtomicInt(&finished,1);
+    return NULL;
+}
+
 int main(int argc,char **argv){
-    if(argc==3){
-        choice=argv[1];
-        return pacman_aur_review(argv[2]);
-    }
     if(argc==2&&!strcmp(argv[1],"details")){
         char *script=NULL;
         char *details=pacman_aur_details("demo",NULL,&script);
@@ -85,5 +119,34 @@ int main(int argc,char **argv){
         free(details);
         return valid;
     }
-    return pacman_aur_install(argc==2?argv[1]:NULL);
+    choice=getenv("CHOICE");
+    if(!choice){
+        choice="install";
+    }
+    sdlgui_init("test",400,300,NULL,NULL);
+    pthread_t thread;
+    if(pthread_create(&thread,NULL,install_thread,argc==2?argv[1]:NULL)){
+        abort();
+    }
+    while(!SDL_GetAtomicInt(&finished)){
+        SDL_Event event;
+        while(SDL_PollEvent(&event)){
+            if(!pacman_aur_review_event(&event)&&!sdlgui_handle_event(&event)){
+                if(strcmp(choice,"quit")){
+                    abort();
+                }
+                pacman_aur_review_stop();
+            }
+        }
+        pacman_aur_review_poll();
+        sdlgui_render_frame();
+        if(sdlgui_window_current()!=sdlgui_window_main()){
+            abort();
+        }
+        SDL_Delay(2);
+    }
+    pthread_join(thread,NULL);
+    pacman_aur_review_stop();
+    sdlgui_quit();
+    return result;
 }

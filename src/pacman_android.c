@@ -1,5 +1,6 @@
 #ifdef __ANDROID__
 #include <jni.h>
+#include <SDL3/SDL_system.h>
 #include <stdlib.h>
 #include <string.h>
 #include "pacman.h"

@@ -1087,7 +1087,7 @@ static float package_filter_layout(filter_group_t *group,float y,float height){
     group->heading->l.align_pos.vertical_offset=y;
     y+=22.0f;
     for(size_t i=0;i<group->count;i++){
-        layout_t *row=&group->rows[i]->l;
+        layout_t *row=layout_base(group->rows[i]);
         row->align_pos.vertical_offset=y;
         row->height=height;
         y+=height;

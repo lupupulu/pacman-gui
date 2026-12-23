@@ -23,6 +23,7 @@
 #define PACMAN_H
 
 #include <stddef.h>
+#include <SDL3/SDL_atomic.h>
 #include "sdlgui.h"
 
 typedef enum{

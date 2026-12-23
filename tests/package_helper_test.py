@@ -23,14 +23,11 @@ def mock(tool, *args):
             "pkgname = extra\n\tdepends = other\n")
     elif tool == "/usr/bin/git":
         print("a" * 40)
-    elif tool == "/proc/self/exe":
-        assert args[0] == "--aur-review"
-        if os.getenv("CHANGE"):
-            (Path(args[1]) / "PKGBUILD").write_text("changed")
-        return int(os.getenv("CANCEL", "0"))
     elif tool == "/usr/bin/pacman":
         if args[0] == "-T":
             assert "compiler>=1" in args and "libc" in args
+            if os.getenv("SATISFIED"):
+                return 0
             print("compiler>=1")
             return 127
         if args[0] == "-Qp":
@@ -49,6 +46,7 @@ def mock(tool, *args):
             assert args[-2:] == ("--", "compiler")
             return int(os.getenv("DENY", "0"))
         assert args[1] == "-U"
+        return int(os.getenv("DENY_INSTALL", "0"))
     elif tool == "/usr/bin/rm":
         assert Path(args[-1]).parent == home / ".cache/pacman-gui"
         shutil.rmtree(args[-1])
@@ -70,6 +68,7 @@ class AurTest(unittest.TestCase):
         rows = [dict(Name=n, PackageBase="demo", Version="2")
                 for n in (["demo"] if args else ["demo", "extra"])]
         env = dict(os.environ, HOME=str(self.home), RPC=json.dumps(dict(results=rows)))
+        env.update(SDL_VIDEO_DRIVER="offscreen", SDL_RENDER_DRIVER="software")
         env.update(options)
         result = subprocess.run(["build/aur-test", *args], env=env, timeout=15)
         self.assertEqual(result.returncode, status, self.log.read_text())
@@ -132,7 +131,7 @@ class AurTest(unittest.TestCase):
             self.assertTrue(any("/usr/bin/makepkg" in c for c in calls))
 
     def test_cancel(self):
-        for opts, status in [({"CANCEL": "2"}, 255), ({"CHANGE": "1"}, 0), ({"DENY": "126"}, 255)]:
+        for opts, status in [({"CHOICE": "cancel"}, 255), ({"CHANGE": "1"}, 0), ({"DENY": "126"}, 255)]:
             calls = self.action("demo", status=status, **opts)
             self.assertFalse(any("/usr/bin/makepkg" in c or "-U" in c for c in calls))
 
@@ -143,11 +142,19 @@ class AurTest(unittest.TestCase):
         calls = self.action(VERSION="1", status=0)
         self.assertFalse(any("-U" in c for c in calls))
 
+    def test_satisfied(self):
+        calls = self.action("demo", SATISFIED="1")
+        self.assertTrue(any("/usr/bin/makepkg" in c for c in calls))
+        self.assertEqual([c[2] for c in calls if c[0].endswith("pkexec")], ["-U"])
+
+    def test_install_denied(self):
+        calls = self.action("demo", SATISFIED="1", DENY_INSTALL="126", status=255)
+        self.assertEqual([c[2] for c in calls if c[0].endswith("pkexec")], ["-U"])
+
     def test_close(self):
-        self.action("demo", CANCEL="2", status=255)
-        for choice, status in (("close", 2), ("cancel", 2), ("install", 0)):
-            self.action(choice, str(self.repo), status=status, SDL_VIDEO_DRIVER="offscreen",
-                        SDL_RENDER_DRIVER="software")
+        for choice in ("close", "escape", "quit"):
+            calls = self.action("demo", status=255, CHOICE=choice)
+            self.assertFalse(any("/usr/bin/makepkg" in c or c[0].endswith("pkexec") for c in calls))
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 #undef NDEBUG
 #include <assert.h>
+#include <SDL3/SDL_timer.h>
 #include <string.h>
 #include "pacman.h"
 #include "init.h"

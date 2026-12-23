@@ -1,6 +1,7 @@
 # ============================================================
 #  pacman-gui Makefile
-#    make        默认使用 -O2 和 LTO 编译到 build/pacman-gui
+#    make        默认 RELEASE，使用 -s -O2 -flto
+#    make BUILD=DEBUG  使用 -g 和开发资源路径
 #    make run    编译并运行
 #    make debug  带 ASan/UBSan 与调试信息编译
 #    make app    （macOS）生成 build/pacman-gui.app
@@ -20,7 +21,7 @@ CDS_TAG := v0.5.1
 CDS_SRC := $(CDS_DIR)/cds.c
 SDLGUI_DEP_DIR := $(SRCDIR)/sdlgui
 export SDLGUI_REPO ?= $(if $(wildcard ../sdlgui/.git),$(abspath ../sdlgui),https://github.com/lupupulu/sdlgui.git)
-SDLGUI_REF := 02fc0f977d5d315a53aae44b118976c74619e35c
+SDLGUI_REF := 52a0f154c02157e5f5e7bdda8d30d5622b769101
 SDLGUI_SRC := $(SDLGUI_DEP_DIR)/src
 SDLGUI_ASSETS := $(SDLGUI_DEP_DIR)/assets
 APP_ASSETS_DIR := build/assets
@@ -120,35 +121,49 @@ DEPS    := $(OBJS:.o=.d)
 # Homebrew 前缀：PATH 里没有 brew 时退回常见安装位置
 BREW_PREFIX ?= $(shell brew --prefix 2>/dev/null || (test -d /opt/homebrew && echo /opt/homebrew || echo /usr/local))
 
-OPT      ?= -O2
-LTO      ?= $(if $(filter debug,$(BUILD)),0,1)
+BUILD ?= RELEASE
+SANITIZE ?= 0
+ifneq ($(filter DEBUG debug,$(BUILD)),)
+MODE := DEBUG
+OPT ?=
+LTO ?= 0
+CFLAGS += -g
+$(TARGET): $(APP_ASSETS_STAMP)
+else ifneq ($(filter RELEASE release,$(BUILD)),)
+MODE := RELEASE
+OPT ?= -O2
+LTO ?= 1
+LDFLAGS += -s
+else
+$(error BUILD must be DEBUG or RELEASE)
+endif
 
-CFLAGS  += -std=c99 -Wall -Wextra -Wshadow $(OPT) -g -MMD -MP -I$(SRCDIR) -I$(SDLGUI_SRC)
+CFLAGS += -std=c99 -Wall -Wextra -Wshadow -D$(MODE) $(OPT) -MMD -MP -I$(SRCDIR) -I$(SDLGUI_SRC)
 ifeq ($(UNAME_S),Linux)
-  # 主题搜索路径沿用 sdlgui.h 的默认值（先用户目录、后全局目录），不在这里覆盖。
-  CFLAGS += -DSDLGUI_LOCALEDIR='"$(PREFIX)/share/locale"' \
+  # 用户和系统配置优先，同时支持自定义安装前缀。
+  THEME_PATH := ~/.local/share/sdlgui:~/.config/sdlgui:/etc/sdlgui:$(PREFIX)/share/sdlgui:/usr/share/sdlgui
+  LOCALE_PATH := ~/.local/share/locale:$(PREFIX)/share/locale:/usr/local/share/locale:/usr/share/locale
+  ifeq ($(MODE),DEBUG)
+    LOCALE_PATH := $(LOCALE_PATH):locale:../locale:../Resources/locale
+  endif
+  CFLAGS += -DSDLGUI_THEME_PATH='"$(THEME_PATH)"' -DSDLGUI_GETTEXT_PATH='"$(LOCALE_PATH)"' \
             -DPACMAN_GUI_ICON='"$(PREFIX)/share/icons/hicolor/scalable/apps/pacman-gui.svg"'
 endif
-LDFLAGS +=
-LDLIBS  +=
-
 ifeq ($(LTO),1)
-  # GCC 自动并行执行 LTRANS，不支持 auto 的编译器沿用 -flto。
-  LTO_FLAG := $(shell $(CC) -flto=auto -x c -c /dev/null -o /dev/null 2>/dev/null && echo -flto=auto || echo -flto)
-  CFLAGS  += $(LTO_FLAG)
-  LDFLAGS += $(OPT) $(LTO_FLAG)
+  CFLAGS += -flto
+  LDFLAGS += $(OPT) -flto
 endif
 
-# OPT/LTO/BUILD 改变时自动重建，避免把不同优化级别的 .o 混在一起。
-BUILD_FLAGS      := $(SDLGUI_SRC)|$(CDS_TAG)|$(CC)|$(OPT)|$(LTO)|$(LTO_FLAG)|$(BUILD)|$(HAVE_LIBALPM)|$(HAVE_HOMEBREW)|$(PREFIX)
+# 切换选项后重编译对象，不在解析 Makefile 时删除构建目录。
+BUILD_FLAGS := $(SDLGUI_SRC)|$(CDS_TAG)|$(CC)|$(OPT)|$(LTO)|$(MODE)|$(SANITIZE)|$(HAVE_LIBALPM)|$(HAVE_HOMEBREW)|$(PREFIX)
 BUILD_FLAGS_FILE := build/.build-flags
-BUILD_FLAGS_OLD  := $(shell cat $(BUILD_FLAGS_FILE) 2>/dev/null)
-ifneq ($(MAKECMDGOALS),uninstall)
-ifneq ($(BUILD_FLAGS_OLD),$(BUILD_FLAGS))
-  $(info build flags changed; rebuilding objects)
-  $(shell mkdir -p build; rm -rf build/obj; printf '%s\n' '$(BUILD_FLAGS)' > $(BUILD_FLAGS_FILE))
-endif
-endif
+.PHONY: FORCE
+$(BUILD_FLAGS_FILE): FORCE
+	@mkdir -p $(@D)
+	@printf '%s\n' '$(BUILD_FLAGS)' > $@.tmp
+	@if cmp -s $@.tmp $@; then $(RM) $@.tmp; else mv $@.tmp $@; fi
+
+$(OBJS): $(BUILD_FLAGS_FILE)
 
 ifeq ($(UNAME_S),Darwin)
   # macOS 用系统 CoreText 解析字体，不依赖 fontconfig
@@ -206,7 +221,7 @@ COMPDB_ICON_FLAG =
 endif
 
 # 内存/未定义行为检查版本（注意会明显变慢）
-ifeq ($(BUILD),debug)
+ifeq ($(SANITIZE),1)
 CFLAGS  += -O0 -g3 -fsanitize=address,undefined
 LDFLAGS += -fsanitize=address,undefined
 endif
@@ -226,7 +241,7 @@ $(CDS_DIR)/%.h: | prepare-cds
 prepare-cds:
 	@sh tools/prepare_cds.sh "$(CDS_DIR)" "$(CDS_REPO)" "$(CDS_TAG)"
 
-$(TARGET): $(OBJS) $(APP_ASSETS_STAMP)
+$(TARGET): $(OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(OBJS) -o $@ $(LDFLAGS) $(LDLIBS)
 
@@ -332,8 +347,7 @@ run: $(TARGET) $(LOCALE_MOS)
 	./$(TARGET)
 
 debug:
-	$(MAKE) clean
-	$(MAKE) BUILD=debug
+	$(MAKE) BUILD=DEBUG SANITIZE=1 all
 
 # 用 clang -MJ 生成编译数据库；VS Code 的 C/C++ 扩展和 clangd 都会读取
 compdb:
@@ -360,7 +374,7 @@ ICONSET   := build/pacman-gui.iconset
 ICNS      := $(APP)/Contents/Resources/pacman-gui.icns
 PLIST_SRC := packaging/macos/Info.plist
 
-app: $(APP_BIN) $(ICNS) $(PLIST_SRC) $(LOCALE_MOS)
+app: $(APP_BIN) $(APP_ASSETS_STAMP) $(ICNS) $(PLIST_SRC) $(LOCALE_MOS)
 	@mkdir -p $(APP)/Contents/Resources
 	cp $(PLIST_SRC) $(APP)/Contents/Info.plist
 	@rm -rf $(APP)/Contents/Resources/assets

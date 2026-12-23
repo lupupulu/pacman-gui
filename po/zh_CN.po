@@ -323,6 +323,10 @@ msgstr "无法启动 %s：%s"
 msgid "%s exited with status %d"
 msgstr "%s 已退出，状态码为 %d"
 
+#, c-format
+msgid "Failed to open AUR review window: %s"
+msgstr "无法打开 AUR 审核窗口：%s"
+
 msgid "Review AUR build scripts"
 msgstr "审核 AUR 构建脚本"
 
