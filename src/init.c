@@ -32,6 +32,9 @@
 #include "sdlgui_i18n.h"
 #include "pacman.h"
 #include "init.h"
+#ifdef HAVE_LIBALPM
+#include "pacman_sources.h"
+#endif
 
 #define PAGE_MARGIN 16.0f
 #define PAGE_TITLE_HEIGHT 56.0f
@@ -1442,6 +1445,100 @@ fail:
     layout_delete(&page->rect.l);
     return NULL;
 }
+
+#ifdef HAVE_LIBALPM
+typedef struct {
+    layout_rect_t rect;
+    pacman_sources_t sources[2];
+    widget_slider_t *slider;
+    size_t tab;
+}sources_page_t;
+
+static void sources_sync_heights(sources_page_t *page){
+    for(int i=0;i<2;i++){
+        pacman_sources_t *sources=&page->sources[i];
+        if(sources->table){
+            sources->table->l.height=pacman_sources_table_height(sources);
+        }
+    }
+}
+
+static void sources_select(size_t now,size_t from,void *data){
+    sources_page_t *page=data;
+    layout_input_blur();
+    layout_t *previous=&page->sources[from].list->l;
+    layout_t *current=&page->sources[now].list->l;
+    previous->enable=previous->active=0;
+    current->enable=current->active=1;
+    page->tab=now;
+    page->slider->data=page->sources[now].list;
+}
+
+static void sources_save(int status,void *data){
+    sources_page_t *page=data;
+    if(status==BUTTON_STATUS_TRIGGER){
+        pacman_sources_save(&page->sources[page->tab]);
+    }
+}
+
+static int sources_event(void *p,layout_event_t ev,...){
+    sources_page_t *page=p;
+    if(ev==LAYOUT_EV_CLEAR){
+        pacman_sources_clear(&page->sources[0]);
+        pacman_sources_clear(&page->sources[1]);
+        return 0;
+    }
+    if(ev==LAYOUT_EV_UPDATE){
+        sources_sync_heights(page);
+        layout_update(p);
+        layout_list_t *list=page->sources[page->tab].list;
+        page_update_view(&page->rect,NULL,&list->l,page->slider);
+        page->slider->all_height=layout_list_get_content_height(list);
+        widget_slider_set(page->slider,layout_list_get_slide(list));
+        return 0;
+    }
+    if(ev==LAYOUT_EV_DRAW){
+        page_draw(&page->rect,PAGE_TITLE_HEIGHT);
+        return 0;
+    }
+    return LAYOUT_EVENT_UNHANDLED;
+}
+
+layout_t *init_ui_pacman_sources(void){
+    sources_page_t *page=layout_create(sizeof(*page),NULL,0,0,
+        sources_event,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
+    if(!page){
+        return NULL;
+    }
+    layout_t *parent=&page->rect.l;
+    for(int i=0;i<2;i++){
+        layout_list_t *list=package_list_create(parent);
+        if(!list||!pacman_sources_load(&page->sources[i],list,i)){
+            goto fail;
+        }
+        page_apply_header(list);
+        list->l.enable=list->l.active=i==0;
+    }
+    page->slider=widget_slider_create(
+        parent,ALIGN_POS_RIGHT,ALIGN_SIZE_FILL_HEIGHT,
+        ALIGN_POS_FREE,ALIGN_SIZE_FIXED,0,0,maintenance_slide,page->sources[0].list
+    );
+    widget_selector_t *tabs=widget_selector_create(
+        parent,ALIGN_POS(ALIGN_START,ALIGN_START,14,8),ALIGN_SIZE_FIXED,120,
+        sources_select,page,_("Repositories"),_("Mirrors"),NULL
+    );
+    if(!page->slider||!tabs||!widget_button_create(
+        parent,88,ALIGN_POS(ALIGN_END,ALIGN_START,-14,8),ALIGN_SIZE_FIXED,
+        _("Save"),sources_save,page
+    )){
+        goto fail;
+    }
+    return parent;
+fail:
+    layout_delete(parent);
+    return NULL;
+}
+#endif
 
 enum {
     PAGE_EXPLORE,

@@ -344,3 +344,65 @@ msgstr "显示更多 PKGBUILD 内容"
 
 msgid "Failed to create page"
 msgstr "无法创建页面"
+
+msgid "pacman settings"
+msgstr "pacman 设置"
+
+msgid "Repositories"
+msgstr "仓库"
+
+msgid "Mirrors"
+msgstr "镜像源"
+
+msgid "Save"
+msgstr "保存"
+
+msgid "Cannot read configuration"
+msgstr "无法读取配置文件"
+
+msgid "Address"
+msgstr "地址"
+
+msgid "Row +"
+msgstr "添加行"
+
+msgid "Row -"
+msgstr "删除行"
+
+msgid "Configuration unavailable or operation in progress"
+msgstr "配置不可用或有操作正在进行"
+
+msgid "Repository name and address cannot be empty"
+msgstr "仓库名称和地址不能为空"
+
+msgid "Invalid repository name"
+msgstr "仓库名称无效"
+
+msgid "Invalid repository address"
+msgstr "仓库地址无效"
+
+msgid "Repository names must be unique"
+msgstr "仓库名称不能重复"
+
+msgid "Mirror address cannot be empty"
+msgstr "镜像地址不能为空"
+
+msgid "Invalid mirror address"
+msgstr "镜像地址无效"
+
+msgid "Configuration changed on disk. Reopen before saving."
+msgstr "配置文件已被修改，请重新打开后再保存。"
+
+msgid "No changes"
+msgstr "没有需要保存的修改"
+
+msgid "Backup failed. Configuration unchanged."
+msgstr "备份失败，未修改配置文件。"
+
+#, c-format
+msgid "Could not save %s"
+msgstr "无法保存 %s"
+
+#, c-format
+msgid "Saved %s"
+msgstr "已保存 %s"

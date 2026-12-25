@@ -6,7 +6,7 @@
 ## 依赖
 
 - C99 编译器（gcc / clang）
-- SDLGUI（构建前通过 Git 同步 `52a0f15` 提交）
+- SDLGUI（构建前通过 Git 同步 `0c98c5d` 提交）
 - SDL3 + SDL3_ttf + SDL3_image 开发包
 - make
 - git（首次构建时克隆 CDS v0.5.1）
@@ -56,7 +56,7 @@ make OPT=-O3 LTO=1
 如果当前提交已经是 `v0.5.1`，`prepare-cds` 会跳过拉取。
 
 `make prepare-sdlgui` 可单独同步 SDLGUI。普通构建优先同步同级 `../sdlgui` 的
-`52a0f15` 提交，没有同级仓库时从 `https://github.com/lupupulu/sdlgui.git` 获取该提交；
+`0c98c5d` 提交，没有同级仓库时从 `https://github.com/lupupulu/sdlgui.git` 获取该提交；
 也可用 `SDLGUI_REPO` 指定其他 Git 地址或本地路径。请在独立仓库开发，
 `src/sdlgui/` 是构建副本。有未提交修改或无法获取提交时会停止构建。
 已有目标提交时允许离线构建。`build/sdlgui.mk` 记录本次使用的提交，
@@ -784,6 +784,27 @@ Linux 下运行 `make test-backends`，测试用临时目录和模拟命令验�
   完成，然后清空旧卡片、重新枚举并重建 UI。
 - 测试时可以设置 `PACMAN_GUI_DRY_RUN=1` 只记录命令不执行；
   `PACMAN_GUI_PACMAN=/path/to/fake-pacman` 可以替换 pacman 命令做解析测试。
+
+### pacman 设置页：仓库与镜像源
+
+`pacman_sources.c` 负责 pacman 详情页里的两个表格，解析和写回都使用
+CDS/confc 的 INI 接口：
+
+- “仓库”页用 `ini_load_from_memory()` 读取 `/etc/pacman.conf`，跳过
+  `[options]` 和根层，其余段按“仓库/地址”两列显示。地址优先取 `Server`，
+  没有时取 `Include`；添加行默认写 `Server`。写入时保留根层、`[options]`
+  和其他段内指令，并按表格顺序重排仓库，避免改变仓库优先级。
+- “镜像源”页读取 `/etc/pacman.d/mirrorlist`。这个文件允许重复的
+  `Server` 键，整份交给 INI 解析会被覆盖，所以逐行交给 confc 解析；注释和
+  空行保存在内存中。写回时构造一份只含重复 `Server` 键的 INI 文档，再用
+  `ini_write_to_memory()` 生成地址行。
+- 保存前先比较表格与当前文档，内容相同就提示“没有需要保存的修改”，
+  不触发重写。真正写入时通过 Python 脚本加锁并原子替换，需要权限时用
+  `pkexec`，旧文件备份到 `~/.config/pacman-gui/backup/pacman/`。
+- confc 的 INI 文档不保存注释，因此真正重写 `/etc/pacman.conf` 时只保留
+  配置指令，原注释会丢失；镜像源的注释则会保留在文件开头。
+- 两个表格都启用行工具栏和行编辑，`init.c` 在每次更新时按行数调整表格
+  高度，让外层列表继续负责滚动。
 
 ### AUR 支持
 

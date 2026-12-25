@@ -9,6 +9,7 @@ pacman-gui 是用 C99 和 SDL3 编写的图形化软件包管理器。它以 Arc
 1. **探索**　输入关键词搜索软件包。不同来源的结果分批显示，点击支持详情的卡片可以查看版本、许可证、依赖和上游链接。
 2. **已安装**　按名称搜索，用侧栏同时筛选软件来源和安装原因。显式安装的包和依赖包都可以查看。卡片只显示当前后端提供的操作。
 3. **软件包**　按包管理器显示“更新源”和“更新所有软件包”。操作在后台执行，结束后自动刷新列表。AUR 单独提供批量更新。
+   点击 pacman 卡片左侧打开设置详情页，使用返回按钮退出。“仓库”表格以“仓库/地址”两列列出 `/etc/pacman.conf` 中的仓库，可直接添加或删除行；“镜像源”表格以地址为行编辑 `/etc/pacman.d/mirrorlist`。两个表格都通过 CDS/confc 的 INI 接口解析和写回。点击“保存”只写入当前标签对应的文件，写入前会将旧文件备份到 `~/.config/pacman-gui/backup/pacman/`；保存会按 INI 规范形式重写文件，原文件中的注释不会保留。保存需要 Python 3，写入系统目录时通过 pkexec 请求授权。
 4. **界面**　支持简体中文翻译、系统亮暗配色和可收起的侧栏。窗口从宽屏切换到窄屏时自动收起一次，之后仍可手动展开。Android 上由 SDLGUI 处理点按、滚动和文本输入。
 
 安装、更新和重新安装中的包会临时固定在“已安装”页的搜索框下方。删除操作在原卡片显示进度，更新软件源和批量升级在对应管理器卡片显示进度。百分比表示后端当前阶段的进度。没有百分比或达到 100% 后仍在处理时，进度条显示滚动条纹。
@@ -44,7 +45,7 @@ make
 ./build/pacman-gui
 ```
 
-构建使用 [CDS v0.5.1](https://github.com/lupupulu/CDS/tree/v0.5.1) 和 [SDLGUI](https://github.com/lupupulu/sdlgui)。各平台固定使用支持多窗口和只读文本框的 SDLGUI 提交 `52a0f15`。首次构建优先在同级的 `../CDS` 和 `../sdlgui` 查找指定版本，找不到仓库时从 GitHub 克隆。也可以通过 `CDS_REPO` 和 `SDLGUI_REPO` 指定来源。依赖副本放在 `src/CDS/` 和 `src/sdlgui/`，指定版本已缓存时可离线构建。
+构建使用 [CDS v0.5.1](https://github.com/lupupulu/CDS/tree/v0.5.1) 和 [SDLGUI](https://github.com/lupupulu/sdlgui)。各平台固定使用支持多窗口、只读文本框和可编辑表格的 SDLGUI 提交 `0c98c5d`。首次构建优先在同级的 `../CDS` 和 `../sdlgui` 查找指定版本，找不到仓库时从 GitHub 克隆。也可以通过 `CDS_REPO` 和 `SDLGUI_REPO` 指定来源。依赖副本放在 `src/CDS/` 和 `src/sdlgui/`，指定版本已缓存时可离线构建。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -98,7 +99,7 @@ AUR 后端使用 C99 和 json-c，安装和更新需要 curl、Git、base-devel�
 
 ## 主题与翻译
 
-默认主题来自 SDLGUI 依赖的 [assets/default](https://github.com/lupupulu/sdlgui/tree/52a0f15/assets/default)，由同目录的 [theme.toml](https://github.com/lupupulu/sdlgui/tree/52a0f15/assets/theme.toml) 选择。Linux 下主题安装到 `PREFIX/share/sdlgui`；仅 DEBUG 优先查找可执行文件相对的 `assets`、`../assets` 和 `themes`。RELEASE 先查用户目录（`~/.local/share/sdlgui`、`~/.config/sdlgui`），再查系统目录（`/etc/sdlgui`、`PREFIX/share/sdlgui`、`/usr/share/sdlgui`）。设置 `SDLGUI_THEME_PATH` 可覆盖搜索路径。Linux 和 macOS 使用冒号分隔路径，Windows 使用分号。安装 gettext 后执行 `make locale` 可重新生成简体中文翻译。Linux 下先查找用户和系统翻译目录，只有 DEBUG 会继续查找相对可执行文件的 `locale`、`../locale` 和 `../Resources/locale`。
+默认主题来自 SDLGUI 依赖的 [assets/default](https://github.com/lupupulu/sdlgui/tree/0c98c5d/assets/default)，由同目录的 [theme.toml](https://github.com/lupupulu/sdlgui/tree/0c98c5d/assets/theme.toml) 选择。Linux 下主题安装到 `PREFIX/share/sdlgui`；仅 DEBUG 优先查找可执行文件相对的 `assets`、`../assets` 和 `themes`。RELEASE 先查用户目录（`~/.local/share/sdlgui`、`~/.config/sdlgui`），再查系统目录（`/etc/sdlgui`、`PREFIX/share/sdlgui`、`/usr/share/sdlgui`）。设置 `SDLGUI_THEME_PATH` 可覆盖搜索路径。Linux 和 macOS 使用冒号分隔路径，Windows 使用分号。安装 gettext 后执行 `make locale` 可重新生成简体中文翻译。Linux 下先查找用户和系统翻译目录，只有 DEBUG 会继续查找相对可执行文件的 `locale`、`../locale` 和 `../Resources/locale`。
 
 ## 许可证
 

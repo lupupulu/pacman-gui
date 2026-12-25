@@ -35,6 +35,7 @@
 #include "CDS/arena.h"
 #ifdef HAVE_LIBALPM
 #include "pacman_alpm.h"
+#include "pacman_sources.h"
 #endif
 #ifdef HAVE_HOMEBREW
 #include "pacman_homebrew.h"
@@ -1637,7 +1638,7 @@ static void package_open(int status,void *data){
     layout_package_t *card=data;
     package_t *pkg=card->package;
     card->rect.color=theme_get_color(status==BUTTON_STATUS_HOVER?"button.highlight":"color.1");
-    if(status!=BUTTON_STATUS_TRIGGER||!pkg||!pkg->from||!pkg->from->create_description){
+    if(status!=BUTTON_STATUS_TRIGGER){
         return;
     }
     /* 列表只临时挂接可见卡片，详情页由窗口的顶层布局持有。 */
@@ -1656,7 +1657,18 @@ static void package_open(int status,void *data){
         return;
     }
     layout_t *page=&tab->l.l;
-    layout_t *body=pkg->from->create_description(pkg);
+    layout_t *body=NULL;
+    const char *name=NULL;
+    if(pkg&&pkg->from&&pkg->from->create_description){
+        body=pkg->from->create_description(pkg);
+        name=pkg->name;
+    }
+#ifdef HAVE_LIBALPM
+    if(card->manager&&!strcmp(card->manager->name,"alpm")){
+        body=init_ui_pacman_sources();
+        name=_("pacman settings");
+    }
+#endif
     if(!body||!layout_attach(body,page)){
         if(body){
             layout_delete(body);
@@ -1673,7 +1685,7 @@ static void package_open(int status,void *data){
     layout_label_t *title=layout_label_create(
         page,1,36,ALIGN_POS(ALIGN_START,ALIGN_START,64,10),
         ALIGN_SIZE(ALIGN_OFFSET,ALIGN_FIXED,-80,0),ALIGN_POS_LEFT,
-        font,pkg->name,theme_get_text_color(TEXT_TITLE)
+        font,name,theme_get_text_color(TEXT_TITLE)
     );
     if(!title){
         goto fail;
@@ -1724,6 +1736,20 @@ static layout_package_t *package_card_create(const char *name){
     return card;
 }
 
+static void package_open_area(layout_package_t *card){
+    float reserve=card->primary||card->secondary?PACKAGE_PRIMARY_WIDTH+PACKAGE_MARGIN:0;
+    bbox_rrect_t *area=bbox_create_rrect(ALIGN_POS_CENTER,ALIGN_SIZE_FILL,1,1,0);
+    layout_button_t *open=layout_button_create(
+        card,1,1,ALIGN_POS_TOP_LEFT,ALIGN_SIZE_OFFSET(-reserve,0),
+        package_open,card,area,NULL
+    );
+    if(open){
+        open->need_bounce=2;
+    }else{
+        free(area);
+    }
+}
+
 layout_rect_t *layout_manager_create(pacman_t *backend,const char *name,
     button_callback_func sources,button_callback_func upgrade){
     if(!backend||(!backend->update&&!backend->update_all)){
@@ -1750,6 +1776,11 @@ layout_rect_t *layout_manager_create(pacman_t *backend,const char *name,
         layout_delete((layout_t *)card);
         return NULL;
     }
+#ifdef HAVE_LIBALPM
+    if(!strcmp(backend->name,"alpm")){
+        package_open_area(card);
+    }
+#endif
     package_update(card);
     return &card->rect;
 }
@@ -1915,17 +1946,7 @@ layout_rect_t *layout_package_create(package_t *package){
     }
 
     if(package!=&action_display&&package->from&&package->from->create_description){
-        float reserve=card->primary||card->secondary?PACKAGE_PRIMARY_WIDTH+PACKAGE_MARGIN:0;
-        bbox_rrect_t *area=bbox_create_rrect(ALIGN_POS_CENTER,ALIGN_SIZE_FILL,1,1,0);
-        layout_button_t *open=layout_button_create(
-            card,1,1,ALIGN_POS_TOP_LEFT,ALIGN_SIZE_OFFSET(-reserve,0),
-            package_open,card,area,NULL
-        );
-        if(open){
-            open->need_bounce=2;
-        }else{
-            free(area);
-        }
+        package_open_area(card);
     }
 
     /* 行高在创建时确定，窗口缩放时未进入视口的行也有准确的滚动长度。 */
