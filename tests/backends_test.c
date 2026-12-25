@@ -102,7 +102,15 @@ static void wait_progress(int value){
 
 static void check_progress(package_t *user,package_t *system){
     assert(init_ui("assets/icon.svg")&&init_ui_begin_refresh_packages());
-    widget_sidebar_t *sidebar=(widget_sidebar_t *)layout_root_get()->sons[0];
+    layout_t *root=layout_root_get();
+    widget_sidebar_t *sidebar=NULL;
+    for(size_t i=0;i<root->son_size;i++){
+        if(layout_is(root->sons[i],WIDGET_SIDEBAR)){
+            sidebar=(widget_sidebar_t *)root->sons[i];
+            break;
+        }
+    }
+    assert(sidebar!=NULL);
     widget_tabs_t *tabs=widget_sidebar_get_tabs(sidebar);
     assert(tabs->pages[1]->son_size==0&&tabs->pages[2]->son_size==0&&tabs->pages[3]->son_size==0);
     widget_tabs_select(tabs,1);

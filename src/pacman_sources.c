@@ -280,7 +280,7 @@ static widget_table_t *source_table_create(layout_list_t *list,size_t rows,size_
     float height=source_toolbar_height()+SOURCE_ROW_HEIGHT*(rows+1);
     widget_table_t *table=widget_table_create(
         NULL,400.0f,height,ALIGN_POS_TOP_LEFT,ALIGN_SIZE_FILL_WIDTH,
-        rows,columns,1,0,1,1,0,1,0,0,0
+        rows,columns,1,0,1,1,0,0,0
     );
     if(!table){
         return NULL;

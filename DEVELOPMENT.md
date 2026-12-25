@@ -6,7 +6,7 @@
 ## 依赖
 
 - C99 编译器（gcc / clang）
-- SDLGUI（构建前通过 Git 同步 `0c98c5d` 提交）
+- SDLGUI（构建前通过 Git 同步 `6277e1d` 提交）
 - SDL3 + SDL3_ttf + SDL3_image 开发包
 - make
 - git（首次构建时克隆 CDS v0.5.1）
@@ -56,7 +56,7 @@ make OPT=-O3 LTO=1
 如果当前提交已经是 `v0.5.1`，`prepare-cds` 会跳过拉取。
 
 `make prepare-sdlgui` 可单独同步 SDLGUI。普通构建优先同步同级 `../sdlgui` 的
-`0c98c5d` 提交，没有同级仓库时从 `https://github.com/lupupulu/sdlgui.git` 获取该提交；
+`6277e1d` 提交，没有同级仓库时从 `https://github.com/lupupulu/sdlgui.git` 获取该提交；
 也可用 `SDLGUI_REPO` 指定其他 Git 地址或本地路径。请在独立仓库开发，
 `src/sdlgui/` 是构建副本。有未提交修改或无法获取提交时会停止构建。
 已有目标提交时允许离线构建。`build/sdlgui.mk` 记录本次使用的提交，
