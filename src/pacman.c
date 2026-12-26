@@ -1604,7 +1604,7 @@ void package_detail_text(layout_label_t *label){
 
 static void package_back(int status,void *data){
     if(status==BUTTON_STATUS_TRIGGER){
-        widget_tab_disable(data);
+        layout_subwindow_disable(data);
     }
 }
 
@@ -1626,11 +1626,34 @@ static void package_open(int status,void *data){
     if(host->overlay){
         return;
     }
-    widget_tab_t *tab=widget_tab_create(host);
+    layout_subwindow_t *tab=layout_subwindow_create(
+        host,
+        LAYOUT_SUBWINDOW_ENTER_RIGHT,
+        LAYOUT_SUBWINDOW_DISMISS_NONE,
+        240,
+        host->width,
+        host->height,
+        ALIGN_POS_TOP_LEFT,
+        ALIGN_SIZE_FILL
+    );
     if(!tab){
         return;
     }
-    layout_t *page=&tab->l.l;
+    layout_t *page=layout_subwindow_get_content(tab);
+    if(!page){
+        goto fail;
+    }
+    layout_rect_t *background=layout_rect_create(
+        page,
+        host->width,
+        host->height,
+        ALIGN_POS_TOP_LEFT,
+        ALIGN_SIZE_FILL,
+        theme_get_color("color.1")
+    );
+    if(!background){
+        goto fail;
+    }
     layout_t *body=NULL;
     const char *name=NULL;
     if(pkg&&pkg->from&&pkg->from->create_description){
@@ -1665,12 +1688,12 @@ static void package_open(int status,void *data){
     title->fade_end=1;
     package_detail_text(title);
     tab->delete_on_close=1;
-    widget_tab_enable(tab);
+    layout_subwindow_enable(tab);
     return;
 
 fail:
-    layout_detach(page);
-    layout_delete(page);
+    layout_detach(&tab->l.l);
+    layout_delete(&tab->l.l);
 }
 
 static int package_event(void *p,layout_event_t ev,...){

@@ -6,7 +6,7 @@
 ## 依赖
 
 - C99 编译器（gcc / clang）
-- SDLGUI（构建前通过 Git 同步 `f460e1c` 提交）
+- SDLGUI（构建前通过 Git 同步 `ba3a138` 提交）
 - SDL3 + SDL3_ttf + SDL3_image 开发包
 - make
 - git（首次构建时克隆 CDS v0.5.1）
@@ -56,7 +56,7 @@ make OPT=-O3 LTO=1
 如果当前提交已经是 `v0.5.1`，`prepare-cds` 会跳过拉取。
 
 `make prepare-sdlgui` 可单独同步 SDLGUI。普通构建优先同步同级 `../sdlgui` 的
-`f460e1c` 提交，没有同级仓库时从 `https://github.com/lupupulu/sdlgui.git` 获取该提交；
+`ba3a138` 提交，没有同级仓库时从 `https://github.com/lupupulu/sdlgui.git` 获取该提交；
 也可用 `SDLGUI_REPO` 指定其他 Git 地址或本地路径。请在独立仓库开发，
 `src/sdlgui/` 是构建副本。有未提交修改或无法获取提交时会停止构建。
 已有目标提交时允许离线构建。`build/sdlgui.mk` 记录本次使用的提交，
@@ -133,7 +133,8 @@ src/pacman_alpm.c/.h      libalpm 已安装包后端
 src/pacman_homebrew.c/.h  Homebrew 后端（已安装枚举与可安装包搜索）
 src/sdlgui/src/
   sdlgui.c/.h       窗口、鼠标、绘制、事件循环与高 DPI 处理
-  layout.c/.h       布局树、draft、label、list、tab、bbox 与 layout button
+  layout.c/.h       布局树、draft、label、list、tab、子窗口、bbox 与 layout button
+  vwindow.c/.h      按宽窄模式创建内嵌子窗口或独立窗口
   input.c/.h        layout_input 与输入框控件 widget_input
   widget.c/.h       按钮、开关、选择器、侧栏、滑块与设置行控件
   theme.c/.h        主题、配色、字体缓存与 TOML 配置
@@ -788,6 +789,7 @@ Linux 下运行 `make test-backends`，测试用临时目录和模拟命令验�
 ### 后端设置
 
 侧栏“信息”显示应用信息。管理器卡片左侧通过后端注册的 `pacman_t.init_settings()` 打开设置页。回调返回未挂接的布局，由详情页接管。未注册回调时隐藏设置入口。可选的 `settings_title` 在打开时翻译，缺省使用后端名。
+详情页和设置页挂在根布局的 `layout_subwindow_t` 上，背景使用不透明配色，返回按钮或系统返回键关闭当前子窗口。
 `src/pacman_config.c` 在 `~/.config/pacman-gui/` 读写每个后端的 INI，保存时使用同目录的私有临时文件和原子重命名。
 
 - `aur.ini` 的 `[settings]` 支持 `ApiURL`、`GitURL` 和 `Timeout`。默认地址为 `https://aur.archlinux.org`，请求超时默认 12 秒。

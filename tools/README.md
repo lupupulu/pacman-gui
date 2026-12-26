@@ -17,11 +17,10 @@ sh tools/build_android.sh arm64-v8a
 SDL3_ttf、SDL3_image 的 Android 预编译包到 `build/android-deps/`。
 
 需要 `patch` 命令。Android 构建把 SDLGUI 的打包函数复制到 `build/android/` 后应用
-`patches/sdlgui-android-package.patch`，使 APK 能声明并打包启动图标，并让清单显示系统状态栏；同时把 SDLGUI 的
-事件与布局源码复制到对象目录后应用 `patches/sdlgui-android-touch.patch`，使首次点按和
-同帧短按生效，并在列表滑动时取消按钮按压。这些补丁不修改依赖仓库，也不参与桌面构建。
+`patches/sdlgui-android-package.patch`，使 APK 能声明并打包启动图标，并让清单显示系统状态栏。
+该补丁不修改依赖仓库，也不参与桌面构建。
 
-脚本会先同步 `src/sdlgui/` 的 `f460e1c` 依赖，再编译 `src/*.c`（不含 alpm/Homebrew 后端）、
+脚本会先同步 `src/sdlgui/` 的 `ba3a138` 依赖，再编译 `src/*.c`（不含 alpm/Homebrew 后端）、
 SDLGUI 源码、CDS、嵌入字体和图标，最后生成 `build/android/pacman-gui-<abi>.apk`。
 `build_android.sh` 会把 `assets/` 与 SDLGUI 的默认主题/字体合并到 `build/android/assets/`，
 再由 `gen_android_assets.py` 生成清单；`src/main.c` 启动时调用
