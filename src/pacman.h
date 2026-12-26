@@ -51,35 +51,20 @@ typedef struct {
     char *variant;    /* 注册表接管，Flatpak 为范围/仓库/架构/分支 */
 
     char *description;
-    draft_texture_t *icon; // 封面图，如果有的话
     char **licenses; // 以 NULL 结尾的许可证列表
-
     char *submitter;
-    char **maintainers;
-    char **contributors;
 
     char *version;
     char *new_version;        // 可更新的新版本，没有更新时为 NULL
-    unsigned long epoch;
-
-    double popularity;
-
-    char *detail;
 
     pkg_stat_t stat;
     pkg_reason_t reason;
-
-    double progress;
-    unsigned long size; // 占用大小，未知时填(unsigned long)-1
 
     unsigned version_in_arena:1; /* 初始版本随注册表回收 */
     unsigned owns_meta_data:1; /* 为 1 时注册表接管 meta_data */
     unsigned update_available:1; // 来自非 AUR 官方仓库且检测到新版本
     unsigned foreign:1; // 不在官方同步仓库（AUR/手动安装），不参与 pacman 操作
     unsigned need_warning:1; // 关键包：操作前需要二次确认
-
-    void *data; // 每个包管理器自有数据
-
 }package_t;
 
 struct pacman_t {
@@ -94,7 +79,9 @@ struct pacman_t {
     unsigned foreign_manageable:1;
 
     int (*init)(void);
-    int (*init_settings)(void *tab);
+    /* 返回尚未挂接的设置页，失败返回 NULL。未注册时不显示设置入口。 */
+    layout_t *(*init_settings)(void);
+    const char *settings_title; /* 借用翻译原文，打开页面时再翻译，缺省显示管理器名。 */
     int (*refresh)(void); // 用于更新进度等
     int (*update)(void); // 更新源（对应pacman -Sy）
     int (*update_all)(void); // 更新所有包（对应pacman -Syu）

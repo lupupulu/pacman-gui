@@ -32,6 +32,7 @@
 #include <limits.h>
 #include <ctype.h>
 #include "pacman_homebrew.h"
+#include "init.h"
 #include "pacman_config.h"
 
 static pacman_t homebrew_backend;
@@ -53,7 +54,7 @@ static int homebrew_append(const char *name,const char *version,const char *meta
     package_t pkg={
         .from=homebrew_self(),.reason=reason,.meta_data=(char *)meta,
         .name=(char *)name,.version=(char *)version,
-        .stat=PKG_STAT_INSTALLED,.size=(unsigned long)-1
+        .stat=PKG_STAT_INSTALLED
     };
     return version&&pkg_add_borrowed(&pkg);
 }
@@ -350,7 +351,7 @@ static int homebrew_search_flag(const char *flag,const char *meta,const char *ke
 
         package_t pkg={
             .from=homebrew_self(),.meta_data=(char *)meta,.name=name,
-            .version="unknown",.stat=PKG_STAT_NULL,.size=(unsigned long)-1
+            .version="unknown",.stat=PKG_STAT_NULL
         };
         pkg_available_add_borrowed(&pkg);
     }
@@ -605,6 +606,8 @@ static pacman_t homebrew_backend={
     .name="homebrew",
     .official=1,
     .init=homebrew_init,
+    .init_settings=init_ui_homebrew_settings,
+    .settings_title="Homebrew settings",
     .refresh=homebrew_refresh,
     .update=homebrew_update,
     .update_all=homebrew_update_all,

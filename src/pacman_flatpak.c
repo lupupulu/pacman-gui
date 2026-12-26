@@ -22,9 +22,9 @@
 #if defined(__linux__)&&!defined(__ANDROID__)
 #define _POSIX_C_SOURCE 200809L
 #include "pacman_linux.h"
+#include "init.h"
 #include "pacman_config.h"
 #include <SDL3_ttf/SDL_ttf.h>
-#include <SDL3_image/SDL_image.h>
 #include "../build/package_helper.h"
 #include "sdlgui_i18n.h"
 #include <stdio.h>
@@ -102,7 +102,7 @@ static void read_rows(char *data,const char *scope,flatpak_mode_t mode,const cha
         package_t pkg={
             .from=&flatpak,.name=(char *)name,.meta_data=id,.owns_meta_data=1,
             .variant=variant,.version=version&&*version?version:"-",
-            .description=line,.size=(unsigned long)-1,
+            .description=line,
             .stat=mode==LIST_INSTALLED?PKG_STAT_INSTALLED:PKG_STAT_NULL
         };
         if(mode==LIST_INSTALLED){
@@ -305,7 +305,7 @@ typedef struct {
     layout_t l;
     layout_tab_t *scroll;
     char *name,*id,*variant,*version,*description,*fields;
-    SDL_Texture *icon,*preview;
+    draft_texture_t *icon,*preview;
     float inset;
     SDL_Thread *thread;
     SDL_AtomicInt done,stop;
@@ -358,7 +358,7 @@ static void flathub_open(int status,void *data){
 
 typedef struct {
     layout_t l;
-    SDL_Texture *texture; /* 由详情页持有 */
+    draft_texture_t *texture; /* 由详情页持有 */
 }flatpak_picture_t;
 
 static int picture_event(void *p,layout_event_t ev,...){
@@ -368,18 +368,23 @@ static int picture_event(void *p,layout_event_t ev,...){
         return 0;
     }
     if(ev==LAYOUT_EV_DRAW){
-        SDL_FRect box={.x=pic->l.x,.y=pic->l.y,.w=pic->l.width,.h=pic->l.height};
-        SDL_RenderTexture(sdlgui_get_renderer(),pic->texture,NULL,&box);
+        draft_texture_t image=*pic->texture;
+        image.owns_texture=0;
+        image.x=pic->l.x;
+        image.y=pic->l.y;
+        image.width=pic->l.width;
+        image.height=pic->l.height;
+        draft_draw_texture(&image);
         return 0;
     }
     return LAYOUT_EVENT_UNHANDLED;
 }
 
-static float picture_add(flatpak_page_t *page,SDL_Texture *texture,float x,float y,float width){
+static float picture_add(flatpak_page_t *page,draft_texture_t *texture,float x,float y,float width){
     if(!texture||width<=0){
         return 0;
     }
-    float height=width*texture->h/texture->w;
+    float height=width*texture->height/texture->width;
     flatpak_picture_t *pic=layout_create(sizeof(*pic),&page->scroll->to_draw,width,height,
         picture_event,ALIGN_POS(ALIGN_START,ALIGN_START,x,y),ALIGN_SIZE_FIXED);
     if(!pic){
@@ -390,7 +395,7 @@ static float picture_add(flatpak_page_t *page,SDL_Texture *texture,float x,float
 }
 
 /* 图片附在文本末尾，解码就地完成。渲染器资源只在主线程创建和销毁。 */
-static SDL_Texture *picture_decode(char *hex){
+static draft_texture_t *picture_decode(char *hex){
     if(!hex){
         return NULL;
     }
@@ -406,18 +411,11 @@ static SDL_Texture *picture_decode(char *hex){
         }
         hex[i/2]=(char)(hi*16+lo);
     }
-    SDL_IOStream *stream=SDL_IOFromConstMem(hex,length/2);
-    if(!stream){
+    /* 远程图片只接受 PNG，避免通用解码器加载其他格式。 */
+    if(length<16||memcmp(hex,"\x89PNG\r\n\x1a\n",8)!=0){
         return NULL;
     }
-    SDL_Surface *image=IMG_LoadPNG_IO(stream);
-    SDL_CloseIO(stream);
-    if(!image){
-        return NULL;
-    }
-    SDL_Texture *texture=SDL_CreateTextureFromSurface(sdlgui_get_renderer(),image);
-    SDL_DestroySurface(image);
-    return texture;
+    return draft_texture_from_memory(ALIGN_POS_FREE,ALIGN_SIZE_FIXED,hex,length/2,0,0);
 }
 
 static void flatpak_media(flatpak_page_t *page){
@@ -545,8 +543,10 @@ static int flatpak_page_event(void *p,layout_event_t ev,...){
         free(page->id);
         free(page->version);
         free(page->description);
-        SDL_DestroyTexture(page->icon);
-        SDL_DestroyTexture(page->preview);
+        draft_texture_clear(page->icon);
+        free(page->icon);
+        draft_texture_clear(page->preview);
+        free(page->preview);
         free(page->fields);
         return 0;
     }
@@ -608,6 +608,8 @@ static layout_t *flatpak_details(package_t *pkg){
 
 static pacman_t flatpak={
     .create_description=flatpak_details,
+    .init_settings=init_ui_flatpak_settings,
+    .settings_title="Flatpak settings",
     .name="flatpak",.update=flatpak_sources,.update_all=flatpak_all,.official=1,.update_only=1,.list_installed=flatpak_list,
     .query_installed=flatpak_query,.search=flatpak_search,.check_updates=flatpak_updates,.install_package=flatpak_install,
     .update_package=flatpak_update,.uninstall_package=flatpak_remove

@@ -6,7 +6,7 @@
 ## 依赖
 
 - C99 编译器（gcc / clang）
-- SDLGUI（构建前通过 Git 同步 `d16d714` 提交）
+- SDLGUI（构建前通过 Git 同步 `f460e1c` 提交）
 - SDL3 + SDL3_ttf + SDL3_image 开发包
 - make
 - git（首次构建时克隆 CDS v0.5.1）
@@ -56,7 +56,7 @@ make OPT=-O3 LTO=1
 如果当前提交已经是 `v0.5.1`，`prepare-cds` 会跳过拉取。
 
 `make prepare-sdlgui` 可单独同步 SDLGUI。普通构建优先同步同级 `../sdlgui` 的
-`d16d714` 提交，没有同级仓库时从 `https://github.com/lupupulu/sdlgui.git` 获取该提交；
+`f460e1c` 提交，没有同级仓库时从 `https://github.com/lupupulu/sdlgui.git` 获取该提交；
 也可用 `SDLGUI_REPO` 指定其他 Git 地址或本地路径。请在独立仓库开发，
 `src/sdlgui/` 是构建副本。有未提交修改或无法获取提交时会停止构建。
 已有目标提交时允许离线构建。`build/sdlgui.mk` 记录本次使用的提交，
@@ -787,7 +787,7 @@ Linux 下运行 `make test-backends`，测试用临时目录和模拟命令验�
 
 ### 后端设置
 
-侧栏“信息”显示应用信息。管理器卡片左侧通过 `init_ui_manager_settings()` 打开设置页。
+侧栏“信息”显示应用信息。管理器卡片左侧通过后端注册的 `pacman_t.init_settings()` 打开设置页。回调返回未挂接的布局，由详情页接管。未注册回调时隐藏设置入口。可选的 `settings_title` 在打开时翻译，缺省使用后端名。
 `src/pacman_config.c` 在 `~/.config/pacman-gui/` 读写每个后端的 INI，保存时使用同目录的私有临时文件和原子重命名。
 
 - `aur.ini` 的 `[settings]` 支持 `ApiURL`、`GitURL` 和 `Timeout`。默认地址为 `https://aur.archlinux.org`，请求超时默认 12 秒。

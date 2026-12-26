@@ -20,7 +20,6 @@
  */
 
 #include <SDL3/SDL.h>
-#include <SDL3_image/SDL_image.h>
 #include <ctype.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -1274,7 +1273,7 @@ static void page_apply_header(layout_list_t *list){
 
 typedef struct {
     layout_rect_t rect;
-    SDL_Texture *icon;
+    draft_texture_t *icon;
 }information_page_t;
 
 static int information_page_event(void *p,layout_event_t ev,...){
@@ -1284,18 +1283,16 @@ static int information_page_event(void *p,layout_event_t ev,...){
     case LAYOUT_EV_DRAW:
         page_draw(&page->rect,PAGE_TITLE_HEIGHT);
         if(page->icon!=NULL){
-            SDL_FRect dst={
-                .x=l->x+(l->width-96.0f)/2.0f,
-                .y=l->y+(l->height+PAGE_TITLE_HEIGHT)/2.0f-128.0f,
-                .w=96.0f,.h=96.0f
-            };
-            SDL_RenderTexture(sdlgui_get_renderer(),page->icon,NULL,&dst);
+            page->icon->x=l->x+(l->width-page->icon->width)/2.0f;
+            page->icon->y=l->y+(l->height+PAGE_TITLE_HEIGHT)/2.0f-128.0f;
+            draft_draw_texture(page->icon);
         }
         return 0;
     case LAYOUT_EV_UPDATE: layout_update(p);return 0;
     case LAYOUT_EV_CLEAR:
         if(page->icon!=NULL){
-            SDL_DestroyTexture(page->icon);
+            draft_texture_clear(page->icon);
+            free(page->icon);
         }
         return 0;
     default: return LAYOUT_EVENT_UNHANDLED;
@@ -1305,7 +1302,7 @@ static int information_page_event(void *p,layout_event_t ev,...){
 static int information_page_create_content(information_page_t *page,const char *icon_path){
     layout_t *parent=&page->rect.l;
     /* 主题图标会按文字颜色着色，应用图标需要保留原色。 */
-    page->icon=icon_path?IMG_LoadTexture(sdlgui_get_renderer(),icon_path):NULL;
+    page->icon=draft_texture_from_file(ALIGN_POS_FREE,ALIGN_SIZE_FIXED,icon_path,96,96);
     if(page->icon==NULL){
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,_("Icon load failed: %s"),SDL_GetError());
     }
@@ -1402,35 +1399,25 @@ static void maintenance_slide(float offset,void *data){
     layout_list_set_slide((layout_list_t *)data,offset);
 }
 
-const char *init_ui_manager_title(const char *backend){
-#ifdef HAVE_LIBALPM
-    if(!strcmp(backend,"alpm")){
-        return _("pacman settings");
-    }
-    if(!strcmp(backend,"aur")){
-        return _("AUR settings");
-    }
-#endif
-    if(!strcmp(backend,"homebrew")){
-        return _("Homebrew settings");
-    }
-    if(!strcmp(backend,"flatpak")){
-        return _("Flatpak settings");
-    }
-    return NULL;
-}
-
 #if defined(__APPLE__)||(defined(__linux__)&&!defined(__ANDROID__))
 typedef struct {
+    const char *key;
+    const char *label;
+    const char *fallback; /* NULL 表示范围选择器。 */
+}manager_field_t;
+
+typedef struct {
     maintenance_page_t page;
-    const char *backend; /* 借用注册表中的后端名。 */
+    const char *backend;
     widget_table_t *env;
-    widget_input_t *inputs[3];
-    widget_selector_t *scope[2];
+    const manager_field_t *fields;
+    size_t count;
+    struct {
+        widget_input_t *input;
+        widget_selector_t *scope;
+    }controls[];
 }manager_settings_t;
 
-static const char *aur_keys[]={"ApiURL","GitURL","Timeout"};
-static const char *flatpak_keys[]={"FlathubURL","SearchScope","UpdateScope"};
 static const char *scope_names[]={"both","user","system"};
 
 static int manager_add(manager_settings_t *settings,void *item){
@@ -1485,20 +1472,16 @@ static int manager_environment(manager_settings_t *settings,ini_t *doc){
 }
 
 static int manager_fields(manager_settings_t *settings,ini_t *doc){
-    if(!strcmp(settings->backend,"homebrew")){
+    if(!settings->fields){
         return manager_environment(settings,doc);
     }
-    int aur=!strcmp(settings->backend,"aur");
-    const char *aur_labels[]={_("AUR API URL"),_("AUR Git URL"),_("Request timeout (seconds)")};
-    const char *flatpak_labels[]={_("Flathub repository URL"),_("Search scope"),_("Bulk update scope")};
-    const char *defaults[]={PACMAN_AUR_URL,PACMAN_AUR_URL,"12"};
-    for(size_t i=0;i<3;i++){
-        if(!manager_label(settings,aur?aur_labels[i]:flatpak_labels[i])){
+    for(size_t i=0;i<settings->count;i++){
+        const manager_field_t *spec=&settings->fields[i];
+        if(!manager_label(settings,_(spec->label))){
             return 0;
         }
-        if(aur||i==0){
-            const char *value=pacman_config_get(doc,aur?aur_keys[i]:flatpak_keys[i],
-                aur?defaults[i]:PACMAN_FLATHUB_URL);
+        if(spec->fallback){
+            const char *value=pacman_config_get(doc,spec->key,spec->fallback);
             widget_input_t *field=widget_input_create(
                 NULL,400,ALIGN_POS_TOP_LEFT,ALIGN_SIZE_FILL_WIDTH,NULL,NULL,NULL,NULL,NULL
             );
@@ -1506,7 +1489,7 @@ static int manager_fields(manager_settings_t *settings,ini_t *doc){
                 return 0;
             }
             widget_input_set_text(field,value);
-            settings->inputs[i]=field;
+            settings->controls[i].input=field;
         }else{
             widget_selector_t *scope=widget_selector_create(
                 NULL,ALIGN_POS_TOP_LEFT,ALIGN_SIZE_FIXED,92,NULL,NULL,
@@ -1515,13 +1498,13 @@ static int manager_fields(manager_settings_t *settings,ini_t *doc){
             if(!manager_add(settings,scope)){
                 return 0;
             }
-            const char *value=pacman_config_get(doc,flatpak_keys[i],"both");
+            const char *value=pacman_config_get(doc,spec->key,"both");
             for(size_t j=0;j<SDL_arraysize(scope_names);j++){
                 if(!strcmp(value,scope_names[j])){
                     widget_selector_set_index(scope,j);
                 }
             }
-            settings->scope[i-1]=scope;
+            settings->controls[i].scope=scope;
         }
     }
     return 1;
@@ -1537,8 +1520,7 @@ static void manager_save(int status,void *data){
     ini_section_t header={.name=table?"environment":"settings"};
     ini_section_t *section=ini_add_section(&doc,&header);
     int ok=section!=NULL;
-    int aur=!strcmp(settings->backend,"aur");
-    for(size_t i=0;ok&&i<(table?table->rows:3);i++){
+    for(size_t i=0;ok&&i<(table?table->rows:settings->count);i++){
         const char *key,*value;
         if(table){
             key=widget_table_get_cell(table,i,0);
@@ -1553,11 +1535,11 @@ static void manager_save(int status,void *data){
                 return;
             }
         }else{
-            key=aur?aur_keys[i]:flatpak_keys[i];
-            value=settings->inputs[i]?widget_input_get_text(settings->inputs[i]):
-                scope_names[settings->scope[i-1]->now_button];
+            key=settings->fields[i].key;
+            value=settings->controls[i].input?widget_input_get_text(settings->controls[i].input):
+                scope_names[settings->controls[i].scope->now_button];
             if(!pacman_config_valid(key,value)){
-                sdlgui_message_fmt(i==2?_("Enter a timeout between 1 and 999 seconds"):
+                sdlgui_message_fmt(!strcmp(key,"Timeout")?_("Enter a timeout between 1 and 999 seconds"):
                     _("Enter a valid HTTPS URL"));
                 ini_unload(&doc);
                 return;
@@ -1586,8 +1568,8 @@ static int manager_settings_event(void *p,layout_event_t ev,...){
         layout_t *list=&settings->page.list->l;
         list->x+=PAGE_MARGIN;
         list->width=SDL_max(0.0f,list->width-2*PAGE_MARGIN);
-        for(size_t i=0;i<SDL_arraysize(settings->scope);i++){
-            widget_selector_t *scope=settings->scope[i];
+        for(size_t i=0;i<settings->count;i++){
+            widget_selector_t *scope=settings->controls[i].scope;
             float width=SDL_min(92.0f,list->width/3);
             if(scope&&width>0&&scope->item_width!=width){
                 widget_selector_set_item_width(scope,width);
@@ -1597,14 +1579,17 @@ static int manager_settings_event(void *p,layout_event_t ev,...){
     return result;
 }
 
-static layout_t *manager_settings_create(const char *backend){
+static layout_t *manager_settings_create(const char *backend,const manager_field_t *fields,size_t count){
     manager_settings_t *settings=layout_create(
-        sizeof(*settings),NULL,0,0,manager_settings_event,ALIGN_POS_FREE,ALIGN_SIZE_FIXED
+        sizeof(*settings)+count*sizeof(*settings->controls),NULL,0,0,
+        manager_settings_event,ALIGN_POS_FREE,ALIGN_SIZE_FIXED
     );
     if(!settings){
         return NULL;
     }
     settings->backend=backend;
+    settings->fields=fields;
+    settings->count=count;
     maintenance_page_t *page=&settings->page;
     layout_t *parent=&page->rect.l;
     page->list=package_list_create(parent);
@@ -1638,23 +1623,31 @@ fail:
     layout_delete(parent);
     return NULL;
 }
+
+#ifdef HAVE_LIBALPM
+layout_t *init_ui_aur_settings(void){
+    static const manager_field_t fields[]={
+        {.key="ApiURL",.label="AUR API URL",.fallback=PACMAN_AUR_URL},
+        {.key="GitURL",.label="AUR Git URL",.fallback=PACMAN_AUR_URL},
+        {.key="Timeout",.label="Request timeout (seconds)",.fallback="12"}
+    };
+    return manager_settings_create("aur",fields,SDL_arraysize(fields));
+}
 #endif
 
-layout_t *init_ui_manager_settings(const char *backend){
-#ifdef HAVE_LIBALPM
-    if(!strcmp(backend,"alpm")){
-        return init_ui_pacman_sources();
-    }
-#endif
-#if defined(__APPLE__)||(defined(__linux__)&&!defined(__ANDROID__))
-    if(init_ui_manager_title(backend)){
-        return manager_settings_create(backend);
-    }
-#else
-    (void)backend;
-#endif
-    return NULL;
+layout_t *init_ui_homebrew_settings(void){
+    return manager_settings_create("homebrew",NULL,0);
 }
+
+layout_t *init_ui_flatpak_settings(void){
+    static const manager_field_t fields[]={
+        {.key="FlathubURL",.label="Flathub repository URL",.fallback=PACMAN_FLATHUB_URL},
+        {.key="SearchScope",.label="Search scope"},
+        {.key="UpdateScope",.label="Bulk update scope"}
+    };
+    return manager_settings_create("flatpak",fields,SDL_arraysize(fields));
+}
+#endif
 
 static layout_t *maintenance_create(void){
     maintenance_page_t *page=layout_create(sizeof(*page),NULL,0,0,
@@ -1670,7 +1663,7 @@ static layout_t *maintenance_create(void){
     int count=0;
     for(size_t i=0;i<pacman_backend_count();i++){
         pacman_t *backend=pacman_backend_at(i);
-        if(!backend->update&&!backend->update_all&&!init_ui_manager_title(backend->name)){
+        if(!backend->update&&!backend->update_all&&!backend->init_settings){
             continue;
         }
         layout_rect_t *card=layout_manager_create(backend,manager_name(backend),sources_click,upgrade_click);

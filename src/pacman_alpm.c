@@ -32,6 +32,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include "pacman_alpm.h"
+#include "init.h"
+#include "pacman_sources.h"
 #include "sdlgui_i18n.h"
 #include <alpm.h>
 #include "CDS/darray.h"
@@ -90,7 +92,6 @@ static int alpm_append(alpm_pkg_t *source,alpm_licenses_t *licenses){
     if(licenses->size&&da_add(sizeof(end),licenses,&end)){
         return 0;
     }
-    off_t size=alpm_pkg_get_isize(source);
     package_t pkg={
         .from=alpm_self(),.meta_data="local",
         .reason=alpm_pkg_get_reason(source)==ALPM_PKG_REASON_DEPEND?PKG_REASON_DEPENDENCY:PKG_REASON_EXPLICIT,
@@ -99,8 +100,7 @@ static int alpm_append(alpm_pkg_t *source,alpm_licenses_t *licenses){
         .description=(char *)alpm_pkg_get_desc(source),
         .licenses=licenses->size?licenses->arr:NULL,
         .submitter=(char *)alpm_pkg_get_packager(source),
-        .stat=PKG_STAT_INSTALLED,
-        .size=size>=0?(unsigned long)size:(unsigned long)-1
+        .stat=PKG_STAT_INSTALLED
     };
     return pkg.version&&pkg_add_borrowed(&pkg);
 }
@@ -315,8 +315,7 @@ static void alpm_aur_row(const char *name,const char *version,const char *descri
     }else if(!alpm_available_has_name(name)){
         package_t pkg={
             .from=alpm_self(),.name=(char *)name,.version=(char *)version,
-            .description=(char *)description,.meta_data="aur",.foreign=1,
-            .size=(unsigned long)-1
+            .description=(char *)description,.meta_data="aur",.foreign=1
         };
         pkg_available_add_borrowed(&pkg);
     }
@@ -395,7 +394,7 @@ static void alpm_search(const char *keyword){
 
         package_t pkg={
             .from=alpm_self(),.name=name,.version=version,
-            .stat=PKG_STAT_NULL,.size=(unsigned long)-1,
+            .stat=PKG_STAT_NULL,
             .description=alpm_search_description(cursor)
         };
         pkg_available_add_borrowed(&pkg);
@@ -522,7 +521,11 @@ static int aur_update_all(void){
 
 /* 已安装包和搜索仍由 alpm 统一提供，避免重复枚举。 */
 pacman_t *pacman_aur(void){
-    static pacman_t aur={.name="aur"};
+    static pacman_t aur={
+        .name="aur",
+        .init_settings=init_ui_aur_settings,
+        .settings_title="AUR settings"
+    };
     const char *tools[]={"curl","git","makepkg","pacman","pkexec"};
     aur.update_all=NULL;
     if(geteuid()!=0){
@@ -1174,6 +1177,8 @@ static layout_t *alpm_create_description(package_t *pkg){
 static pacman_t alpm_backend={
     .create_description=alpm_create_description,
     .name="alpm",
+    .init_settings=init_ui_pacman_sources,
+    .settings_title="pacman settings",
     .official=1,
     .init=alpm_init,
     .check_updates=alpm_check_updates,

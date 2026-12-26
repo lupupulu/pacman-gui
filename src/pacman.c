@@ -29,7 +29,6 @@
 #include <malloc.h>
 #endif
 #include "pacman.h"
-#include "init.h"
 #include "widget.h"
 #include "sdlgui_i18n.h"
 #include "CDS/darray.h"
@@ -877,11 +876,6 @@ int pacman_action_start(package_t *pkg,pacman_action_t action){
     action_job.pkg.new_version=NULL;
     action_job.pkg.description=NULL;
     action_job.pkg.submitter=NULL;
-    action_job.pkg.maintainers=NULL;
-    action_job.pkg.contributors=NULL;
-    action_job.pkg.detail=NULL;
-    action_job.pkg.data=NULL;
-    action_job.pkg.icon=NULL;
     /* 搜索结果可在操作中重建，卡片只使用已复制的标识和版本。 */
     action_display=action_job.pkg;
     action_job.backend=backend;
@@ -1241,7 +1235,7 @@ typedef struct {
     layout_label_t *name;
     layout_label_t *version;
     layout_label_t *source;
-    layout_label_t *people;
+    layout_label_t *submitter;
     layout_label_t *license;
 
     widget_button_t *primary;
@@ -1316,26 +1310,12 @@ int pacman_package_is_critical(const package_t *package){
     return 0;
 }
 
-static int package_has_people(const package_t *package){
-    if(package==NULL){
-        return 0;
-    }
-    if(package->submitter!=NULL&&package->submitter[0]!='\0'){
-        return 1;
-    }
-    if(package->maintainers!=NULL){
-        for(size_t i=0;package->maintainers[i]!=NULL;i++){
-            const char *item=package->maintainers[i];
-            if(item!=NULL&&item[0]!='\0'){
-                return 1;
-            }
-        }
-    }
-    return 0;
+static int package_has_submitter(const package_t *package){
+    return package&&package->submitter&&package->submitter[0]!='\0';
 }
 
 float layout_package_height(const package_t *package){
-    return PACKAGE_CARD_HEIGHT+(package_has_people(package)?22.0f:0.0f);
+    return PACKAGE_CARD_HEIGHT+(package_has_submitter(package)?22.0f:0.0f);
 }
 
 static void package_set_box(layout_t *l,float x,float y,float w,float h){
@@ -1356,21 +1336,15 @@ static void package_draw(void *p){
 
     layout_rect_draw(&card->rect);
 
-    SDL_Renderer *renderer=sdlgui_get_renderer();
-    if(renderer==NULL){
-        return;
-    }
-
-    unsigned color=theme_get_color("divider");
-    SDL_SetRenderDrawColor(renderer,
-        (Uint8)((color>>24)&0xFF),
-        (Uint8)((color>>16)&0xFF),
-        (Uint8)((color>>8)&0xFF),
-        (Uint8)(color&0xFF));
-    float y=card->rect.l.y+card->rect.l.height-1.0f;
-    SDL_RenderLine(renderer,
-        card->rect.l.x+PACKAGE_MARGIN,y,
-        card->rect.l.x+card->rect.l.width-PACKAGE_MARGIN,y);
+    draft_line_t line={
+        .align_pos=ALIGN_POS_FREE,
+        .align_size=ALIGN_SIZE_FIXED,
+        .x=card->rect.l.x+PACKAGE_MARGIN,
+        .y=card->rect.l.y+card->rect.l.height-1.0f,
+        .width=card->rect.l.width-2.0f*PACKAGE_MARGIN,
+        .color=theme_get_color("divider")
+    };
+    draft_draw_line(&line);
 }
 
 static const char *package_action_text(layout_package_t *card){
@@ -1493,8 +1467,8 @@ static void package_update(void *p){
     if(card->version){
         package_set_box(&card->version->l,left,details_y,info_width,20.0f);
     }
-    if(card->people!=NULL){
-        package_set_box(&card->people->l,left,details_y+22.0f,info_width,20.0f);
+    if(card->submitter!=NULL){
+        package_set_box(&card->submitter->l,left,details_y+22.0f,info_width,20.0f);
         if(card->license!=NULL){
             package_set_box(&card->license->l,left,details_y+44.0f,info_width,20.0f);
         }
@@ -1662,10 +1636,10 @@ static void package_open(int status,void *data){
     if(pkg&&pkg->from&&pkg->from->create_description){
         body=pkg->from->create_description(pkg);
         name=pkg->name;
-    }
-    if(card->manager){
-        name=init_ui_manager_title(card->manager->name);
-        body=init_ui_manager_settings(card->manager->name);
+    }else if(card->manager&&card->manager->init_settings){
+        pacman_t *manager=card->manager;
+        name=manager->settings_title?_(manager->settings_title):manager->name;
+        body=manager->init_settings();
     }
     if(!body||!layout_attach(body,page)){
         if(body){
@@ -1750,7 +1724,7 @@ static void package_open_area(layout_package_t *card){
 
 layout_rect_t *layout_manager_create(pacman_t *backend,const char *name,
     button_callback_func sources,button_callback_func upgrade){
-    if(!backend||(!backend->update&&!backend->update_all&&!init_ui_manager_title(backend->name))){
+    if(!backend||(!backend->update&&!backend->update_all&&!backend->init_settings)){
         return NULL;
     }
     layout_package_t *card=package_card_create(name);
@@ -1774,7 +1748,7 @@ layout_rect_t *layout_manager_create(pacman_t *backend,const char *name,
         layout_delete((layout_t *)card);
         return NULL;
     }
-    if(init_ui_manager_title(backend->name)){
+    if(backend->init_settings){
         package_open_area(card);
     }
     package_update(card);
@@ -1797,26 +1771,7 @@ layout_rect_t *layout_package_create(package_t *package){
         return NULL;
     }
     const char *version=package->version!=NULL?package->version:"-";
-    const char *submitter=package->submitter;
     char **licenses=package->licenses;
-    char maintainer[256];
-    maintainer[0]='\0';
-    size_t maintainer_used=0;
-    if(package->maintainers!=NULL){
-        for(size_t i=0;package->maintainers[i]!=NULL;i++){
-            const char *item=package->maintainers[i];
-            if(item==NULL||item[0]=='\0'){
-                continue;
-            }
-            int written=snprintf(maintainer+maintainer_used,
-                sizeof(maintainer)-maintainer_used,
-                "%s%s",maintainer_used>0?", ":"",item);
-            if(written<0||(size_t)written>=sizeof(maintainer)-maintainer_used){
-                break;
-            }
-            maintainer_used+=(size_t)written;
-        }
-    }
 
     char source_text[256];
     snprintf(source_text,sizeof(source_text),_("Source: %s"),
@@ -1837,24 +1792,12 @@ layout_rect_t *layout_package_create(package_t *package){
     }
     card->version=package_label((layout_t *)card,context,version_text,theme_get_text_color(TEXT_SUBTITLE));
 
-    int has_maintainer=maintainer[0]!='\0';
-    int has_submitter=submitter!=NULL&&submitter[0]!='\0';
-    if(has_maintainer||has_submitter){
-        char people_text[512];
-        people_text[0]='\0';
-        if(has_maintainer){
-            snprintf(people_text,sizeof(people_text),_("Maintainer: %s"),maintainer);
-        }
-        if(has_submitter){
-            char submitter_text[256];
-            snprintf(submitter_text,sizeof(submitter_text),_("Submitter: %s"),submitter);
-            size_t used=strlen(people_text);
-            snprintf(people_text+used,sizeof(people_text)-used,
-                     "%s%s",used>0?"    ":"",submitter_text);
-        }
-        card->people=package_label((layout_t *)card,context,people_text,
+    if(package_has_submitter(package)){
+        char submitter_text[256];
+        snprintf(submitter_text,sizeof(submitter_text),_("Submitter: %s"),package->submitter);
+        card->submitter=package_label((layout_t *)card,context,submitter_text,
             theme_get_text_color(TEXT_SUBTITLE));
-        if(card->people==NULL){
+        if(card->submitter==NULL){
             layout_delete((layout_t *)card);
             return NULL;
         }

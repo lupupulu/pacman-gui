@@ -54,7 +54,7 @@ static void registry_list(HKEY hive,REGSAM view,const char *scope){
             if(WideCharToMultiByte(CP_UTF8,0,key,-1,id,sizeof(id),NULL,NULL)){
                 package_t pkg={.from=&registry,.name=name,.version=version?version:strdup("-"),
                     .meta_data=strdup(id),.owns_meta_data=1,.variant=strdup(scope),
-                    .stat=PKG_STAT_INSTALLED,.size=(unsigned long)-1};
+                    .stat=PKG_STAT_INSTALLED};
                 pkg_add(&pkg);
             }else{
                 free(name);
@@ -79,7 +79,7 @@ static int windows_settings(package_t *pkg){
 
 static void windows_search(const char *keyword){
     package_t pkg={.from=&registry,.name=strdup(keyword),.version=strdup("Microsoft Store"),
-        .stat=PKG_STAT_NULL,.size=(unsigned long)-1};
+        .stat=PKG_STAT_NULL};
     pkg_available_add(&pkg);
 }
 
@@ -160,7 +160,7 @@ static void winget_rows(char *text,int installed){
         }
         package_t pkg={
             .from=&winget,.name=strdup(line),.version=strdup(version),.description=strdup(id),
-            .meta_data=strdup(id),.owns_meta_data=1,.size=(unsigned long)-1,
+            .meta_data=strdup(id),.owns_meta_data=1,
             .stat=installed?PKG_STAT_INSTALLED:PKG_STAT_NULL
         };
         if(installed){
@@ -242,7 +242,7 @@ static void msys_list(void){
         *version++=0;
         package_t pkg={
             .from=&msys2,.name=strdup(line),.version=strdup(version),
-            .stat=PKG_STAT_INSTALLED,.size=(unsigned long)-1
+            .stat=PKG_STAT_INSTALLED
         };
         pkg_add(&pkg);
     }

@@ -29,6 +29,7 @@ build/backends-test: build/obj/backends_test.o build/obj/init.o build/obj/pacman
 	$(CC) $^ -o $@ $(LDFLAGS) $(LDLIBS)
 
 ifeq ($(HAVE_LIBALPM),1)
+build/backends-test: build/obj/pacman_alpm.o build/obj/pacman_aur.o
 build/aur-test: tests/aur_test.c build/obj/pacman_aur.o build/obj/pacman_config.o $(TEST_SDLGUI_OBJS)
 	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS) -Wl,--wrap=SDL_CreateProcess,--wrap=SDL_RenderPresent,--wrap=geteuid $(LDLIBS)
 

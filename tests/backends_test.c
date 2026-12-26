@@ -4,6 +4,11 @@
 #include <string.h>
 #include "pacman.h"
 #include "pacman_homebrew.h"
+#include "pacman_linux.h"
+#ifdef HAVE_LIBALPM
+#include "pacman_alpm.h"
+#include "pacman_sources.h"
+#endif
 #include <stdlib.h>
 #include "init.h"
 
@@ -184,8 +189,40 @@ static void check_progress(package_t *user,package_t *system){
     assert(((layout_vlist_t *)installed_page->sons[0])->count==rows);
 }
 
-static void check_manager_settings(const char *backend){
-    layout_t *page=init_ui_manager_settings(backend);
+static layout_t *test_settings_create(void){
+    layout_t *page=layout_create(sizeof(*page),NULL,1,1,NULL,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
+    assert(page);
+    page->name="test-settings";
+    return page;
+}
+
+/* 只有设置回调的后端也应能从卡片打开页面，无需登记名称。 */
+static void check_settings_callback(void){
+    pacman_t backend={.name="test-manager"};
+    assert(!layout_manager_create(&backend,backend.name,NULL,NULL));
+    backend.init_settings=test_settings_create;
+    layout_rect_t *card=layout_manager_create(&backend,backend.name,NULL,NULL);
+    layout_t *root=layout_root_get_layout();
+    assert(card&&layout_attach(&card->l,root));
+    layout_button_t *open=NULL;
+    for(size_t i=0;i<card->l.son_size;i++){
+        if(layout_is(card->l.sons[i],LAYOUT_BUTTON)){
+            open=(layout_button_t *)card->l.sons[i];
+        }
+    }
+    assert(open&&open->callback);
+    open->callback(BUTTON_STATUS_TRIGGER,open->data);
+    layout_t *tab=root->overlay;
+    assert(tab&&layout_find(tab,"test-settings"));
+    layout_detach(tab);
+    layout_delete(tab);
+    layout_detach(&card->l);
+    layout_delete(&card->l);
+}
+
+static void check_manager_settings(pacman_t *backend){
+    assert(backend->init_settings&&backend->settings_title);
+    layout_t *page=backend->init_settings();
     assert(page&&layout_attach(page,layout_root_get_layout()));
     page->width=900;
     page->height=600;
@@ -201,7 +238,7 @@ static void check_manager_settings(const char *backend){
         }
     }
     assert(list&&save);
-    if(!strcmp(backend,"homebrew")){
+    if(!strcmp(backend->name,"homebrew")){
         widget_table_t *env=(widget_table_t *)list->sons.arr[0];
         assert(layout_is(env,WIDGET_TABLE)&&env->rows==6);
         assert(widget_table_set_cell(env,4,1,getenv("HOME")));
@@ -210,7 +247,7 @@ static void check_manager_settings(const char *backend){
         assert(widget_table_set_cell(env,6,0,"PACMAN_TEST_VALUE"));
         assert(widget_table_set_cell(env,6,1,"literal $(false) $HOME"));
         save->callback(BUTTON_STATUS_TRIGGER,save->data);
-        pacman_t *brew=pacman_homebrew();
+        pacman_t *brew=backend;
         assert(brew->init());
         brew->list_installed();
         assert(brew->update());
@@ -226,7 +263,7 @@ static void check_manager_settings(const char *backend){
         assert(!getenv("PACMAN_TEST_VALUE"));
     }else{
         assert(list->sons.size==6);
-        if(!strcmp(backend,"aur")){
+        if(!strcmp(backend->name,"aur")){
             widget_input_set_text((widget_input_t *)list->sons.arr[5],"37");
         }else{
             widget_selector_set_index((widget_selector_t *)list->sons.arr[3],1);
@@ -241,10 +278,12 @@ static void check_manager_settings(const char *backend){
 int main(void){
     sdlgui_init("test",900,680,NULL,NULL);
     if(getenv("PACMAN_TEST_MANAGERS")){
-        check_manager_settings("homebrew");
-        check_manager_settings("flatpak");
+        check_settings_callback();
+        check_manager_settings(pacman_homebrew());
+        check_manager_settings(pacman_flatpak());
 #ifdef HAVE_LIBALPM
-        check_manager_settings("aur");
+        assert(pacman_alpm()->init_settings==init_ui_pacman_sources);
+        check_manager_settings(pacman_aur());
 #endif
     }
     check_registry_memory();
