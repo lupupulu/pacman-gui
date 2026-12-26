@@ -25,11 +25,11 @@ build/obj/test_winget.o: src/pacman_windows.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DTEST_WINGET -D_POSIX_C_SOURCE=200809L -c $< -o $@
 
-build/backends-test: build/obj/backends_test.o build/obj/init.o build/obj/pacman_sources.o build/obj/test_winget.o build/obj/backend_pacman.o build/obj/pacman_linux.o build/obj/pacman_flatpak.o $(TEST_SDLGUI_OBJS)
+build/backends-test: build/obj/backends_test.o build/obj/init.o build/obj/pacman_sources.o build/obj/pacman_config.o build/obj/pacman_homebrew.o build/obj/test_winget.o build/obj/backend_pacman.o build/obj/pacman_linux.o build/obj/pacman_flatpak.o $(TEST_SDLGUI_OBJS)
 	$(CC) $^ -o $@ $(LDFLAGS) $(LDLIBS)
 
 ifeq ($(HAVE_LIBALPM),1)
-build/aur-test: tests/aur_test.c build/obj/pacman_aur.o $(TEST_SDLGUI_OBJS)
+build/aur-test: tests/aur_test.c build/obj/pacman_aur.o build/obj/pacman_config.o $(TEST_SDLGUI_OBJS)
 	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS) -Wl,--wrap=SDL_CreateProcess,--wrap=SDL_RenderPresent,--wrap=geteuid $(LDLIBS)
 
 build/sources-test: tests/sources_test.c src/pacman_sources.c src/pacman_sources.h $(TEST_SDLGUI_OBJS)

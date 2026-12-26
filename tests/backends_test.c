@@ -3,6 +3,8 @@
 #include <SDL3/SDL_timer.h>
 #include <string.h>
 #include "pacman.h"
+#include "pacman_homebrew.h"
+#include <stdlib.h>
 #include "init.h"
 
 void pacman_register_windows(void);
@@ -102,7 +104,7 @@ static void wait_progress(int value){
 
 static void check_progress(package_t *user,package_t *system){
     assert(init_ui("assets/icon.svg")&&init_ui_begin_refresh_packages());
-    layout_t *root=layout_root_get();
+    const layout_t *root=layout_root_get();
     widget_sidebar_t *sidebar=NULL;
     for(size_t i=0;i<root->son_size;i++){
         if(layout_is(root->sons[i],WIDGET_SIDEBAR)){
@@ -182,8 +184,69 @@ static void check_progress(package_t *user,package_t *system){
     assert(((layout_vlist_t *)installed_page->sons[0])->count==rows);
 }
 
+static void check_manager_settings(const char *backend){
+    layout_t *page=init_ui_manager_settings(backend);
+    assert(page&&layout_attach(page,layout_root_get_layout()));
+    page->width=900;
+    page->height=600;
+    sdlgui_render_frame();
+    layout_list_t *list=NULL;
+    widget_button_t *save=NULL;
+    for(size_t i=0;i<page->son_size;i++){
+        layout_t *child=page->sons[i];
+        if(layout_is(child,WIDGET_BUTTON)){
+            save=(widget_button_t *)child;
+        }else if(layout_is(child,LAYOUT_LIST)){
+            list=(layout_list_t *)child;
+        }
+    }
+    assert(list&&save);
+    if(!strcmp(backend,"homebrew")){
+        widget_table_t *env=(widget_table_t *)list->sons.arr[0];
+        assert(layout_is(env,WIDGET_TABLE)&&env->rows==6);
+        assert(widget_table_set_cell(env,4,1,getenv("HOME")));
+        assert(widget_table_set_cell(env,0,1,"https://test.invalid"));
+        assert(widget_table_insert_row(env,6));
+        assert(widget_table_set_cell(env,6,0,"PACMAN_TEST_VALUE"));
+        assert(widget_table_set_cell(env,6,1,"literal $(false) $HOME"));
+        save->callback(BUTTON_STATUS_TRIGGER,save->data);
+        pacman_t *brew=pacman_homebrew();
+        assert(brew->init());
+        brew->list_installed();
+        assert(brew->update());
+        assert(widget_table_set_cell(env,6,1,"second"));
+        save->callback(BUTTON_STATUS_TRIGGER,save->data);
+        assert(brew->update_all());
+        brew->search("demo");
+        assert(brew->check_updates());
+        package_t pkg={.from=brew,.name="demo",.meta_data="cask"};
+        assert(brew->install_package(&pkg));
+        assert(brew->update_package(&pkg));
+        assert(brew->uninstall_package(&pkg));
+        assert(!getenv("PACMAN_TEST_VALUE"));
+    }else{
+        assert(list->sons.size==6);
+        if(!strcmp(backend,"aur")){
+            widget_input_set_text((widget_input_t *)list->sons.arr[5],"37");
+        }else{
+            widget_selector_set_index((widget_selector_t *)list->sons.arr[3],1);
+            widget_selector_set_index((widget_selector_t *)list->sons.arr[5],2);
+        }
+        save->callback(BUTTON_STATUS_TRIGGER,save->data);
+    }
+    layout_detach(page);
+    layout_delete(page);
+}
+
 int main(void){
     sdlgui_init("test",900,680,NULL,NULL);
+    if(getenv("PACMAN_TEST_MANAGERS")){
+        check_manager_settings("homebrew");
+        check_manager_settings("flatpak");
+#ifdef HAVE_LIBALPM
+        check_manager_settings("aur");
+#endif
+    }
     check_registry_memory();
     assert(pacman_init_all()==3);
     pacman_list_installed_all();

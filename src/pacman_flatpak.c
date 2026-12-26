@@ -22,6 +22,7 @@
 #if defined(__linux__)&&!defined(__ANDROID__)
 #define _POSIX_C_SOURCE 200809L
 #include "pacman_linux.h"
+#include "pacman_config.h"
 #include <SDL3_ttf/SDL_ttf.h>
 #include <SDL3_image/SDL_image.h>
 #include "../build/package_helper.h"
@@ -123,9 +124,21 @@ static void flatpak_list(void){
     }
 }
 
+static const char *flatpak_scope_option(const char *key){
+    ini_t doc=pacman_config_load("flatpak");
+    const char *scope=pacman_config_get(&doc,key,"both");
+    const char *option=!strcmp(scope,"user")?scopes[0]:!strcmp(scope,"system")?scopes[1]:NULL;
+    ini_unload(&doc);
+    return option;
+}
+
 static int flatpak_remotes(const char *keyword){
+    const char *scope=keyword?flatpak_scope_option("SearchScope"):NULL;
     int ok=1;
     for(size_t i=0;i<2&&!pacman_search_is_cancelled();i++){
+        if(scope&&scope!=scopes[i]){
+            continue;
+        }
         const char *args[]={"flatpak","remotes",scopes[i],"--columns=name,options",NULL};
         char *remotes=flatpak_output(args);
         if(!remotes){
@@ -217,9 +230,11 @@ static int flatpak_ensure_remote(const char *scope){
     if(status!=0){
         return PACMAN_CANCELLED;
     }
+    ini_t doc=pacman_config_load("flatpak");
     const char *add[]={"flatpak","remote-add",scope,"--if-not-exists","flathub",
-        "https://flathub.org/repo/flathub.flatpakrepo",NULL};
+        pacman_config_get(&doc,"FlathubURL",PACMAN_FLATHUB_URL),NULL};
     SDL_Process *process=SDL_CreateProcess(add,false);
+    ini_unload(&doc);
     if(!process){
         return 0;
     }
@@ -230,12 +245,12 @@ static int flatpak_ensure_remote(const char *scope){
 }
 
 static int flatpak_sources(void){
-    const char *args[]={"flatpak","update","--appstream","--noninteractive",NULL};
+    const char *args[]={"flatpak","update","--appstream","--noninteractive",flatpak_scope_option("UpdateScope"),NULL};
     return pacman_action_execute(args);
 }
 
 static int flatpak_all(void){
-    const char *args[]={"flatpak","update","--noninteractive",NULL};
+    const char *args[]={"flatpak","update","--noninteractive",flatpak_scope_option("UpdateScope"),NULL};
     return pacman_action_execute(args);
 }
 

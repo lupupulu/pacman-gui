@@ -107,8 +107,8 @@ msgid "Installed"
 msgstr "已安装"
 
 #: src/init.c
-msgid "Settings"
-msgstr "设置"
+msgid "Information"
+msgstr "信息"
 
 #: src/init.c
 msgid "Appearance"
@@ -406,3 +406,74 @@ msgstr "无法保存 %s"
 #, c-format
 msgid "Saved %s"
 msgstr "已保存 %s"
+
+msgid "Directive"
+msgstr "配置项"
+
+msgid "Value"
+msgstr "值"
+
+msgid "No mirror files referenced by repositories"
+msgstr "仓库未引用镜像文件"
+
+msgid "Could not refresh mirror files"
+msgstr "无法刷新镜像文件"
+
+#, c-format
+msgid "Invalid entry in %s, row %zu"
+msgstr "%s 第 %zu 行的配置无效"
+
+msgid "AUR settings"
+msgstr "AUR 设置"
+
+msgid "Homebrew settings"
+msgstr "Homebrew 设置"
+
+msgid "Flatpak settings"
+msgstr "Flatpak 设置"
+
+msgid "Environment variable"
+msgstr "环境变量"
+
+msgid "AUR API URL"
+msgstr "AUR 查询地址"
+
+msgid "AUR Git URL"
+msgstr "AUR Git 地址"
+
+msgid "Request timeout (seconds)"
+msgstr "请求超时（秒）"
+
+msgid "Flathub repository URL"
+msgstr "Flathub 仓库配置地址"
+
+msgid "Search scope"
+msgstr "搜索范围"
+
+msgid "Bulk update scope"
+msgstr "批量更新范围"
+
+msgid "User"
+msgstr "当前用户"
+
+msgid "System"
+msgstr "系统"
+
+msgid "Both"
+msgstr "全部"
+
+#, c-format
+msgid "Invalid or duplicate environment variable in row %zu"
+msgstr "第 %zu 行环境变量无效或重复"
+
+msgid "Enter a timeout between 1 and 999 seconds"
+msgstr "请输入 1 到 999 秒之间的超时时间"
+
+msgid "Enter a valid HTTPS URL"
+msgstr "请输入有效的 HTTPS 地址"
+
+msgid "Settings saved"
+msgstr "设置已保存"
+
+msgid "Could not save settings"
+msgstr "无法保存设置"

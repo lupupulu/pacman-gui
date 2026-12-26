@@ -19,7 +19,12 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#define _POSIX_C_SOURCE 200809L
 #include <SDL3/SDL.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,7 +32,7 @@
 #include <limits.h>
 #include <ctype.h>
 #include "pacman_homebrew.h"
-#include "CDS/confc.h"
+#include "pacman_config.h"
 
 static pacman_t homebrew_backend;
 static pacman_t *homebrew_self(void);
@@ -53,13 +58,34 @@ static int homebrew_append(const char *name,const char *version,const char *meta
     return version&&pkg_add_borrowed(&pkg);
 }
 
-static const char *homebrew_binary(void){
-    const char *prefix=getenv("HOMEBREW_PREFIX");
-    static char path[PATH_MAX];
+static SDL_Environment *homebrew_environment(void){
+    SDL_Environment *env=SDL_CreateEnvironment(true);
+    if(!env){
+        return NULL;
+    }
+    ini_t doc=pacman_config_load("homebrew");
+    ini_section_t *section=ini_lookup_section(&doc,"environment");
+    /* 尚未保存配置时沿用禁止自动更新的默认值。保存后允许清空或删除该项。 */
+    if(!section){
+        SDL_SetEnvironmentVariable(env,"HOMEBREW_NO_AUTO_UPDATE","1",false);
+    }
+    for(size_t i=0;section&&i<section->pair_size;i++){
+        ini_pair_t *pair=&section->pairs[i];
+        if(*pair->value&&pacman_config_env_name(pair->key)&&
+            !SDL_SetEnvironmentVariable(env,pair->key,pair->value,true)){
+            SDL_DestroyEnvironment(env);
+            env=NULL;
+            break;
+        }
+    }
+    ini_unload(&doc);
+    return env;
+}
 
-    if(prefix!=NULL&&prefix[0]!='\0'){
-        snprintf(path,sizeof(path),"%s/bin/brew",prefix);
-        if(access(path,X_OK)==0){
+static const char *homebrew_binary(SDL_Environment *env,char *path){
+    const char *prefix=SDL_GetEnvironmentVariable(env,"HOMEBREW_PREFIX");
+    if(prefix&&prefix[0]=='/'){
+        if(snprintf(path,PATH_MAX,"%s/bin/brew",prefix)<PATH_MAX&&access(path,X_OK)==0){
             return path;
         }
     }
@@ -75,13 +101,13 @@ static const char *homebrew_binary(void){
         }
     }
 
-    const char *search=getenv("PATH");
+    const char *search=SDL_GetEnvironmentVariable(env,"PATH");
     if(search!=NULL){
         while(*search!='\0'){
             const char *end=strchr(search,':');
             size_t length=end!=NULL?(size_t)(end-search):strlen(search);
-            if(length>0&&length+6<sizeof(path)){
-                snprintf(path,sizeof(path),"%.*s/brew",(int)length,search);
+            if(length>0&&length+6<PATH_MAX){
+                snprintf(path,PATH_MAX,"%.*s/brew",(int)length,search);
                 if(access(path,X_OK)==0){
                     return path;
                 }
@@ -97,7 +123,58 @@ static const char *homebrew_binary(void){
 }
 
 int pacman_homebrew_available(void){
-    return homebrew_binary()!=NULL;
+    SDL_Environment *env=homebrew_environment();
+    char path[PATH_MAX];
+    int available=env&&homebrew_binary(env,path);
+    SDL_DestroyEnvironment(env);
+    return available;
+}
+
+/* 搜索和安装可能并发。每次启动都用独立环境和参数数组，避免污染其他后端。 */
+static FILE *homebrew_open(pid_t *pid,const char *verb,const char *flag,const char *name){
+    SDL_Environment *env=homebrew_environment();
+    if(!env){
+        return NULL;
+    }
+    char path[PATH_MAX];
+    const char *binary=homebrew_binary(env,path);
+    char **vars=SDL_GetEnvironmentVariables(env);
+    char *args[]={(char *)binary,(char *)verb,(char *)flag,(char *)name,NULL};
+    int fds[2];
+    FILE *stream=NULL;
+    if(binary&&vars&&pipe(fds)==0){
+        posix_spawn_file_actions_t actions;
+        if(posix_spawn_file_actions_init(&actions)==0){
+            if(fcntl(fds[0],F_SETFD,FD_CLOEXEC)==0&&fcntl(fds[1],F_SETFD,FD_CLOEXEC)==0&&
+                posix_spawn_file_actions_adddup2(&actions,fds[1],STDOUT_FILENO)==0){
+                stream=fdopen(fds[0],"r");
+                if(stream&&posix_spawn(pid,binary,&actions,NULL,args,vars)!=0){
+                    fclose(stream);
+                    stream=NULL;
+                    fds[0]=-1;
+                }
+            }
+            posix_spawn_file_actions_destroy(&actions);
+        }
+        close(fds[1]);
+        if(!stream&&fds[0]>=0){
+            close(fds[0]);
+        }
+    }
+    SDL_free(vars);
+    SDL_DestroyEnvironment(env);
+    return stream;
+}
+
+static int homebrew_close(FILE *stream,pid_t pid){
+    int status=0;
+    fclose(stream);
+    while(waitpid(pid,&status,0)<0){
+        if(errno!=EINTR){
+            return -1;
+        }
+    }
+    return WIFEXITED(status)?WEXITSTATUS(status):-1;
 }
 
 /* formula 和 cask 的安装收据分别在版本目录和 .metadata 目录下。 */
@@ -125,31 +202,20 @@ static pkg_reason_t homebrew_reason(const char *root,const char *name,const char
 /* 读取 `brew list --versions --formula/--cask` 的文本输出。
  * 每行格式：name version [version ...]，取最后一个版本。 */
 static int homebrew_list(const char *flag,const char *meta){
-    const char *binary=homebrew_binary();
-    if(binary==NULL){
-        return 0;
-    }
-
-    char command[PATH_MAX+64];
+    pid_t pid;
     int cask=strcmp(meta,"cask")==0;
-    const char *args[]={binary,cask?"--caskroom":"--cellar",NULL};
-    char *root=NULL;
-    SDL_Process *process=SDL_CreateProcess(args,true);
-    if(process!=NULL){
-        int status=0;
-        root=SDL_ReadProcess(process,NULL,&status);
-        SDL_DestroyProcess(process);
-        if(root!=NULL){
-            root[status==0?strcspn(root,"\r\n"):0]='\0';
+    FILE *directory=homebrew_open(&pid,cask?"--caskroom":"--cellar",NULL,NULL);
+    char buffer[PATH_MAX];
+    const char *root=NULL;
+    if(directory){
+        int read_ok=fgets(buffer,sizeof(buffer),directory)!=NULL;
+        if(homebrew_close(directory,pid)==0&&read_ok){
+            buffer[strcspn(buffer,"\r\n")]='\0';
+            root=buffer;
         }
     }
-    snprintf(command,sizeof(command),"\"%s\" list --versions %s",binary,flag);
-
-    FILE *pipe=popen(command,"r");
-    if(pipe==NULL){
-        SDL_free(root);
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "homebrew: failed to run %s",command);
+    FILE *pipe=homebrew_open(&pid,"list","--versions",flag);
+    if(!pipe){
         return 0;
     }
 
@@ -208,11 +274,10 @@ static int homebrew_list(const char *flag,const char *meta){
         }
     }
 
-    int status=pclose(pipe);
+    int status=homebrew_close(pipe,pid);
     if(status!=0){
         ok=0;
     }
-    SDL_free(root);
     return ok;
 }
 
@@ -228,8 +293,7 @@ static void homebrew_list_installed(void){
     homebrew_list("--cask","cask");
 }
 
-/* 只保留能被 shell 安全引用的搜索字符：brew search 的关键词只会是包名，
- * 过滤掉空格、引号、分号等，避免用户输入被拼进命令。 */
+/* 保留 Homebrew 软件包名称允许的搜索字符。 */
 static void homebrew_keyword_filter(const char *keyword,char *out,size_t size){
     if(out==NULL||size==0){
         return;
@@ -254,19 +318,9 @@ static void homebrew_keyword_filter(const char *keyword,char *out,size_t size){
 /* 读取 `brew search <flag> <keyword>`：每行一个包名，跳过 "==> Formulae"
  * 这类表头和空行。结果通过 pkg_available_add() 进入 packages 栏目。 */
 static int homebrew_search_flag(const char *flag,const char *meta,const char *keyword){
-    const char *binary=homebrew_binary();
-    if(binary==NULL){
-        return 0;
-    }
-
-    char command[PATH_MAX+128];
-    snprintf(command,sizeof(command),
-        "HOMEBREW_NO_AUTO_UPDATE=1 \"%s\" search %s \"%s\"",binary,flag,keyword);
-
-    FILE *pipe=popen(command,"r");
-    if(pipe==NULL){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "homebrew: failed to run %s",command);
+    pid_t pid;
+    FILE *pipe=homebrew_open(&pid,"search",flag,keyword);
+    if(!pipe){
         return 0;
     }
 
@@ -301,7 +355,7 @@ static int homebrew_search_flag(const char *flag,const char *meta,const char *ke
         pkg_available_add_borrowed(&pkg);
     }
 
-    int status=pclose(pipe);
+    int status=homebrew_close(pipe,pid);
     return status==0?1:0;
 }
 
@@ -312,7 +366,7 @@ static void homebrew_search(const char *keyword){
 
     char filtered[128];
     homebrew_keyword_filter(keyword,filtered,sizeof(filtered));
-    if(filtered[0]=='\0'){
+    if(filtered[0]=='\0'||filtered[0]=='-'){
         return;
     }
 
@@ -328,9 +382,9 @@ static void homebrew_search(const char *keyword){
     pacman_search_commit();
 }
 
-/* 包名只允许 brew 能识别的字符；所有拼进 shell 的名字都先过一遍。 */
+/* 避免把包名解释成 brew 的命令行选项。 */
 static int homebrew_name_valid(const char *name){
-    if(name==NULL||name[0]=='\0'){
+    if(name==NULL||name[0]=='\0'||name[0]=='-'){
         return 0;
     }
     for(size_t i=0;name[i]!='\0';i++){
@@ -345,12 +399,12 @@ static int homebrew_name_valid(const char *name){
 }
 
 /* 运行一条 brew 命令并保留最后几行输出：失败时把尾部日志打出来。 */
-static int homebrew_run(const char *command){
+static int homebrew_run(const char *verb,const char *flag,const char *name){
     pacman_action_output(NULL,0);
-    FILE *pipe=popen(command,"r");
-    if(pipe==NULL){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "homebrew: failed to run %s",command);
+    pid_t pid;
+    FILE *pipe=homebrew_open(&pid,verb,flag,name);
+    if(!pipe){
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,"homebrew: failed to run %s",verb);
         return 0;
     }
 
@@ -388,29 +442,16 @@ static int homebrew_run(const char *command){
         }
     }
 
-    int status=pclose(pipe);
+    int status=homebrew_close(pipe,pid);
     if(status!=0){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "homebrew: command failed (%d): %s",status,command);
+                     "homebrew: command failed (%d): %s",status,verb);
         for(size_t i=0;i<tail_count;i++){
             size_t index=(tail_next+TAIL_LINES-tail_count+i)%TAIL_LINES;
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,"  %s",tail[index]);
         }
         return 0;
     }
-    return 1;
-}
-
-/* 组装 `brew <verb> --formula/--cask <name>`；cask 由 meta_data 决定。 */
-static int homebrew_build_action(const char *verb,const char *name,const char *meta,
-    char *command,size_t size){
-    const char *binary=homebrew_binary();
-    if(binary==NULL||!homebrew_name_valid(name)){
-        return 0;
-    }
-    const char *flag=(meta!=NULL&&strcmp(meta,"cask")==0)?"--cask":"--formula";
-    snprintf(command,size,"HOMEBREW_NO_AUTO_UPDATE=1 \"%s\" %s %s \"%s\"",
-        binary,verb,flag,name);
     return 1;
 }
 
@@ -429,15 +470,9 @@ static int homebrew_check_updates(void){
         }
     }
 
-    const char *binary=homebrew_binary();
-    char command[PATH_MAX+64];
-    snprintf(command,sizeof(command),
-        "HOMEBREW_NO_AUTO_UPDATE=1 \"%s\" outdated --verbose",binary);
-
-    FILE *pipe=popen(command,"r");
-    if(pipe==NULL){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "homebrew: failed to run %s",command);
+    pid_t pid;
+    FILE *pipe=homebrew_open(&pid,"outdated","--verbose",NULL);
+    if(!pipe){
         return 0;
     }
 
@@ -496,7 +531,7 @@ static int homebrew_check_updates(void){
         found++;
     }
 
-    int status=pclose(pipe);
+    int status=homebrew_close(pipe,pid);
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                 "homebrew: %d update(s) available",found);
     return status==0?1:0;
@@ -525,57 +560,32 @@ static int homebrew_query_installed(package_t *pkg){
     return 1;
 }
 
+static int homebrew_action(package_t *pkg,const char *verb){
+    if(!pkg||!homebrew_name_valid(pkg->name)){
+        return 0;
+    }
+    const char *flag=pkg->meta_data&&!strcmp(pkg->meta_data,"cask")?"--cask":"--formula";
+    return homebrew_run(verb,flag,pkg->name);
+}
+
 static int homebrew_install_package(package_t *pkg){
-    if(pkg==NULL){
-        return 0;
-    }
-    char command[PATH_MAX+256];
-    if(!homebrew_build_action("install",pkg->name,pkg->meta_data,command,sizeof(command))){
-        return 0;
-    }
-    return homebrew_run(command);
+    return homebrew_action(pkg,"install");
 }
 
 static int homebrew_update_package(package_t *pkg){
-    if(pkg==NULL){
-        return 0;
-    }
-    char command[PATH_MAX+256];
-    if(!homebrew_build_action("upgrade",pkg->name,pkg->meta_data,command,sizeof(command))){
-        return 0;
-    }
-    return homebrew_run(command);
+    return homebrew_action(pkg,"upgrade");
 }
 
 static int homebrew_uninstall_package(package_t *pkg){
-    if(pkg==NULL){
-        return 0;
-    }
-    char command[PATH_MAX+256];
-    if(!homebrew_build_action("uninstall",pkg->name,pkg->meta_data,command,sizeof(command))){
-        return 0;
-    }
-    return homebrew_run(command);
+    return homebrew_action(pkg,"uninstall");
 }
 
 static int homebrew_update(void){
-    if(!pacman_homebrew_available()){
-        return 0;
-    }
-    const char *binary=homebrew_binary();
-    char command[PATH_MAX+64];
-    snprintf(command,sizeof(command),"HOMEBREW_NO_AUTO_UPDATE=1 \"%s\" update",binary);
-    return homebrew_run(command);
+    return homebrew_run("update",NULL,NULL);
 }
 
 static int homebrew_update_all(void){
-    if(!homebrew_update()){
-        return 0;
-    }
-    const char *binary=homebrew_binary();
-    char command[PATH_MAX+64];
-    snprintf(command,sizeof(command),"HOMEBREW_NO_AUTO_UPDATE=1 \"%s\" upgrade",binary);
-    return homebrew_run(command);
+    return homebrew_update()&&homebrew_run("upgrade",NULL,NULL);
 }
 
 static int homebrew_refresh(void){

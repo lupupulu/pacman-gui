@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: LGPL-3.0-or-later */
 #define _GNU_SOURCE
 #include "pacman_aur.h"
+#include "pacman_config.h"
 #include "pacman.h"
 #include "sdlgui.h"
 #include "widget.h"
@@ -19,7 +20,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#define AUR "https://aur.archlinux.org"
 #define PACMAN "/usr/bin/pacman"
 #define POLKIT "/usr/bin/pkexec"
 #define BATCH 50
@@ -28,14 +28,32 @@ static int aur_name(const char *name){
     return alpm_name_valid(name)&&*name!='.';
 }
 
-static char *aur_fetch(char *url,SDL_AtomicInt *stop){
-    char *args[]={"/usr/bin/curl","-q","-fs","--max-time","12","--max-filesize","1048575",
-        "-A","pacman-gui/0.1","--",url,NULL};
-    char *text=NULL;
-    if(alpm_run_cancelable(args,&text,stop)!=0){
-        free(text);
-        return NULL;
+static char *aur_git_url(const char *base){
+    ini_t doc=pacman_config_load("aur");
+    const char *host=pacman_config_get(&doc,"GitURL",PACMAN_AUR_URL);
+    char *url=NULL;
+    if(asprintf(&url,"%s%s%s.git",host,host[strlen(host)-1]=='/'?"":"/",base)<0){
+        url=NULL;
     }
+    ini_unload(&doc);
+    return url;
+}
+
+static char *aur_fetch(const char *path,SDL_AtomicInt *stop){
+    ini_t doc=pacman_config_load("aur");
+    const char *host=pacman_config_get(&doc,"ApiURL",PACMAN_AUR_URL);
+    const char *timeout=pacman_config_get(&doc,"Timeout","12");
+    char *url=NULL,*text=NULL;
+    if(asprintf(&url,"%s%s",host,host[strlen(host)-1]=='/'?path+1:path)>=0){
+        char *args[]={"/usr/bin/curl","-q","-fs","--max-time",(char *)timeout,"--max-filesize","1048575",
+            "-A","pacman-gui/0.1","--",url,NULL};
+        if(alpm_run_cancelable(args,&text,stop)!=0){
+            free(text);
+            text=NULL;
+        }
+        free(url);
+    }
+    ini_unload(&doc);
     return text;
 }
 
@@ -57,11 +75,11 @@ static json_object *aur_rpc(const char *keyword,char **names,size_t count,SDL_At
         return NULL;
     }
     if(keyword){
-        fputs(AUR "/rpc/v5/search/",out);
+        fputs("/rpc/v5/search/",out);
         aur_encode(out,keyword);
         fputs("?by=name-desc",out);
     }else{
-        fputs(AUR "/rpc/v5/info?",out);
+        fputs("/rpc/v5/info?",out);
         for(size_t i=0;i<count;i++){
             fputs(i?"&arg%5B%5D=":"arg%5B%5D=",out);
             aur_encode(out,names[i]);
@@ -136,7 +154,7 @@ static void aur_credits(FILE *out,const char *base,SDL_AtomicInt *stop){
     if(!query){
         return;
     }
-    fputs(AUR "/cgit/aur.git/plain/PKGBUILD?h=",query);
+    fputs("/cgit/aur.git/plain/PKGBUILD?h=",query);
     aur_encode(query,base);
     fclose(query);
     char *text=aur_fetch(url,stop);
@@ -193,7 +211,11 @@ static char *aur_remote_details(char *name,SDL_AtomicInt *stop){
                 fprintf(out,"%s: %s\n",label,json_object_get_string(value));
             }
         }
-        fprintf(out,"Git: " AUR "/%s.git\n",base);
+        char *git=aur_git_url(base);
+        if(git){
+            fprintf(out,"Git: %s\n",git);
+            free(git);
+        }
         aur_credits(out,base,stop);
         fclose(out);
     }
@@ -822,7 +844,7 @@ static int aur_build(const char *base,json_object *targets){
     int lock=-1,result=0,cleanup=0;
     if(asprintf(&root,"%s/.cache/pacman-gui",home)<0||!SDL_CreateDirectory(root)||
         asprintf(&dir,"%s/%s",root,first)<0||asprintf(&tmp,"%s/.clone-XXXXXX",root)<0||
-        asprintf(&url,AUR "/%s.git",base)<0||asprintf(&record,"%s/.git/pacman-gui.json",dir)<0||
+        !(url=aur_git_url(base))||asprintf(&record,"%s/.git/pacman-gui.json",dir)<0||
         asprintf(&dest,"PKGDEST=%s",dir)<0){
         goto done;
     }

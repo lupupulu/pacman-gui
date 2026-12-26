@@ -27,6 +27,11 @@ int alpm_run_cancelable(char *const args[],char **output,SDL_AtomicInt *stop){
     if(getenv("OFFLINE")){
         abort();
     }
+    if(getenv("TEST_AUR_CONFIG")&&!strcmp(args[0],"/usr/bin/curl")&&
+        (strcmp(args[4],"37")||strncmp(args[10],"https://api.invalid/",strlen("https://api.invalid/"))||
+        strstr(args[10],"invalid//"))){
+        abort();
+    }
     if(!strcmp(args[0],"/usr/bin/pacman")){
         *output=strdup("demo 1\nextra 1\n");
     }else if(strstr(args[10],"/cgit/")){

@@ -29,13 +29,13 @@
 #include <malloc.h>
 #endif
 #include "pacman.h"
+#include "init.h"
 #include "widget.h"
 #include "sdlgui_i18n.h"
 #include "CDS/darray.h"
 #include "CDS/arena.h"
 #ifdef HAVE_LIBALPM
 #include "pacman_alpm.h"
-#include "pacman_sources.h"
 #endif
 #ifdef HAVE_HOMEBREW
 #include "pacman_homebrew.h"
@@ -1663,12 +1663,10 @@ static void package_open(int status,void *data){
         body=pkg->from->create_description(pkg);
         name=pkg->name;
     }
-#ifdef HAVE_LIBALPM
-    if(card->manager&&!strcmp(card->manager->name,"alpm")){
-        body=init_ui_pacman_sources();
-        name=_("pacman settings");
+    if(card->manager){
+        name=init_ui_manager_title(card->manager->name);
+        body=init_ui_manager_settings(card->manager->name);
     }
-#endif
     if(!body||!layout_attach(body,page)){
         if(body){
             layout_delete(body);
@@ -1752,7 +1750,7 @@ static void package_open_area(layout_package_t *card){
 
 layout_rect_t *layout_manager_create(pacman_t *backend,const char *name,
     button_callback_func sources,button_callback_func upgrade){
-    if(!backend||(!backend->update&&!backend->update_all)){
+    if(!backend||(!backend->update&&!backend->update_all&&!init_ui_manager_title(backend->name))){
         return NULL;
     }
     layout_package_t *card=package_card_create(name);
@@ -1776,11 +1774,9 @@ layout_rect_t *layout_manager_create(pacman_t *backend,const char *name,
         layout_delete((layout_t *)card);
         return NULL;
     }
-#ifdef HAVE_LIBALPM
-    if(!strcmp(backend->name,"alpm")){
+    if(init_ui_manager_title(backend->name)){
         package_open_area(card);
     }
-#endif
     package_update(card);
     return &card->rect;
 }

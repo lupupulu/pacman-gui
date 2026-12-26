@@ -3,6 +3,9 @@
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <errno.h>
+#include <glob.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -196,35 +199,95 @@ static int source_is_repo_section(const ini_section_t *section){
     return section&&section->name&&*section->name&&strcmp(section->name,"options")!=0;
 }
 
-static const char *source_address(ini_section_t *section,const char **key){
-    if(!section){
-        if(key){
-            *key=NULL;
-        }
-        return NULL;
+static int source_ini_append_pair(ini_section_t *section,const char *key,const char *value){
+    size_t key_length=strlen(key);
+    size_t value_length=strlen(value);
+    char *key_copy=malloc(key_length+1);
+    char *value_copy=malloc(value_length+1);
+    if(!key_copy||!value_copy){
+        free(key_copy);
+        free(value_copy);
+        return 0;
     }
-    const char *value=ini_lookup_from_section(section,"Server");
-    if(value){
-        if(key){
-            *key="Server";
-        }
-        return value;
+    memcpy(key_copy,key,key_length+1);
+    memcpy(value_copy,value,value_length+1);
+    ini_pair_t *pairs=realloc(section->pairs,(section->pair_size+1)*sizeof(*pairs));
+    if(!pairs){
+        free(key_copy);
+        free(value_copy);
+        return 0;
     }
-    value=ini_lookup_from_section(section,"Include");
-    if(value){
-        if(key){
-            *key="Include";
-        }
-        return value;
-    }
-    if(key){
-        *key=NULL;
-    }
-    return NULL;
+    section->pairs=pairs;
+    section->pairs[section->pair_size].key=key_copy;
+    section->pairs[section->pair_size].value=value_copy;
+    section->pair_size++;
+    return 1;
 }
 
-static int source_looks_like_url(const char *value){
-    return strstr(value,"://")!=NULL;
+/* confc 整份读取会合并同名键。按行解析并顺序追加，保留多个 Include 和 Server。 */
+static int source_parse(pacman_sources_t *sources){
+    ini_section_t *section=NULL;
+    size_t length=0,capacity=0;
+    for(const char *p=sources->original;*p;){
+        const char *end=p+strcspn(p,"\r\n");
+        const char *next=end;
+        if(*next=='\r'){
+            next++;
+        }
+        if(*next=='\n'){
+            next++;
+        }
+        char *line=SDL_strndup(p,end-p);
+        if(!line){
+            return 0;
+        }
+        char *body=line+strspn(line," \t");
+        char *equals=strchr(body,'=');
+        if(equals){
+            for(char *q=body;q<equals;q++){
+                if(*q=='\t'){
+                    *q=' ';
+                }
+            }
+        }
+        ini_t part=ini_load_from_memory(body);
+        SDL_free(line);
+        int ok=1;
+        if(part.section_size){
+            ini_section_t *src=&part.sections[0];
+            if(!section||*src->name){
+                ini_section_t header={.name=src->name};
+                section=ini_add_section(&sources->doc,&header);
+                ok=section!=NULL;
+            }
+            for(size_t i=0;ok&&i<src->pair_size;i++){
+                ok=source_ini_append_pair(section,src->pairs[i].key,src->pairs[i].value);
+            }
+        }else if(sources->mirrors){
+            ok=source_append(&sources->notes,&length,&capacity,p,next-p);
+        }
+        ini_unload(&part);
+        if(!ok){
+            return 0;
+        }
+        p=next;
+    }
+    char **order=NULL;
+    size_t count=0;
+    int ok=source_header_order(sources->original,&order,&count)&&
+        source_order_sections(&sources->doc,order,count);
+    source_free_list(order,count);
+    return ok;
+}
+
+static ini_pair_t *source_address(ini_section_t *section){
+    for(size_t i=0;i<section->pair_size;i++){
+        ini_pair_t *pair=&section->pairs[i];
+        if(!strcmp(pair->key,"Include")||!strcmp(pair->key,"Server")){
+            return pair;
+        }
+    }
+    return NULL;
 }
 
 static int source_looks_like_path(const char *value){
@@ -242,7 +305,6 @@ static ini_section_t **source_repo_list(ini_t *doc,size_t *count){
     }
     ini_section_t **list=SDL_calloc(n?n:1,sizeof(*list));
     if(!list){
-        *count=0;
         return NULL;
     }
     size_t index=0;
@@ -255,6 +317,22 @@ static ini_section_t **source_repo_list(ini_t *doc,size_t *count){
     return list;
 }
 
+/* 名称匹配优先，重命名时按原行号保留该仓库的附加指令。 */
+static ini_section_t *source_take_repo(ini_section_t **sections,size_t count,size_t row,const char *name){
+    for(size_t i=0;i<count;i++){
+        if(sections[i]&&!strcmp(sections[i]->name,name)){
+            row=i;
+            break;
+        }
+    }
+    if(row>=count){
+        return NULL;
+    }
+    ini_section_t *section=sections[row];
+    sections[row]=NULL;
+    return section;
+}
+
 static ini_section_t *source_copy_section(ini_t *out,const ini_section_t *src,const char *name){
     ini_section_t section={.name=(char *)(name?name:""),.pair_size=0,.pairs=NULL};
     ini_section_t *dst=ini_add_section(out,&section);
@@ -263,8 +341,9 @@ static ini_section_t *source_copy_section(ini_t *out,const ini_section_t *src,co
     }
     if(src){
         for(size_t i=0;i<src->pair_size;i++){
-            ini_pair_t pair={.key=src->pairs[i].key,.value=src->pairs[i].value};
-            ini_add_pair(dst,&pair);
+            if(!source_ini_append_pair(dst,src->pairs[i].key,src->pairs[i].value)){
+                return NULL;
+            }
         }
     }
     return dst;
@@ -275,18 +354,18 @@ static float source_toolbar_height(void){
     return height>0.0f?height:32.0f;
 }
 
-static widget_table_t *source_table_create(layout_list_t *list,size_t rows,size_t columns,
-    const char *first,const char *second){
+static widget_table_t *source_table_create(layout_list_t *list,size_t rows,int mirrors){
     float height=source_toolbar_height()+SOURCE_ROW_HEIGHT*(rows+1);
     widget_table_t *table=widget_table_create(
         NULL,400.0f,height,ALIGN_POS_TOP_LEFT,ALIGN_SIZE_FILL_WIDTH,
-        rows,columns,1,0,1,1,0,0,0
+        rows,2,1,0,1,1,0,0,0
     );
     if(!table){
         return NULL;
     }
-    if(!widget_table_set_horizontal_header(table,0,first)||
-        (columns>1&&!widget_table_set_horizontal_header(table,1,second))){
+    if(!widget_table_set_horizontal_header(table,0,mirrors?_("Directive"):_("Repositories"))||
+        !widget_table_set_horizontal_header(table,1,mirrors?_("Value"):_("Address"))||
+        !widget_table_set_column_weight(table,1,mirrors?4.0f:3.0f)){
         layout_delete(&table->l);
         return NULL;
     }
@@ -359,13 +438,13 @@ static int source_repo_same(pacman_sources_t *sources,char **names,
     char **addresses,size_t rows){
     size_t count=0;
     ini_section_t **repos=source_repo_list(&sources->doc,&count);
-    if(count&&!repos){
+    if(!repos){
         return 0;
     }
     int same=count==rows;
     for(size_t i=0;same&&i<rows;i++){
-        const char *value=source_address(repos[i],NULL);
-        if(strcmp(repos[i]->name,names[i])||!value||strcmp(value,addresses[i])){
+        ini_pair_t *pair=source_address(repos[i]);
+        if(strcmp(repos[i]->name,names[i])||!pair||strcmp(pair->value,addresses[i])){
             same=0;
         }
     }
@@ -376,7 +455,6 @@ static int source_repo_same(pacman_sources_t *sources,char **names,
 static char *source_repo_build(pacman_sources_t *sources,char **names,
     char **addresses,size_t rows,ini_t *out){
     ini_section_t **source_sections=NULL;
-    unsigned char *used=NULL;
     char **order=NULL;
     size_t source_count=0;
     memset(out,0,sizeof(*out));
@@ -389,56 +467,30 @@ static char *source_repo_build(pacman_sources_t *sources,char **names,
         }
     }
     source_sections=source_repo_list(&sources->doc,&source_count);
-    if(source_count&&!source_sections){
-        goto fail;
-    }
-    used=calloc(source_count?source_count:1,1);
     order=SDL_calloc(rows+1,sizeof(*order));
-    if(!used||!order){
+    if(!source_sections||!order){
         goto fail;
     }
     for(size_t i=0;i<rows;i++){
-        size_t match=(size_t)-1;
-        for(size_t j=0;j<source_count;j++){
-            if(!used[j]&&!strcmp(source_sections[j]->name,names[i])){
-                match=j;
-                break;
-            }
+        ini_section_t *src=source_take_repo(source_sections,source_count,i,names[i]);
+        ini_section_t *section=source_copy_section(out,NULL,names[i]);
+        if(!section){
+            goto fail;
         }
-        if(match==(size_t)-1&&i<source_count&&!used[i]){
-            match=i;
-        }
-        ini_section_t *section=NULL;
-        if(match!=(size_t)-1){
-            ini_section_t *source=source_sections[match];
-            used[match]=1;
-            section=source_copy_section(out,source,names[i]);
-            if(!section){
+        ini_pair_t *address=src?source_address(src):NULL;
+        const char *key=source_looks_like_path(addresses[i])?"Include":"Server";
+        for(size_t j=0;src&&j<src->pair_size;j++){
+            ini_pair_t *pair=&src->pairs[j];
+            if(pair==address&&strcmp(pair->value,addresses[i])){
+                if(!source_ini_append_pair(section,key,addresses[i])){
+                    goto fail;
+                }
+            }else if(!source_ini_append_pair(section,pair->key,pair->value)){
                 goto fail;
             }
-            const char *key=NULL;
-            const char *value=source_address(source,&key);
-            if(!value||strcmp(value,addresses[i])){
-                const char *write_key=key?key:
-                    (source_looks_like_path(addresses[i])?"Include":"Server");
-                if(key&&!strcmp(key,"Include")&&source_looks_like_url(addresses[i])){
-                    write_key="Server";
-                }else if(key&&!strcmp(key,"Server")&&source_looks_like_path(addresses[i])){
-                    write_key="Include";
-                }
-                if(key&&strcmp(write_key,key)){
-                    ini_del_pair_from_section(section,key);
-                }
-                ini_pair_t pair={.key=(char *)write_key,.value=addresses[i]};
-                ini_add_pair(section,&pair);
-            }
-        }else{
-            section=source_copy_section(out,NULL,names[i]);
-            if(!section){
-                goto fail;
-            }
-            ini_pair_t pair={.key="Server",.value=addresses[i]};
-            ini_add_pair(section,&pair);
+        }
+        if(!address&&!source_ini_append_pair(section,key,addresses[i])){
+            goto fail;
         }
     }
     order[0]="options";
@@ -458,210 +510,23 @@ static char *source_repo_build(pacman_sources_t *sources,char **names,
         goto fail;
     }
     SDL_free(source_sections);
-    free(used);
     SDL_free(order);
     return next;
 fail:
     SDL_free(source_sections);
-    free(used);
     SDL_free(order);
     ini_unload(out);
     memset(out,0,sizeof(*out));
     return NULL;
 }
 
-static int source_ini_append_pair(ini_section_t *section,const char *key,const char *value){
-    size_t key_length=strlen(key);
-    size_t value_length=strlen(value);
-    char *key_copy=malloc(key_length+1);
-    char *value_copy=malloc(value_length+1);
-    if(!key_copy||!value_copy){
-        free(key_copy);
-        free(value_copy);
-        return 0;
-    }
-    memcpy(key_copy,key,key_length+1);
-    memcpy(value_copy,value,value_length+1);
-    ini_pair_t *pairs=realloc(section->pairs,(section->pair_size+1)*sizeof(*pairs));
-    if(!pairs){
-        free(key_copy);
-        free(value_copy);
-        return 0;
-    }
-    section->pairs=pairs;
-    section->pairs[section->pair_size].key=key_copy;
-    section->pairs[section->pair_size].value=value_copy;
-    section->pair_size++;
-    return 1;
-}
-
-/* mirrorlist 只有 Server 行，不能整份交给 INI 解析（重复键会被覆盖）。
- * 这里逐行交给 confc 取值，注释和空行原样保留到 notes。 */
-static int source_mirror_extract(const char *text,char ***values,size_t *count,char **notes){
-    char **list=NULL;
-    size_t n=0,capacity=0;
-    *values=NULL;
-    *count=0;
-    if(notes){
-        *notes=NULL;
-    }
-    char *note_text=NULL;
-    size_t note_length=0,note_capacity=0;
-    const char *p=text?text:"";
-    while(*p){
-        const char *line=p;
-        const char *end=p+strcspn(p,"\r\n");
-        const char *next=end;
-        if(*next=='\r'){
-            next++;
-        }
-        if(*next=='\n'){
-            next++;
-        }
-        char saved=*end;
-        *(char *)end='\0';
-        ini_t line_doc=ini_load_from_memory(line);
-        const char *value=ini_lookup(&line_doc,"","Server");
-        int is_server=value!=NULL&&*value!='\0';
-        char *copy=NULL;
-        if(is_server){
-            copy=source_trim_dup(value);
-            if(!copy){
-                ini_unload(&line_doc);
-                *(char *)end=saved;
-                goto fail;
-            }
-        }
-        ini_unload(&line_doc);
-        *(char *)end=saved;
-        if(is_server){
-            if(n==capacity){
-                size_t grown_capacity=capacity?capacity*2:8;
-                char **grown=SDL_realloc(list,grown_capacity*sizeof(*grown));
-                if(!grown){
-                    SDL_free(copy);
-                    goto fail;
-                }
-                list=grown;
-                capacity=grown_capacity;
-            }
-            list[n++]=copy;
-        }else if(notes){
-            if(!source_append(&note_text,&note_length,&note_capacity,line,(size_t)(next-line))){
-                goto fail;
-            }
-        }
-        p=next;
-    }
-    *values=list;
-    *count=n;
-    if(notes){
-        *notes=note_text;
-    }
-    return 1;
-fail:
-    source_free_list(list,n);
-    SDL_free(note_text);
-    return 0;
-}
-
-static int source_read_mirror_rows(pacman_sources_t *sources,char ***values,size_t *count){
-    *values=NULL;
-    *count=0;
-    if(!sources->table){
-        return 0;
-    }
-    size_t rows=sources->table->rows;
-    char **addresses=SDL_calloc(rows?rows:1,sizeof(*addresses));
-    if(!addresses){
-        return 0;
-    }
-    for(size_t i=0;i<rows;i++){
-        const char *cell=widget_table_get_cell(sources->table,i,0);
-        addresses[i]=source_trim_dup(cell);
-        if(!addresses[i]){
-            goto fail;
-        }
-        if(!*addresses[i]){
-            sdlgui_message_fmt(_("Mirror address cannot be empty"));
-            goto fail;
-        }
-        if(strpbrk(addresses[i],"\r\n")){
-            sdlgui_message_fmt(_("Invalid mirror address"));
-            goto fail;
-        }
-    }
-    *values=addresses;
-    *count=rows;
-    return 1;
-fail:
-    source_free_list(addresses,rows);
-    return 0;
-}
-
-static int source_mirror_same(const char *old,char **values,size_t count){
-    char **loaded=NULL;
-    size_t loaded_count=0;
-    if(!source_mirror_extract(old,&loaded,&loaded_count,NULL)){
-        return 0;
-    }
-    int same=loaded_count==count;
-    for(size_t i=0;same&&i<count;i++){
-        if(strcmp(loaded[i],values[i])){
-            same=0;
-        }
-    }
-    source_free_list(loaded,loaded_count);
-    return same;
-}
-
-static char *source_mirror_build(pacman_sources_t *sources,char **values,size_t count){
-    ini_t doc={0};
-    ini_section_t root={.name=""};
-    ini_section_t *section=ini_add_section(&doc,&root);
-    if(!section){
-        ini_unload(&doc);
-        return NULL;
-    }
-    for(size_t i=0;i<count;i++){
-        if(!source_ini_append_pair(section,"Server",values[i])){
-            ini_unload(&doc);
-            return NULL;
-        }
-    }
-    char *servers=ini_write_to_memory(&doc);
-    ini_unload(&doc);
-    if(!servers){
-        return NULL;
-    }
-    size_t notes_length=sources->notes?strlen(sources->notes):0;
-    size_t servers_length=strlen(servers);
-    int gap=notes_length&&count&&sources->notes[notes_length-1]!='\n';
-    char *next=SDL_malloc(notes_length+(gap?1:0)+servers_length+1);
-    if(!next){
-        free(servers);
-        return NULL;
-    }
-    char *dst=next;
-    if(notes_length){
-        memcpy(dst,sources->notes,notes_length);
-        dst+=notes_length;
-    }
-    if(gap){
-        *dst++='\n';
-    }
-    if(servers_length){
-        memcpy(dst,servers,servers_length);
-        dst+=servers_length;
-    }
-    *dst='\0';
-    free(servers);
-    return next;
-}
-
 static int source_disk_current(pacman_sources_t *sources,const char *old){
-    char *current=SDL_LoadFile(sources->path,NULL);
-    int same=current&&!strcmp(current,old);
+    struct stat st;
+    int exists=lstat(sources->path,&st)==0;
+    int absent=!exists&&errno==ENOENT;
+    size_t length=0;
+    char *current=!sources->missing&&exists&&S_ISREG(st.st_mode)?SDL_LoadFile(sources->path,&length):NULL;
+    int same=sources->missing?absent:current&&length==strlen(old)&&!memcmp(current,old,length);
     SDL_free(current);
     if(!same){
         sdlgui_message_fmt(_("Configuration changed on disk. Reopen before saving."));
@@ -697,11 +562,23 @@ static int source_backup(const char *path,const char *old){
 
 /* 授权进程只从匿名文件读取数据，避免把配置内容拼入命令。
  * 同目录临时文件继承原权限，替换前再次核对备份内容。 */
-static int source_replace(const char *path,const char *old,const char *next){
+static int source_replace(const char *path,const char *old,const char *next,int create){
     static const char script[]=
         "import os,sys,tempfile,stat,fcntl\n"
         "p=sys.argv[1]\n"
         "old,new=sys.stdin.buffer.read().split(b'\\0',1)\n"
+        "if sys.argv[2]=='create':\n"
+        " fd,t=tempfile.mkstemp(dir=os.path.dirname(p))\n"
+        " try:\n"
+        "  with os.fdopen(fd,'wb') as f:\n"
+        "   f.write(new)\n"
+        "   f.flush()\n"
+        "   os.fchmod(fd,0o644)\n"
+        "   os.fsync(fd)\n"
+        "  os.link(t,p)\n"
+        " finally:\n"
+        "  os.unlink(t)\n"
+        " sys.exit(0)\n"
         "with open(p,'rb') as src:\n"
         " fcntl.flock(src,fcntl.LOCK_EX)\n"
         " s=os.fstat(src.fileno())\n"
@@ -731,8 +608,10 @@ static int source_replace(const char *path,const char *old,const char *next){
             fclose(stream);
             return 0;
         }
-        *strrchr(dir,'/')=0;
-        int elevate=access(path,W_OK)!=0||access(dir,W_OK)!=0;
+        char *slash=strrchr(dir,'/');
+        slash[slash==dir?1:0]=0;
+        const char *mode=create?"create":"replace";
+        int elevate=(!create&&access(path,W_OK)!=0)||access(dir,W_OK|X_OK)!=0;
         SDL_free(dir);
         pid_t pid=fork();
         if(pid==0){
@@ -740,9 +619,9 @@ static int source_replace(const char *path,const char *old,const char *next){
                 _exit(1);
             }
             if(elevate){
-                execl("/usr/bin/pkexec","pkexec","/usr/bin/python3","-IS","-c",script,path,(char *)NULL);
+                execl("/usr/bin/pkexec","pkexec","/usr/bin/python3","-IS","-c",script,path,mode,(char *)NULL);
             }else{
-                execl("/usr/bin/python3","python3","-IS","-c",script,path,(char *)NULL);
+                execl("/usr/bin/python3","python3","-IS","-c",script,path,mode,(char *)NULL);
             }
             _exit(1);
         }
@@ -760,20 +639,21 @@ static int source_replace(const char *path,const char *old,const char *next){
 }
 
 static int source_store(pacman_sources_t *sources,const char *old,const char *next){
-    if(!source_backup(sources->path,old)){
+    if(!sources->missing&&!source_backup(sources->path,old)){
         sdlgui_message_fmt(_("Backup failed. Configuration unchanged."));
         return 0;
     }
-    if(!source_replace(sources->path,old,next)){
+    if(!source_replace(sources->path,old,next,sources->missing)){
         sdlgui_message_fmt(_("Could not save %s"),sources->path);
         return 0;
     }
+    sources->missing=0;
     sdlgui_message_fmt(_("Saved %s"),sources->path);
     return 1;
 }
 
 static void source_repo_save(pacman_sources_t *sources){
-    const char *old=sources->saved?sources->saved:sources->original;
+    const char *old=sources->original;
     if(!source_disk_current(sources,old)){
         return;
     }
@@ -801,8 +681,8 @@ static void source_repo_save(pacman_sources_t *sources){
         ini_unload(&sources->doc);
         sources->doc=next_doc;
         next_doc=(ini_t){0};
-        SDL_free(sources->saved);
-        sources->saved=next;
+        SDL_free(sources->original);
+        sources->original=next;
         next=NULL;
         for(size_t i=0;i<rows;i++){
             widget_table_set_cell(sources->table,i,0,names[i]);
@@ -817,110 +697,202 @@ done:
     source_free_list(addresses,rows);
 }
 
-static void source_mirror_save(pacman_sources_t *sources){
-    const char *old=sources->saved?sources->saved:sources->original;
-    if(!source_disk_current(sources,old)){
-        return;
+/* 段名单独占一行，重复配置项按文件顺序显示。 */
+static size_t source_mirror_rows(const ini_t *doc){
+    size_t rows=0;
+    for(size_t i=0;i<doc->section_size;i++){
+        const ini_section_t *section=&doc->sections[i];
+        rows+=section->pair_size+(*section->name!=0);
     }
-    char **values=NULL;
-    size_t count=0;
-    if(!source_read_mirror_rows(sources,&values,&count)){
-        return;
-    }
-    if(source_mirror_same(old,values,count)){
-        sdlgui_message_fmt(_("No changes"));
-        goto done;
-    }
-    char *next=source_mirror_build(sources,values,count);
-    if(!next){
-        goto done;
-    }
-    if(!strcmp(next,old)){
-        sdlgui_message_fmt(_("No changes"));
-        SDL_free(next);
-        goto done;
-    }
-    if(source_store(sources,old,next)){
-        SDL_free(sources->saved);
-        sources->saved=next;
-        next=NULL;
-        for(size_t i=0;i<count;i++){
-            widget_table_set_cell(sources->table,i,0,values[i]);
-        }
-    }else{
-        SDL_free(next);
-    }
-done:
-    source_free_list(values,count);
+    return rows;
 }
 
-static int source_load_file(pacman_sources_t *sources,layout_list_t *list,int mirrors,const char *path){
-    size_t length=0;
-    sources->list=list;
-    sources->path=path;
-    sources->mirrors=mirrors;
-    char *text=SDL_LoadFile(sources->path,&length);
-    if(!text||strlen(text)!=length){
-        SDL_free(text);
-        sources->original=NULL;
-        widget_item_t *item=widget_item_create_raw(NULL,0,sources->path,
-            _("Cannot read configuration"),WIDGET_ITEM_TAB,NULL);
-        return source_add(list,item);
+static int source_mirror_cell(widget_table_t *table,size_t row,const char *key,const char *value,int fill){
+    if(fill){
+        return widget_table_set_cell(table,row,0,key)&&widget_table_set_cell(table,row,1,value);
     }
-    sources->original=text;
-    if(mirrors){
-        char **values=NULL;
-        size_t count=0;
-        if(!source_mirror_extract(text,&values,&count,&sources->notes)){
-            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("Failed to read configuration"));
-            return 0;
-        }
-        widget_table_t *table=source_table_create(list,count,1,_("Address"),NULL);
-        if(!table){
-            source_free_list(values,count);
-            return 0;
-        }
-        sources->table=table;
-        for(size_t i=0;i<count;i++){
-            if(!widget_table_set_cell(table,i,0,values[i])){
-                source_free_list(values,count);
+    return !strcmp(widget_table_get_cell(table,row,0),key)&&
+        !strcmp(widget_table_get_cell(table,row,1),value);
+}
+
+static int source_mirror_sync(const pacman_sources_t *file,int fill){
+    if(file->table->rows!=source_mirror_rows(&file->doc)){
+        return 0;
+    }
+    size_t row=0;
+    for(size_t i=0;i<file->doc.section_size;i++){
+        ini_section_t *section=&file->doc.sections[i];
+        if(*section->name){
+            char *header=NULL;
+            if(SDL_asprintf(&header,"[%s]",section->name)<0){
+                return 0;
+            }
+            int ok=source_mirror_cell(file->table,row++,header,"",fill);
+            SDL_free(header);
+            if(!ok){
                 return 0;
             }
         }
-        source_free_list(values,count);
-        return 1;
-    }
-    sources->doc=ini_load_from_memory(text);
-    char **order=NULL;
-    size_t order_count=0;
-    if(source_header_order(text,&order,&order_count)){
-        if(!source_order_sections(&sources->doc,order,order_count)){
-            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("Failed to order sections"));
-        }
-    }else{
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("Failed to read section order"));
-    }
-    source_free_list(order,order_count);
-    size_t rows=0;
-    for(size_t i=0;i<sources->doc.section_size;i++){
-        if(source_is_repo_section(&sources->doc.sections[i])){
-            rows++;
+        for(size_t j=0;j<section->pair_size;j++){
+            ini_pair_t *pair=&section->pairs[j];
+            if(!source_mirror_cell(file->table,row++,pair->key,pair->value,fill)){
+                return 0;
+            }
         }
     }
-    widget_table_t *table=source_table_create(list,rows,2,_("Repositories"),_("Address"));
-    if(!table){
+    return 1;
+}
+
+static char *source_mirror_build(pacman_sources_t *file){
+    char *text=SDL_strdup(file->notes?file->notes:"");
+    if(!text){
+        return NULL;
+    }
+    size_t length=strlen(text),capacity=length+1;
+    if(length&&text[length-1]!='\n'&&!source_append(&text,&length,&capacity,"\n",1)){
+        SDL_free(text);
+        return NULL;
+    }
+    for(size_t i=0;i<file->table->rows;i++){
+        char *key=source_trim_dup(widget_table_get_cell(file->table,i,0));
+        char *value=source_trim_dup(widget_table_get_cell(file->table,i,1));
+        if(!key||!value){
+            SDL_free(key);
+            SDL_free(value);
+            SDL_free(text);
+            return NULL;
+        }
+        size_t n=strlen(key);
+        int header=n>2&&key[0]=='['&&key[n-1]==']'&&!*value;
+        int valid=!strpbrk(key,"=\r\n#")&&!strpbrk(value,"\r\n#")&&
+            (header||(!strpbrk(key,"[] \t")&&(*value||(*key&&strcmp(key,"Server")&&strcmp(key,"Include")))));
+        const char *name=*key?key:"Server";
+        int ok=valid&&source_append(&text,&length,&capacity,name,strlen(name))&&
+            (!*value||(source_append(&text,&length,&capacity,"=",1)&&
+            source_append(&text,&length,&capacity,value,strlen(value))))&&
+            source_append(&text,&length,&capacity,"\n",1);
+        SDL_free(key);
+        SDL_free(value);
+        if(!ok){
+            sdlgui_message_fmt(_("Invalid entry in %s, row %zu"),file->path,i+1);
+            SDL_free(text);
+            return NULL;
+        }
+    }
+    return text;
+}
+
+static void source_mirror_save(pacman_sources_t *file){
+    char *text=source_mirror_build(file);
+    if(!text){
+        return;
+    }
+    pacman_sources_t next={.original=text,.mirrors=1};
+    if(!source_parse(&next)||source_mirror_rows(&next.doc)!=file->table->rows){
+        sdlgui_message_fmt(_("Could not save %s"),file->path);
+    }else if(source_disk_current(file,file->original)&&source_store(file,file->original,text)){
+        next.path=file->path;
+        file->path=NULL;
+        next.table=file->table;
+        next.list=file->list;
+        pacman_sources_clear(file);
+        *file=next;
+        source_mirror_sync(file,1);
+        return;
+    }
+    pacman_sources_clear(&next);
+}
+
+static int source_can_create(const char *path){
+    struct stat st;
+    if(lstat(path,&st)==0||errno!=ENOENT){
         return 0;
     }
-    sources->table=table;
+    const char *slash=strrchr(path,'/');
+    if(!slash||!slash[1]){
+        return 0;
+    }
+    char *dir=SDL_strndup(path,slash==path?1:(size_t)(slash-path));
+    struct statvfs fs;
+    int ok=dir&&stat(dir,&st)==0&&S_ISDIR(st.st_mode)&&statvfs(dir,&fs)==0&&
+        !(fs.f_flag&ST_RDONLY)&&strlen(slash+1)<=fs.f_namemax;
+    SDL_free(dir);
+    return ok;
+}
+
+static int source_label(layout_list_t *list,const char *text){
+    return source_add(list,layout_label_create(
+        NULL,400,36,ALIGN_POS_TOP_LEFT,ALIGN_SIZE_FILL_WIDTH,ALIGN_POS_LEFT,
+        theme_obtain_font(theme_get_font(TEXT_CONTEXT),theme_get_text_size(TEXT_CONTEXT)),
+        text,theme_get_text_color(TEXT_CONTEXT)
+    ));
+}
+
+static int source_load(pacman_sources_t *sources,layout_list_t *list,int mirrors,
+    const char *path,const pacman_sources_t *draft){
+    sources->list=list;
+    sources->path=SDL_strdup(path);
+    sources->mirrors=mirrors;
+    if(!sources->path){
+        return 0;
+    }
+    size_t length=0;
+    struct stat st;
+    if(draft){
+        sources->missing=draft->missing;
+        length=strlen(draft->original);
+        sources->original=SDL_strdup(draft->original);
+    }else if(stat(path,&st)==0&&S_ISREG(st.st_mode)){
+        sources->original=SDL_LoadFile(path,&length);
+    }else if(mirrors&&source_can_create(path)){
+        sources->missing=1;
+        sources->original=SDL_strdup("");
+    }
+    if(!sources->original||strlen(sources->original)!=length){
+        return source_add(list,widget_item_create_raw(
+            NULL,0,path,_("Cannot read configuration"),WIDGET_ITEM_WITH_BUTTON,NULL
+        ));
+    }
+    if(!source_parse(sources)){
+        return 0;
+    }
+    if(mirrors){
+        size_t rows=draft?draft->table->rows:source_mirror_rows(&sources->doc);
+        if(!source_label(list,path)){
+            return 0;
+        }
+        sources->table=source_table_create(list,rows,1);
+        if(!sources->table){
+            return 0;
+        }
+        if(!draft){
+            return source_mirror_sync(sources,1);
+        }
+        for(size_t i=0;i<rows;i++){
+            if(!source_mirror_cell(sources->table,i,widget_table_get_cell(draft->table,i,0),
+                widget_table_get_cell(draft->table,i,1),1)){
+                return 0;
+            }
+        }
+        return 1;
+    }
+    size_t rows=0;
+    for(size_t i=0;i<sources->doc.section_size;i++){
+        rows+=source_is_repo_section(&sources->doc.sections[i]);
+    }
+    sources->table=source_table_create(list,rows,0);
+    if(!sources->table){
+        return 0;
+    }
     size_t row=0;
-    for(size_t i=0;i<sources->doc.section_size&&row<rows;i++){
+    for(size_t i=0;i<sources->doc.section_size;i++){
         ini_section_t *section=&sources->doc.sections[i];
         if(!source_is_repo_section(section)){
             continue;
         }
-        const char *address=source_address(section,NULL);
-        if(!widget_table_set_cell(table,row,0,section->name)||
-            !widget_table_set_cell(table,row,1,address?address:"")){
+        ini_pair_t *address=source_address(section);
+        if(!widget_table_set_cell(sources->table,row,0,section->name)||
+            !widget_table_set_cell(sources->table,row,1,address?address->value:"")){
             return 0;
         }
         row++;
@@ -928,17 +900,20 @@ static int source_load_file(pacman_sources_t *sources,layout_list_t *list,int mi
     return 1;
 }
 
-int pacman_sources_load(pacman_sources_t *sources,layout_list_t *list,int mirrors){
-    return source_load_file(sources,list,mirrors,
-        mirrors?"/etc/pacman.d/mirrorlist":"/etc/pacman.conf");
+static int source_load_file(pacman_sources_t *sources,layout_list_t *list,int mirrors,const char *path){
+    return source_load(sources,list,mirrors,path,NULL);
+}
+
+int pacman_sources_load(pacman_sources_t *sources,layout_list_t *list){
+    return source_load_file(sources,list,0,"/etc/pacman.conf");
 }
 
 void pacman_sources_clear(pacman_sources_t *sources){
     if(!sources){
         return;
     }
+    SDL_free(sources->path);
     SDL_free(sources->original);
-    SDL_free(sources->saved);
     SDL_free(sources->notes);
     ini_unload(&sources->doc);
     memset(sources,0,sizeof(*sources));
@@ -951,9 +926,131 @@ void pacman_sources_save(pacman_sources_t *sources){
         return;
     }
     if(sources->mirrors){
-        source_mirror_save(sources);
+        if(!source_mirror_sync(sources,0)){
+            source_mirror_save(sources);
+        }
     }else{
         source_repo_save(sources);
+    }
+}
+
+static int source_collect_pattern(char ***paths,size_t *count,size_t *capacity,const char *path){
+    if(!path||!*path){
+        return 1;
+    }
+    if(!strpbrk(path,"*?[")){
+        return source_name_add(paths,count,capacity,path,strlen(path));
+    }
+    glob_t matches={0};
+    int status=glob(path,0,NULL,&matches);
+    int ok=status==0||status==GLOB_NOMATCH;
+    for(size_t i=0;ok&&i<matches.gl_pathc;i++){
+        const char *match=matches.gl_pathv[i];
+        ok=source_name_add(paths,count,capacity,match,strlen(match));
+    }
+    globfree(&matches);
+    return ok;
+}
+
+static int source_collect_path(char ***paths,size_t *count,size_t *capacity,
+    const char *config,const char *path){
+    if(source_looks_like_path(path)){
+        return source_collect_pattern(paths,count,capacity,path);
+    }
+    const char *slash=strrchr(config,'/');
+    if(!slash||!*path){
+        return 1;
+    }
+    char *absolute=NULL;
+    if(SDL_asprintf(&absolute,"%.*s/%s",(int)(slash-config),config,path)<0){
+        return 0;
+    }
+    int ok=source_collect_pattern(paths,count,capacity,absolute);
+    SDL_free(absolute);
+    return ok;
+}
+
+/* 使用当前表格而非磁盘快照，仓库尚未保存时也能编辑新引用的文件。 */
+static int source_collect_paths(pacman_sources_t *repos,char ***paths,size_t *count){
+    size_t capacity=0,n=0;
+    ini_section_t **sections=source_repo_list(&repos->doc,&n);
+    if(!sections){
+        return 0;
+    }
+    int ok=1;
+    for(size_t i=0;ok&&repos->table&&i<repos->table->rows;i++){
+        char *address=source_trim_dup(widget_table_get_cell(repos->table,i,1));
+        if(!address){
+            ok=0;
+            break;
+        }
+        const char *name=widget_table_get_cell(repos->table,i,0);
+        ini_section_t *section=source_take_repo(sections,n,i,name);
+        ini_pair_t *first=section?source_address(section):NULL;
+        if(source_looks_like_path(address)||(first&&!strcmp(first->key,"Include")&&
+            !strcmp(address,first->value))){
+            ok=source_collect_path(paths,count,&capacity,repos->path,address);
+        }
+        SDL_free(address);
+        if(section){
+            for(size_t j=0;ok&&j<section->pair_size;j++){
+                ini_pair_t *pair=&section->pairs[j];
+                if(pair!=first&&!strcmp(pair->key,"Include")){
+                    ok=source_collect_path(paths,count,&capacity,repos->path,pair->value);
+                }
+            }
+        }
+    }
+    SDL_free(sections);
+    return ok;
+}
+
+int pacman_mirrors_load(pacman_mirrors_t *out,layout_list_t *list,pacman_sources_t *repos,
+    const pacman_mirrors_t *previous){
+    char **paths=NULL;
+    size_t count=0;
+    out->list=list;
+    int ok=source_collect_paths(repos,&paths,&count);
+    if(ok&&!count){
+        ok=source_label(list,_("No mirror files referenced by repositories"));
+    }else if(ok){
+        out->files=SDL_calloc(count,sizeof(*out->files));
+        ok=out->files!=NULL;
+    }
+    for(size_t i=0;ok&&i<count;i++){
+        const pacman_sources_t *draft=NULL;
+        for(size_t j=0;previous&&j<previous->count;j++){
+            const pacman_sources_t *old=&previous->files[j];
+            if(!strcmp(old->path,paths[i])&&old->table&&!source_mirror_sync(old,0)){
+                draft=old;
+                break;
+            }
+        }
+        ok=source_load(&out->files[out->count++],list,1,paths[i],draft);
+    }
+    source_free_list(paths,count);
+    return ok;
+}
+
+void pacman_mirrors_clear(pacman_mirrors_t *mirrors){
+    for(size_t i=0;i<mirrors->count;i++){
+        pacman_sources_clear(&mirrors->files[i]);
+    }
+    SDL_free(mirrors->files);
+    *mirrors=(pacman_mirrors_t){0};
+}
+
+void pacman_mirrors_save(pacman_mirrors_t *mirrors){
+    int changed=0;
+    for(size_t i=0;i<mirrors->count;i++){
+        pacman_sources_t *file=&mirrors->files[i];
+        if(file->table&&!source_mirror_sync(file,0)){
+            changed=1;
+            pacman_sources_save(file);
+        }
+    }
+    if(!changed){
+        sdlgui_message_fmt(_("No changes"));
     }
 }
 #endif

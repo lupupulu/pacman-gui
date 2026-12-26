@@ -32,6 +32,7 @@
 #include "sdlgui_i18n.h"
 #include "pacman.h"
 #include "init.h"
+#include "pacman_config.h"
 #ifdef HAVE_LIBALPM
 #include "pacman_sources.h"
 #endif
@@ -1274,10 +1275,10 @@ static void page_apply_header(layout_list_t *list){
 typedef struct {
     layout_rect_t rect;
     SDL_Texture *icon;
-}settings_page_t;
+}information_page_t;
 
-static int settings_page_event(void *p,layout_event_t ev,...){
-    settings_page_t *page=p;
+static int information_page_event(void *p,layout_event_t ev,...){
+    information_page_t *page=p;
     layout_t *l=&page->rect.l;
     switch(ev){
     case LAYOUT_EV_DRAW:
@@ -1301,7 +1302,7 @@ static int settings_page_event(void *p,layout_event_t ev,...){
     }
 }
 
-static int settings_page_info(settings_page_t *page,const char *icon_path){
+static int information_page_create_content(information_page_t *page,const char *icon_path){
     layout_t *parent=&page->rect.l;
     /* 主题图标会按文字颜色着色，应用图标需要保留原色。 */
     page->icon=icon_path?IMG_LoadTexture(sdlgui_get_renderer(),icon_path):NULL;
@@ -1401,6 +1402,260 @@ static void maintenance_slide(float offset,void *data){
     layout_list_set_slide((layout_list_t *)data,offset);
 }
 
+const char *init_ui_manager_title(const char *backend){
+#ifdef HAVE_LIBALPM
+    if(!strcmp(backend,"alpm")){
+        return _("pacman settings");
+    }
+    if(!strcmp(backend,"aur")){
+        return _("AUR settings");
+    }
+#endif
+    if(!strcmp(backend,"homebrew")){
+        return _("Homebrew settings");
+    }
+    if(!strcmp(backend,"flatpak")){
+        return _("Flatpak settings");
+    }
+    return NULL;
+}
+
+#if defined(__APPLE__)||(defined(__linux__)&&!defined(__ANDROID__))
+typedef struct {
+    maintenance_page_t page;
+    const char *backend; /* 借用注册表中的后端名。 */
+    widget_table_t *env;
+    widget_input_t *inputs[3];
+    widget_selector_t *scope[2];
+}manager_settings_t;
+
+static const char *aur_keys[]={"ApiURL","GitURL","Timeout"};
+static const char *flatpak_keys[]={"FlathubURL","SearchScope","UpdateScope"};
+static const char *scope_names[]={"both","user","system"};
+
+static int manager_add(manager_settings_t *settings,void *item){
+    if(!item){
+        return 0;
+    }
+    layout_t *l=layout_base(item);
+    if(!layout_list_add(settings->page.list,l)){
+        layout_detach(l);
+        layout_delete(l);
+        return 0;
+    }
+    return 1;
+}
+
+static int manager_label(manager_settings_t *settings,const char *text){
+    return manager_add(settings,layout_label_create(
+        NULL,1,42,ALIGN_POS_TOP_LEFT,ALIGN_SIZE_FILL_WIDTH,ALIGN_POS_LEFT,
+        theme_obtain_font(theme_get_font(TEXT_CONTEXT),theme_get_text_size(TEXT_CONTEXT)),
+        text,theme_get_text_color(TEXT_CONTEXT)
+    ));
+}
+
+static int manager_environment(manager_settings_t *settings,ini_t *doc){
+    static const char *defaults[]={
+        "HOMEBREW_API_DOMAIN","HOMEBREW_BOTTLE_DOMAIN","HOMEBREW_BREW_GIT_REMOTE",
+        "HOMEBREW_CORE_GIT_REMOTE","HOMEBREW_PREFIX","HOMEBREW_NO_AUTO_UPDATE"
+    };
+    ini_section_t *section=ini_lookup_section(doc,"environment");
+    size_t count=section?section->pair_size:SDL_arraysize(defaults);
+    widget_table_t *table=widget_table_create(
+        NULL,400,40*(count+1),ALIGN_POS_TOP_LEFT,ALIGN_SIZE_FILL_WIDTH,
+        count,2,1,0,1,1,0,0,0
+    );
+    if(!manager_add(settings,table)){
+        return 0;
+    }
+    settings->env=table;
+    if(!widget_table_set_horizontal_header(table,0,_("Environment variable"))||
+        !widget_table_set_horizontal_header(table,1,_("Value"))||
+        !widget_table_set_column_weight(table,0,2)||!widget_table_set_column_weight(table,1,3)){
+        return 0;
+    }
+    for(size_t i=0;i<count;i++){
+        const char *key=section?section->pairs[i].key:defaults[i];
+        const char *value=section?section->pairs[i].value:(!strcmp(key,"HOMEBREW_NO_AUTO_UPDATE")?"1":"");
+        if(!widget_table_set_cell(table,i,0,key)||!widget_table_set_cell(table,i,1,value)){
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int manager_fields(manager_settings_t *settings,ini_t *doc){
+    if(!strcmp(settings->backend,"homebrew")){
+        return manager_environment(settings,doc);
+    }
+    int aur=!strcmp(settings->backend,"aur");
+    const char *aur_labels[]={_("AUR API URL"),_("AUR Git URL"),_("Request timeout (seconds)")};
+    const char *flatpak_labels[]={_("Flathub repository URL"),_("Search scope"),_("Bulk update scope")};
+    const char *defaults[]={PACMAN_AUR_URL,PACMAN_AUR_URL,"12"};
+    for(size_t i=0;i<3;i++){
+        if(!manager_label(settings,aur?aur_labels[i]:flatpak_labels[i])){
+            return 0;
+        }
+        if(aur||i==0){
+            const char *value=pacman_config_get(doc,aur?aur_keys[i]:flatpak_keys[i],
+                aur?defaults[i]:PACMAN_FLATHUB_URL);
+            widget_input_t *field=widget_input_create(
+                NULL,400,ALIGN_POS_TOP_LEFT,ALIGN_SIZE_FILL_WIDTH,NULL,NULL,NULL,NULL,NULL
+            );
+            if(!manager_add(settings,field)){
+                return 0;
+            }
+            widget_input_set_text(field,value);
+            settings->inputs[i]=field;
+        }else{
+            widget_selector_t *scope=widget_selector_create(
+                NULL,ALIGN_POS_TOP_LEFT,ALIGN_SIZE_FIXED,92,NULL,NULL,
+                _("Both"),_("User"),_("System"),NULL
+            );
+            if(!manager_add(settings,scope)){
+                return 0;
+            }
+            const char *value=pacman_config_get(doc,flatpak_keys[i],"both");
+            for(size_t j=0;j<SDL_arraysize(scope_names);j++){
+                if(!strcmp(value,scope_names[j])){
+                    widget_selector_set_index(scope,j);
+                }
+            }
+            settings->scope[i-1]=scope;
+        }
+    }
+    return 1;
+}
+
+static void manager_save(int status,void *data){
+    if(status!=BUTTON_STATUS_TRIGGER){
+        return;
+    }
+    manager_settings_t *settings=data;
+    widget_table_t *table=settings->env;
+    ini_t doc={0};
+    ini_section_t header={.name=table?"environment":"settings"};
+    ini_section_t *section=ini_add_section(&doc,&header);
+    int ok=section!=NULL;
+    int aur=!strcmp(settings->backend,"aur");
+    for(size_t i=0;ok&&i<(table?table->rows:3);i++){
+        const char *key,*value;
+        if(table){
+            key=widget_table_get_cell(table,i,0);
+            value=widget_table_get_cell(table,i,1);
+            if(!*key&&!*value){
+                continue;
+            }
+            if(!pacman_config_env_name(key)||strpbrk(value,"\r\n#")||
+                ini_lookup_from_section(section,key)){
+                sdlgui_message_fmt(_("Invalid or duplicate environment variable in row %zu"),i+1);
+                ini_unload(&doc);
+                return;
+            }
+        }else{
+            key=aur?aur_keys[i]:flatpak_keys[i];
+            value=settings->inputs[i]?widget_input_get_text(settings->inputs[i]):
+                scope_names[settings->scope[i-1]->now_button];
+            if(!pacman_config_valid(key,value)){
+                sdlgui_message_fmt(i==2?_("Enter a timeout between 1 and 999 seconds"):
+                    _("Enter a valid HTTPS URL"));
+                ini_unload(&doc);
+                return;
+            }
+        }
+        ini_pair_t pair={.key=(char *)key,.value=(char *)value};
+        ini_add_pair(section,&pair);
+        ok=ini_lookup_from_section(section,key)!=NULL;
+    }
+    if(ok&&pacman_config_save(settings->backend,&doc)){
+        sdlgui_message_fmt(_("Settings saved"));
+    }else{
+        sdlgui_message_fmt(_("Could not save settings"));
+    }
+    ini_unload(&doc);
+}
+
+static int manager_settings_event(void *p,layout_event_t ev,...){
+    manager_settings_t *settings=p;
+    if(ev==LAYOUT_EV_UPDATE&&settings->env){
+        float bar=theme_get_size("table.toolbar_height");
+        settings->env->l.height=40*(settings->env->rows+1)+(bar>0?bar:32);
+    }
+    int result=maintenance_event(p,ev);
+    if(ev==LAYOUT_EV_UPDATE&&!settings->env){
+        layout_t *list=&settings->page.list->l;
+        list->x+=PAGE_MARGIN;
+        list->width=SDL_max(0.0f,list->width-2*PAGE_MARGIN);
+        for(size_t i=0;i<SDL_arraysize(settings->scope);i++){
+            widget_selector_t *scope=settings->scope[i];
+            float width=SDL_min(92.0f,list->width/3);
+            if(scope&&width>0&&scope->item_width!=width){
+                widget_selector_set_item_width(scope,width);
+            }
+        }
+    }
+    return result;
+}
+
+static layout_t *manager_settings_create(const char *backend){
+    manager_settings_t *settings=layout_create(
+        sizeof(*settings),NULL,0,0,manager_settings_event,ALIGN_POS_FREE,ALIGN_SIZE_FIXED
+    );
+    if(!settings){
+        return NULL;
+    }
+    settings->backend=backend;
+    maintenance_page_t *page=&settings->page;
+    layout_t *parent=&page->rect.l;
+    page->list=package_list_create(parent);
+    if(!page->list){
+        goto fail;
+    }
+    page_apply_header(page->list);
+    page->slider=widget_slider_create(
+        parent,ALIGN_POS_RIGHT,ALIGN_SIZE_FILL_HEIGHT,
+        ALIGN_POS_FREE,ALIGN_SIZE_FIXED,0,0,maintenance_slide,page->list
+    );
+    char path[128];
+    SDL_snprintf(path,sizeof(path),"~/.config/pacman-gui/%s.ini",backend);
+    layout_label_t *label=page_label(parent,path,14,TEXT_CONTEXT);
+    if(!label||!page->slider||!widget_button_create(
+        parent,88,ALIGN_POS(ALIGN_END,ALIGN_START,-14,8),ALIGN_SIZE_FIXED,
+        _("Save"),manager_save,settings
+    )){
+        goto fail;
+    }
+    label->l.align_pos=ALIGN_POS(ALIGN_START,ALIGN_START,14,14);
+    label->l.align_size=ALIGN_SIZE(ALIGN_OFFSET,ALIGN_FIXED,-130,0);
+    label->fade_end=1;
+    ini_t doc=pacman_config_load(backend);
+    int ok=manager_fields(settings,&doc);
+    ini_unload(&doc);
+    if(ok){
+        return parent;
+    }
+fail:
+    layout_delete(parent);
+    return NULL;
+}
+#endif
+
+layout_t *init_ui_manager_settings(const char *backend){
+#ifdef HAVE_LIBALPM
+    if(!strcmp(backend,"alpm")){
+        return init_ui_pacman_sources();
+    }
+#endif
+#if defined(__APPLE__)||(defined(__linux__)&&!defined(__ANDROID__))
+    if(init_ui_manager_title(backend)){
+        return manager_settings_create(backend);
+    }
+#else
+    (void)backend;
+#endif
+    return NULL;
+}
+
 static layout_t *maintenance_create(void){
     maintenance_page_t *page=layout_create(sizeof(*page),NULL,0,0,
         maintenance_event,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
@@ -1415,7 +1670,7 @@ static layout_t *maintenance_create(void){
     int count=0;
     for(size_t i=0;i<pacman_backend_count();i++){
         pacman_t *backend=pacman_backend_at(i);
-        if(!backend->update&&!backend->update_all){
+        if(!backend->update&&!backend->update_all&&!init_ui_manager_title(backend->name)){
             continue;
         }
         layout_rect_t *card=layout_manager_create(backend,manager_name(backend),sources_click,upgrade_click);
@@ -1449,49 +1704,92 @@ fail:
 #ifdef HAVE_LIBALPM
 typedef struct {
     layout_rect_t rect;
-    pacman_sources_t sources[2];
+    pacman_sources_t repos;
+    pacman_mirrors_t mirrors;
     widget_slider_t *slider;
     size_t tab;
+    int refresh;
 }sources_page_t;
 
-static void sources_sync_heights(sources_page_t *page){
-    for(int i=0;i<2;i++){
-        pacman_sources_t *sources=&page->sources[i];
-        if(sources->table){
-            sources->table->l.height=pacman_sources_table_height(sources);
-        }
+static int sources_refresh_mirrors(sources_page_t *page){
+    layout_list_t *list=package_list_create(&page->rect.l);
+    if(!list){
+        return 0;
     }
+    pacman_mirrors_t next={0};
+    if(!pacman_mirrors_load(&next,list,&page->repos,&page->mirrors)){
+        layout_detach(&list->l);
+        layout_delete(&list->l);
+        pacman_mirrors_clear(&next);
+        return 0;
+    }
+    page_apply_header(list);
+    list->l.enable=list->l.active=page->tab==0;
+    if(page->mirrors.list){
+        layout_t *old=&page->mirrors.list->l;
+        layout_detach(old);
+        layout_delete(old);
+        pacman_mirrors_clear(&page->mirrors);
+    }
+    page->mirrors=next;
+    if(page->slider&&page->tab==0){
+        page->slider->data=list;
+    }
+    return 1;
 }
 
 static void sources_select(size_t now,size_t from,void *data){
     sources_page_t *page=data;
+    (void)from;
     layout_input_blur();
-    layout_t *previous=&page->sources[from].list->l;
-    layout_t *current=&page->sources[now].list->l;
-    previous->enable=previous->active=0;
-    current->enable=current->active=1;
     page->tab=now;
-    page->slider->data=page->sources[now].list;
+    page->repos.list->l.enable=page->repos.list->l.active=now!=0;
+    page->mirrors.list->l.enable=page->mirrors.list->l.active=now==0;
+    page->slider->data=now?page->repos.list:page->mirrors.list;
+    if(!now){
+        page->refresh=1;
+    }
 }
 
 static void sources_save(int status,void *data){
     sources_page_t *page=data;
-    if(status==BUTTON_STATUS_TRIGGER){
-        pacman_sources_save(&page->sources[page->tab]);
+    if(status!=BUTTON_STATUS_TRIGGER){
+        return;
+    }
+    if(page->tab){
+        pacman_sources_save(&page->repos);
+        page->refresh=1;
+    }else{
+        pacman_mirrors_save(&page->mirrors);
     }
 }
 
 static int sources_event(void *p,layout_event_t ev,...){
     sources_page_t *page=p;
     if(ev==LAYOUT_EV_CLEAR){
-        pacman_sources_clear(&page->sources[0]);
-        pacman_sources_clear(&page->sources[1]);
+        pacman_sources_clear(&page->repos);
+        pacman_mirrors_clear(&page->mirrors);
         return 0;
     }
     if(ev==LAYOUT_EV_UPDATE){
-        sources_sync_heights(page);
+        /* 鼠标派发结束后再替换列表，避免遍历期间释放子布局。 */
+        if(page->refresh){
+            page->refresh=0;
+            if(!sources_refresh_mirrors(page)){
+                sdlgui_message_fmt(_("Could not refresh mirror files"));
+            }
+        }
+        if(page->repos.table){
+            page->repos.table->l.height=pacman_sources_table_height(&page->repos);
+        }
+        for(size_t i=0;i<page->mirrors.count;i++){
+            pacman_sources_t *file=&page->mirrors.files[i];
+            if(file->table){
+                file->table->l.height=pacman_sources_table_height(file);
+            }
+        }
         layout_update(p);
-        layout_list_t *list=page->sources[page->tab].list;
+        layout_list_t *list=page->tab?page->repos.list:page->mirrors.list;
         page_update_view(&page->rect,NULL,&list->l,page->slider);
         page->slider->all_height=layout_list_get_content_height(list);
         widget_slider_set(page->slider,layout_list_get_slide(list));
@@ -1511,21 +1809,19 @@ layout_t *init_ui_pacman_sources(void){
         return NULL;
     }
     layout_t *parent=&page->rect.l;
-    for(int i=0;i<2;i++){
-        layout_list_t *list=package_list_create(parent);
-        if(!list||!pacman_sources_load(&page->sources[i],list,i)){
-            goto fail;
-        }
-        page_apply_header(list);
-        list->l.enable=list->l.active=i==0;
+    layout_list_t *repos=package_list_create(parent);
+    if(!repos||!pacman_sources_load(&page->repos,repos)||!sources_refresh_mirrors(page)){
+        goto fail;
     }
+    page_apply_header(repos);
+    repos->l.enable=repos->l.active=0;
     page->slider=widget_slider_create(
         parent,ALIGN_POS_RIGHT,ALIGN_SIZE_FILL_HEIGHT,
-        ALIGN_POS_FREE,ALIGN_SIZE_FIXED,0,0,maintenance_slide,page->sources[0].list
+        ALIGN_POS_FREE,ALIGN_SIZE_FIXED,0,0,maintenance_slide,page->mirrors.list
     );
     widget_selector_t *tabs=widget_selector_create(
         parent,ALIGN_POS(ALIGN_START,ALIGN_START,14,8),ALIGN_SIZE_FIXED,120,
-        sources_select,page,_("Repositories"),_("Mirrors"),NULL
+        sources_select,page,_("Mirrors"),_("Repositories"),NULL
     );
     if(!page->slider||!tabs||!widget_button_create(
         parent,88,ALIGN_POS(ALIGN_END,ALIGN_START,-14,8),ALIGN_SIZE_FIXED,
@@ -1544,7 +1840,7 @@ enum {
     PAGE_EXPLORE,
     PAGE_INSTALLED,
     PAGE_MAINTENANCE,
-    PAGE_SETTINGS,
+    PAGE_INFORMATION,
     PAGE_COUNT
 };
 
@@ -1568,15 +1864,15 @@ static layout_t *page_content_create(page_slot_t *slot){
         }
         return content;
     }
-    if(slot->index==PAGE_SETTINGS){
-        settings_page_t *page=layout_create(
-            sizeof(*page),NULL,0,0,settings_page_event,ALIGN_POS_FREE,ALIGN_SIZE_FIXED
+    if(slot->index==PAGE_INFORMATION){
+        information_page_t *page=layout_create(
+            sizeof(*page),NULL,0,0,information_page_event,ALIGN_POS_FREE,ALIGN_SIZE_FIXED
         );
         if(!page){
             return NULL;
         }
-        if(!page_label(&page->rect.l,_("Settings"),14,TEXT_TITLE)||
-            !settings_page_info(page,slot->icon_path)){
+        if(!page_label(&page->rect.l,_("Information"),14,TEXT_TITLE)||
+            !information_page_create_content(page,slot->icon_path)){
             layout_delete(&page->rect.l);
             return NULL;
         }
@@ -1798,7 +2094,7 @@ int init_ui(const char *icon_path){
         {.text=_("Explore"),.icon="package"},
         {.text=_("Installed"),.icon="installed"},
         {.text=_("Packages"),.icon="update"},
-        {.text=_("Settings"),.icon="settings"}
+        {.text=_("Information"),.icon="info"}
     };
     size_t count=sizeof(navigation)/sizeof(navigation[0]);
     widget_sidebar_t *sidebar=widget_sidebar_create(layout_root_get_layout(),ALIGN_POS_CENTER,ALIGN_SIZE_FILL,
@@ -1819,7 +2115,7 @@ int init_ui(const char *icon_path){
         }
         pages[i]=&slot->l;
         slot->index=i;
-        if(i==PAGE_SETTINGS&&icon_path){
+        if(i==PAGE_INFORMATION&&icon_path){
             slot->icon_path=page_strdup(icon_path);
             if(!slot->icon_path){
                 goto fail;

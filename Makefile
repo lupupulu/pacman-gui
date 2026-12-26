@@ -21,7 +21,7 @@ CDS_TAG := v0.5.1
 CDS_SRC := $(CDS_DIR)/cds.c
 SDLGUI_DEP_DIR := $(SRCDIR)/sdlgui
 export SDLGUI_REPO ?= $(if $(wildcard ../sdlgui/.git),$(abspath ../sdlgui),https://github.com/lupupulu/sdlgui.git)
-SDLGUI_REF := 6277e1d6542eff562eb2b39c4f0bfe72e6117bc3
+SDLGUI_REF := d16d71488a31f7621946b3dbbf48e54d1cc2e162
 SDLGUI_SRC := $(SDLGUI_DEP_DIR)/src
 SDLGUI_ASSETS := $(SDLGUI_DEP_DIR)/assets
 APP_ASSETS_DIR := build/assets
@@ -144,7 +144,8 @@ ifeq ($(UNAME_S),Linux)
   THEME_PATH := ~/.local/share/sdlgui:~/.config/sdlgui:/etc/sdlgui:$(PREFIX)/share/sdlgui:/usr/share/sdlgui
   LOCALE_PATH := ~/.local/share/locale:$(PREFIX)/share/locale:/usr/local/share/locale:/usr/share/locale
   ifeq ($(MODE),DEBUG)
-    LOCALE_PATH := $(LOCALE_PATH):locale:../locale:../Resources/locale
+    # gettext 只使用首个匹配的翻译文件，避免已安装的旧版遮住开发版词条。
+    LOCALE_PATH := locale:../locale:../Resources/locale:$(LOCALE_PATH)
   endif
   CFLAGS += -DSDLGUI_THEME_PATH='"$(THEME_PATH)"' -DSDLGUI_GETTEXT_PATH='"$(LOCALE_PATH)"' \
             -DPACMAN_GUI_ICON='"$(PREFIX)/share/icons/hicolor/scalable/apps/pacman-gui.svg"'
@@ -299,6 +300,8 @@ ifeq ($(HAVE_MSGFMT),)
 endif
 	@mkdir -p $(dir $@)
 	$(MSGFMT) --check --check-format -o $@ $<
+
+build/obj/sdlgui/sdlgui_i18n.o: Makefile
 
 build/obj/sdlgui/%.o: $(SDLGUI_SRC)/%.c
 	@mkdir -p $(dir $@) $(COMPDB_DIR)

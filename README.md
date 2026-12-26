@@ -9,8 +9,10 @@ pacman-gui 是用 C99 和 SDL3 编写的图形化软件包管理器。它以 Arc
 1. **探索**　输入关键词搜索软件包。不同来源的结果分批显示，点击支持详情的卡片可以查看版本、许可证、依赖和上游链接。
 2. **已安装**　按名称搜索，用侧栏同时筛选软件来源和安装原因。显式安装的包和依赖包都可以查看。卡片只显示当前后端提供的操作。
 3. **软件包**　按包管理器显示“更新源”和“更新所有软件包”。操作在后台执行，结束后自动刷新列表。AUR 单独提供批量更新。
-   点击 pacman 卡片左侧打开设置详情页，使用返回按钮退出。“仓库”表格以“仓库/地址”两列列出 `/etc/pacman.conf` 中的仓库，可直接添加或删除行；“镜像源”表格以地址为行编辑 `/etc/pacman.d/mirrorlist`。两个表格都通过 CDS/confc 的 INI 接口解析和写回。点击“保存”只写入当前标签对应的文件，写入前会将旧文件备份到 `~/.config/pacman-gui/backup/pacman/`；保存会按 INI 规范形式重写文件，原文件中的注释不会保留。保存需要 Python 3，写入系统目录时通过 pkexec 请求授权。
-4. **界面**　支持简体中文翻译、系统亮暗配色和可收起的侧栏。窗口从宽屏切换到窄屏时自动收起一次，之后仍可手动展开。Android 上由 SDLGUI 处理点按、滚动和文本输入。
+   点击 pacman 卡片左侧进入设置，默认打开“镜像源”。每个仓库引用的文件各有一张表，多个仓库共用的文件只显示一次。在“仓库”页填写绝对路径可添加文件引用，填写网址可直接指定服务器。切回“镜像源”就能编辑新引用的文件。添加镜像行时，配置项留空会自动使用 `Server`。
+   点击“保存”只写入当前页的修改。新文件要在已有目录中添加内容并保存后才会创建。已有文件写入前会备份到 `~/.config/pacman-gui/backup/pacman/`。重写 `/etc/pacman.conf` 时不会保留注释。保存需要 Python 3，写入系统目录时通过 pkexec 请求授权。
+4. **信息**　查看应用版本、许可证、作者和项目地址。
+5. **界面**　支持简体中文翻译、系统亮暗配色和可收起的侧栏。窗口从宽屏切换到窄屏时自动收起一次，之后仍可手动展开。Android 上由 SDLGUI 处理点按、滚动和文本输入。
 
 安装、更新和重新安装中的包会临时固定在“已安装”页的搜索框下方。删除操作在原卡片显示进度，更新软件源和批量升级在对应管理器卡片显示进度。百分比表示后端当前阶段的进度。没有百分比或达到 100% 后仍在处理时，进度条显示滚动条纹。
 
@@ -45,7 +47,7 @@ make
 ./build/pacman-gui
 ```
 
-构建使用 [CDS v0.5.1](https://github.com/lupupulu/CDS/tree/v0.5.1) 和 [SDLGUI](https://github.com/lupupulu/sdlgui)。各平台固定使用支持多窗口、只读文本框、可编辑表格和窄窗口选区把手的 SDLGUI 提交 `6277e1d`。首次构建优先在同级的 `../CDS` 和 `../sdlgui` 查找指定版本，找不到仓库时从 GitHub 克隆。也可以通过 `CDS_REPO` 和 `SDLGUI_REPO` 指定来源。依赖副本放在 `src/CDS/` 和 `src/sdlgui/`，指定版本已缓存时可离线构建。
+构建使用 [CDS v0.5.1](https://github.com/lupupulu/CDS/tree/v0.5.1) 和 [SDLGUI](https://github.com/lupupulu/sdlgui)。各平台固定使用支持多窗口、只读文本框、可编辑表格和窄窗口选区把手的 SDLGUI 提交 `d16d714`。首次构建优先在同级的 `../CDS` 和 `../sdlgui` 查找指定版本，找不到仓库时从 GitHub 克隆。也可以通过 `CDS_REPO` 和 `SDLGUI_REPO` 指定来源。依赖副本放在 `src/CDS/` 和 `src/sdlgui/`，指定版本已缓存时可离线构建。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -82,6 +84,24 @@ make PREFIX="$HOME/.local" install
 
 **Arch Linux 用户请注意**，单独同步数据库后，请先完整升级系统再安装其他软件包。pacman 的完整升级不包含 AUR。包操作需要授权时会调用系统认证代理。
 
+### 后端设置
+
+进入“软件包”，点击对应管理器卡片的左侧。保存后，下一次操作会读取 `~/.config/pacman-gui/` 下的配置。
+
+| 文件 | 设置 |
+| --- | --- |
+| `aur.ini` | 查询和 PKGBUILD 的 HTTPS 基础地址、Git 克隆基础地址、查询超时秒数 |
+| `flatpak.ini` | 首次添加 Flathub 时使用的仓库配置地址、搜索范围、批量更新范围。已有仓库的地址保持原样 |
+| `homebrew.ini` | 传给 brew 的环境变量。可在表格中添加行，清空值或删除行可取消覆盖 |
+
+Homebrew 配置示例，文件权限为 `0600`。变量只对本应用启动的 brew 子进程生效，值按字面传入，不展开 shell 表达式。
+
+```ini
+[environment]
+HOMEBREW_NO_AUTO_UPDATE=1
+HOMEBREW_NO_ANALYTICS=1
+```
+
 ### AUR 助手
 
 AUR 后端使用 C99 和 json-c，安装和更新需要 curl、Git、base-devel、Polkit 和桌面认证代理。助手读取 `pacman -Qm`，跳过 AUR 未收录或没有新版的外部包。每个包基只审核和构建一次，仅安装符合更新条件的分包。取消或失败会停止队列，已完成的安装会保留。
@@ -99,7 +119,7 @@ AUR 后端使用 C99 和 json-c，安装和更新需要 curl、Git、base-devel�
 
 ## 主题与翻译
 
-默认主题来自 SDLGUI 依赖的 [assets/default](https://github.com/lupupulu/sdlgui/tree/6277e1d/assets/default)，由同目录的 [theme.toml](https://github.com/lupupulu/sdlgui/tree/6277e1d/assets/theme.toml) 选择。Linux 下主题安装到 `PREFIX/share/sdlgui`；仅 DEBUG 优先查找可执行文件相对的 `assets`、`../assets` 和 `themes`。RELEASE 先查用户目录（`~/.local/share/sdlgui`、`~/.config/sdlgui`），再查系统目录（`/etc/sdlgui`、`PREFIX/share/sdlgui`、`/usr/share/sdlgui`）。设置 `SDLGUI_THEME_PATH` 可覆盖搜索路径。Linux 和 macOS 使用冒号分隔路径，Windows 使用分号。安装 gettext 后执行 `make locale` 可重新生成简体中文翻译。Linux 下先查找用户和系统翻译目录，只有 DEBUG 会继续查找相对可执行文件的 `locale`、`../locale` 和 `../Resources/locale`。
+默认主题来自 SDLGUI 依赖的 [assets/default](https://github.com/lupupulu/sdlgui/tree/d16d714/assets/default)，由同目录的 [theme.toml](https://github.com/lupupulu/sdlgui/tree/d16d714/assets/theme.toml) 选择。Linux 下主题安装到 `PREFIX/share/sdlgui`；仅 DEBUG 优先查找可执行文件相对的 `assets`、`../assets` 和 `themes`。RELEASE 先查用户目录（`~/.local/share/sdlgui`、`~/.config/sdlgui`），再查系统目录（`/etc/sdlgui`、`PREFIX/share/sdlgui`、`/usr/share/sdlgui`）。设置 `SDLGUI_THEME_PATH` 可覆盖搜索路径。Linux 和 macOS 使用冒号分隔路径，Windows 使用分号。安装 gettext 后执行 `make locale` 可重新生成简体中文翻译。Linux 下 DEBUG 优先查找相对可执行文件的 `locale`、`../locale` 和 `../Resources/locale`，再查用户和系统翻译目录。RELEASE 只查用户和系统翻译目录。
 
 ## 许可证
 

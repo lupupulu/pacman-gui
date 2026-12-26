@@ -6,7 +6,7 @@
 ## 依赖
 
 - C99 编译器（gcc / clang）
-- SDLGUI（构建前通过 Git 同步 `6277e1d` 提交）
+- SDLGUI（构建前通过 Git 同步 `d16d714` 提交）
 - SDL3 + SDL3_ttf + SDL3_image 开发包
 - make
 - git（首次构建时克隆 CDS v0.5.1）
@@ -56,7 +56,7 @@ make OPT=-O3 LTO=1
 如果当前提交已经是 `v0.5.1`，`prepare-cds` 会跳过拉取。
 
 `make prepare-sdlgui` 可单独同步 SDLGUI。普通构建优先同步同级 `../sdlgui` 的
-`6277e1d` 提交，没有同级仓库时从 `https://github.com/lupupulu/sdlgui.git` 获取该提交；
+`d16d714` 提交，没有同级仓库时从 `https://github.com/lupupulu/sdlgui.git` 获取该提交；
 也可用 `SDLGUI_REPO` 指定其他 Git 地址或本地路径。请在独立仓库开发，
 `src/sdlgui/` 是构建副本。有未提交修改或无法获取提交时会停止构建。
 已有目标提交时允许离线构建。`build/sdlgui.mk` 记录本次使用的提交，
@@ -237,7 +237,7 @@ build/         构建产物（已被 .gitignore 忽略）
 它不会嵌入可执行文件。实际加载的旋钮保持原色，如果主题没有提供旋钮，则回退到
 lost 问号并按文字色着色。其余图标都按当前 `TEXT_CONTEXT` 的文字颜色着色，
 因此浅色和深色配色下都能看清。默认主题提供 `lost`、`knob`、`package`、
-`installed`、`install`、`update`、`delete`、`settings` 和 `warning` 图标。
+`installed`、`install`、`update`、`delete`、`info`、`settings` 和 `warning` 图标。
 
 默认主题直接加载 SDLGUI 的 `assets/default/icon/*.svg`，不需要预先渲染 PNG。
 需要同名 PNG 作为兼容回退时，可用脚本导出到 `build/theme-icons/`：
@@ -612,7 +612,7 @@ layout_label_t *label = layout_label_create(
   `pam*`、`openssl*`、`dbus*`、`mkinitcpio*`、`dracut*`、`plymouth*`、
   `sudo*`、`bash*`、`coreutils*`。
 
-`init.c` 为探索、已安装、软件包维护和设置页创建轻量占位布局，首次进入时才创建页面内容。
+`init.c` 为探索、已安装、软件包维护和信息页创建轻量占位布局，首次进入时才创建页面内容。
 隐藏满 60 秒后，主循环在事件遍历之外调用 `init_ui_release_idle_pages()` 回收控件和纹理，
 保留搜索词和滚动位置。尚在后台搜索的页面等线程完成后再回收，已有搜索结果保留在独立注册表中。
 
@@ -785,26 +785,30 @@ Linux 下运行 `make test-backends`，测试用临时目录和模拟命令验�
 - 测试时可以设置 `PACMAN_GUI_DRY_RUN=1` 只记录命令不执行；
   `PACMAN_GUI_PACMAN=/path/to/fake-pacman` 可以替换 pacman 命令做解析测试。
 
+### 后端设置
+
+侧栏“信息”显示应用信息。管理器卡片左侧通过 `init_ui_manager_settings()` 打开设置页。
+`src/pacman_config.c` 在 `~/.config/pacman-gui/` 读写每个后端的 INI，保存时使用同目录的私有临时文件和原子重命名。
+
+- `aur.ini` 的 `[settings]` 支持 `ApiURL`、`GitURL` 和 `Timeout`。默认地址为 `https://aur.archlinux.org`，请求超时默认 12 秒。
+- `flatpak.ini` 的 `[settings]` 支持 `FlathubURL`、`SearchScope`、`UpdateScope`。范围取 `both`、`user` 或 `system`，默认 `both`。已安装枚举和更新检查始终覆盖两种范围。
+- `homebrew.ini` 的 `[environment]` 保存环境变量键值对。每次解析 brew 路径和启动命令前读取配置。用 `posix_spawn` 传递独立环境与参数，避免并发修改进程环境。空值保留继承的变量，未配置时默认禁用自动更新。
+
 ### pacman 设置页：仓库与镜像源
 
-`pacman_sources.c` 负责 pacman 详情页里的两个表格，解析和写回都使用
-CDS/confc 的 INI 接口：
+`src/pacman_sources.c` 使用 CDS/confc 逐行解析 INI，按原顺序保留重复的
+`Server` 和 `Include`。表格启用行工具栏，`src/init.c` 按行数调整高度，由外层列表滚动。
 
-- “仓库”页用 `ini_load_from_memory()` 读取 `/etc/pacman.conf`，跳过
-  `[options]` 和根层，其余段按“仓库/地址”两列显示。地址优先取 `Server`，
-  没有时取 `Include`；添加行默认写 `Server`。写入时保留根层、`[options]`
-  和其他段内指令，并按表格顺序重排仓库，避免改变仓库优先级。
-- “镜像源”页读取 `/etc/pacman.d/mirrorlist`。这个文件允许重复的
-  `Server` 键，整份交给 INI 解析会被覆盖，所以逐行交给 confc 解析；注释和
-  空行保存在内存中。写回时构造一份只含重复 `Server` 键的 INI 文档，再用
-  `ini_write_to_memory()` 生成地址行。
-- 保存前先比较表格与当前文档，内容相同就提示“没有需要保存的修改”，
-  不触发重写。真正写入时通过 Python 脚本加锁并原子替换，需要权限时用
-  `pkexec`，旧文件备份到 `~/.config/pacman-gui/backup/pacman/`。
-- confc 的 INI 文档不保存注释，因此真正重写 `/etc/pacman.conf` 时只保留
-  配置指令，原注释会丢失；镜像源的注释则会保留在文件开头。
-- 两个表格都启用行工具栏和行编辑，`init.c` 在每次更新时按行数调整表格
-  高度，让外层列表继续负责滚动。
+- 首先显示“镜像源”。按仓库顺序收集文件，展开通配符，同一路径只显示一次。
+  每个文件按“配置项 / 值”分两列，权重为 1∶4。段名单独占一行。
+  保存仓库或切回镜像页时刷新，保留仍被引用文件的未保存编辑及其磁盘快照。
+- “仓库”读取 `/etc/pacman.conf`，跳过根层和 `[options]`。仓库名与地址的列权重为 1∶3。
+  每个仓库显示首条 `Include` 或 `Server`，保留其他指令。新增或更改地址时，
+  绝对路径写为 `Include`，网址写为 `Server`。重写仓库配置时不保留注释。
+- 镜像文件的独立注释和空行在保存时移到文件开头。保存只处理当前页改动过的文件。
+  旧文件先备份到 `~/.config/pacman-gui/backup/pacman/`，再由 Python 脚本加锁、
+  比对原内容并原子替换。新文件在同目录写好临时文件后通过硬链接创建，
+  避免覆盖刚出现的同名文件。需要权限时使用 `pkexec`。
 
 ### AUR 支持
 
@@ -844,12 +848,12 @@ Makefile 在构建时检查 `PATH`、`HOMEBREW_PREFIX`、`/opt/homebrew`、
   并清掉更新字段；
 - `install_package` / `update_package` / `uninstall_package` 分别调用
   `brew install|upgrade|uninstall --formula|--cask <name>`，
-  包名先过 `[A-Za-z0-9@._+-/]` 白名单，命令带 `HOMEBREW_NO_AUTO_UPDATE=1`；
+  包名先过 `[A-Za-z0-9@._+-/]` 白名单，默认带 `HOMEBREW_NO_AUTO_UPDATE=1`；
 - `update()` / `update_all()` 分别对应 `brew update` / `brew upgrade`；
 - Homebrew CLI 文本没有 licenses、maintainer、submitter、描述等字段，这些内容
   使用卡片的空值回退；
 - `search(keyword)` 调用 `brew search --formula <keyword>` 和
-  `brew search --cask <keyword>`（带 `HOMEBREW_NO_AUTO_UPDATE=1`，避免搜索时
+  `brew search --cask <keyword>`（默认带 `HOMEBREW_NO_AUTO_UPDATE=1`，避免搜索时
   触发自动更新），逐行取包名并通过 `pkg_available_add()` 加入可安装视图；
 - 搜索关键词只保留 `[A-Za-z0-9@._+-/]`，确保不会被拼进 shell 命令；
 - 搜索结果没有版本号，先填 `unknown`；命中已安装列表时由页面补上本地版本号。

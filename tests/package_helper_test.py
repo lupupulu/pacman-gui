@@ -74,6 +74,15 @@ class AurTest(unittest.TestCase):
         self.assertEqual(result.returncode, status, self.log.read_text())
         return [json.loads(line) for line in self.log.read_text().splitlines()]
 
+    def test_settings(self):
+        directory = self.home / ".config/pacman-gui"
+        directory.mkdir(parents=True)
+        (directory / "aur.ini").write_text(
+            "[settings]\nApiURL=https://api.invalid/\nGitURL=https://git.invalid/\nTimeout=37\n")
+        self.action("details", TEST_AUR_CONFIG="1")
+        calls = self.action("demo", TEST_AUR_CONFIG="1")
+        self.assertIn("https://git.invalid/demo.git", next(c for c in calls if "clone" in c))
+
     def test_metadata(self):
         self.action("details")
         for name in (".", "..", "../demo", "-demo"):
