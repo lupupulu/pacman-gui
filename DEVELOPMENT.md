@@ -6,7 +6,7 @@
 ## 依赖
 
 - C99 编译器（gcc / clang）
-- SDLGUI（构建前通过 Git 同步 `02fc0f9` 提交）
+- SDLGUI（构建前通过 Git 同步 `v0.0.4` 标签）
 - SDL3 + SDL3_ttf + SDL3_image 开发包
 - make
 - git（首次构建时克隆 CDS v0.5.1）
@@ -35,7 +35,8 @@ Times New Roman。没有 gettext 时 `_()` 会退化成英文原文，程序照�
 ## 编译与运行
 
 ```sh
-make          # 生成 build/pacman-gui
+make          # 默认 BUILD=RELEASE，使用 -s -O2 -flto 生成 build/pacman-gui
+make BUILD=DEBUG  # 调试构建，使用 -g，优先查找开发资源
 make run      # 编译并运行
 make debug    # ASan/UBSan 版本，查内存问题
 make app      # macOS：生成 build/pacman-gui.app
@@ -55,12 +56,12 @@ make OPT=-O3 LTO=1
 如果当前提交已经是 `v0.5.1`，`prepare-cds` 会跳过拉取。
 
 `make prepare-sdlgui` 可单独同步 SDLGUI。普通构建优先同步同级 `../sdlgui` 的
-`02fc0f9` 提交，没有同级仓库时从 `https://github.com/lupupulu/sdlgui.git` 获取该提交；
+`v0.0.4` 标签，没有同级仓库时从 `https://github.com/lupupulu/sdlgui.git` 获取该提交；
 也可用 `SDLGUI_REPO` 指定其他 Git 地址或本地路径。请在独立仓库开发，
 `src/sdlgui/` 是构建副本。有未提交修改或无法获取提交时会停止构建。
 已有目标提交时允许离线构建。`build/sdlgui.mk` 记录本次使用的提交，
 版本变化时 Make 会重新收集源文件。`make clean` 无需联网。
-`make` 会把应用图标与 SDLGUI 的默认主题/字体合并到 `build/assets/`，供开发构建运行。
+切换 BUILD 会自动重编译，无需清理。`make BUILD=DEBUG` 会把应用图标与 SDLGUI 的默认主题/字体合并到 `build/assets/`，供开发构建运行。
 
 `make` 在 macOS 上没有装 pkg-config 也能工作：Makefile 会退回
 `$(brew --prefix)` 下的 `include/` 和 `lib/`；装了 pkg-config 则自动使用
@@ -132,7 +133,8 @@ src/pacman_alpm.c/.h      libalpm 已安装包后端
 src/pacman_homebrew.c/.h  Homebrew 后端（已安装枚举与可安装包搜索）
 src/sdlgui/src/
   sdlgui.c/.h       窗口、鼠标、绘制、事件循环与高 DPI 处理
-  layout.c/.h       布局树、draft、label、list、tab、bbox 与 layout button
+  layout.c/.h       布局树、draft、label、list、tab、子窗口、bbox 与 layout button
+  vwindow.c/.h      按宽窄模式创建内嵌子窗口或独立窗口
   input.c/.h        layout_input 与输入框控件 widget_input
   widget.c/.h       按钮、开关、选择器、侧栏、滑块与设置行控件
   theme.c/.h        主题、配色、字体缓存与 TOML 配置
@@ -236,7 +238,7 @@ build/         构建产物（已被 .gitignore 忽略）
 它不会嵌入可执行文件。实际加载的旋钮保持原色，如果主题没有提供旋钮，则回退到
 lost 问号并按文字色着色。其余图标都按当前 `TEXT_CONTEXT` 的文字颜色着色，
 因此浅色和深色配色下都能看清。默认主题提供 `lost`、`knob`、`package`、
-`installed`、`install`、`update`、`delete`、`settings` 和 `warning` 图标。
+`installed`、`install`、`update`、`delete`、`info`、`settings` 和 `warning` 图标。
 
 默认主题直接加载 SDLGUI 的 `assets/default/icon/*.svg`，不需要预先渲染 PNG。
 需要同名 PNG 作为兼容回退时，可用脚本导出到 `build/theme-icons/`：
@@ -611,7 +613,7 @@ layout_label_t *label = layout_label_create(
   `pam*`、`openssl*`、`dbus*`、`mkinitcpio*`、`dracut*`、`plymouth*`、
   `sudo*`、`bash*`、`coreutils*`。
 
-`init.c` 为探索、已安装、软件包维护和设置页创建轻量占位布局，首次进入时才创建页面内容。
+`init.c` 为探索、已安装、软件包维护和信息页创建轻量占位布局，首次进入时才创建页面内容。
 隐藏满 60 秒后，主循环在事件遍历之外调用 `init_ui_release_idle_pages()` 回收控件和纹理，
 保留搜索词和滚动位置。尚在后台搜索的页面等线程完成后再回收，已有搜索结果保留在独立注册表中。
 
@@ -784,11 +786,37 @@ Linux 下运行 `make test-backends`，测试用临时目录和模拟命令验�
 - 测试时可以设置 `PACMAN_GUI_DRY_RUN=1` 只记录命令不执行；
   `PACMAN_GUI_PACMAN=/path/to/fake-pacman` 可以替换 pacman 命令做解析测试。
 
+### 后端设置
+
+侧栏“信息”显示应用信息。管理器卡片左侧通过后端注册的 `pacman_t.init_settings()` 打开设置页。回调返回未挂接的布局，由详情页接管。未注册回调时隐藏设置入口。可选的 `settings_title` 在打开时翻译，缺省使用后端名。
+详情页和设置页挂在根布局的 `layout_subwindow_t` 上，背景使用不透明配色，返回按钮或系统返回键关闭当前子窗口。
+`src/pacman_config.c` 在 `~/.config/pacman-gui/` 读写每个后端的 INI，保存时使用同目录的私有临时文件和原子重命名。
+
+- `aur.ini` 的 `[settings]` 支持 `ApiURL`、`GitURL` 和 `Timeout`。默认地址为 `https://aur.archlinux.org`，请求超时默认 12 秒。
+- `flatpak.ini` 的 `[settings]` 支持 `FlathubURL`、`SearchScope`、`UpdateScope`。范围取 `both`、`user` 或 `system`，默认 `both`。已安装枚举和更新检查始终覆盖两种范围。
+- `homebrew.ini` 的 `[environment]` 保存环境变量键值对。每次解析 brew 路径和启动命令前读取配置。用 `posix_spawn` 传递独立环境与参数，避免并发修改进程环境。空值保留继承的变量，未配置时默认禁用自动更新。
+
+### pacman 设置页：仓库与镜像源
+
+`src/pacman_sources.c` 使用 CDS/confc 逐行解析 INI，按原顺序保留重复的
+`Server` 和 `Include`。表格启用行工具栏，`src/init.c` 按行数调整高度，由外层列表滚动。
+
+- 首先显示“镜像源”。按仓库顺序收集文件，展开通配符，同一路径只显示一次。
+  每个文件按“配置项 / 值”分两列，权重为 1∶4。段名单独占一行。
+  保存仓库或切回镜像页时刷新，保留仍被引用文件的未保存编辑及其磁盘快照。
+- “仓库”读取 `/etc/pacman.conf`，跳过根层和 `[options]`。仓库名与地址的列权重为 1∶3。
+  每个仓库显示首条 `Include` 或 `Server`，保留其他指令。新增或更改地址时，
+  绝对路径写为 `Include`，网址写为 `Server`。重写仓库配置时不保留注释。
+- 镜像文件的独立注释和空行在保存时移到文件开头。保存只处理当前页改动过的文件。
+  旧文件先备份到 `~/.config/pacman-gui/backup/pacman/`，再由 Python 脚本加锁、
+  比对原内容并原子替换。新文件在同目录写好临时文件后通过硬链接创建，
+  避免覆盖刚出现的同名文件。需要权限时使用 `pkexec`。
+
 ### AUR 支持
 
 `src/pacman_aur.c` 通过 curl 获取数据，用 json-c 解析响应。Python 助手只用于 Flathub。搜索通过 RPC v5 查询，保留同名官方包的优先级。更新检查按每批最多 50 个外部包查询，只记录版本更高的结果。详情页优先读取包名目录或分包构建记录对应目录中的 PKGBUILD 和 .SRCINFO。缺少匹配的 .SRCINFO 时仅读取脚本中的静态字段并显示原文，不运行脚本。找不到可读的 PKGBUILD 时，页首提示该包非 pacman-gui 管理，再使用 RPC 和本机 pacman 查询结果。
 
-安装前通过 Git 下载包基，在 `~/.cache/pacman-gui/包名/` 中准备构建。独立的 sdlgui 窗口显示 PKGBUILD 和 .SRCINFO，关闭窗口、取消或文件改变会中止操作。重新安装时比对 Git 提交、两个文件、目标包名和产物 SHA256。缓存未命中时用 pacman -T 检查依赖，pkexec pacman -S --needed --asdeps 安装缺失的官方依赖，普通用户执行 makepkg。最后用 pkexec pacman -U 安装选中的产物。批量更新按 PackageBase 合并构建，只安装名称匹配且版本高于本机已安装版本的分包。构建没有沙箱，请只接受可信来源。删除沿用 pacman -R。
+安装前通过 Git 下载包基，在 `~/.cache/pacman-gui/包名/` 中准备构建。操作线程将 PKGBUILD 和 .SRCINFO 的快照交给主线程，通过条件变量等待审核。主线程在 sdlgui 子窗口中用 `widget_textbox_t` 展示脚本，关闭窗口、取消或文件改变会中止操作。重新安装时比对 Git 提交、两个文件、目标包名和产物 SHA256。缓存未命中时以普通用户运行 pacman -T 检查依赖，仅在缺少官方依赖时用 pkexec pacman -S --needed --asdeps 安装，普通用户执行 makepkg。最后用 pkexec pacman -U 安装选中的产物。批量更新按 PackageBase 合并构建，只安装名称匹配且版本高于本机已安装版本的分包。构建没有沙箱，请只接受可信来源。删除沿用 pacman -R。
 
 `make test-backends` 使用临时命令替身验证 Flatpak 范围、WinGet 列解析和 AUR 确认流程，不触发真实安装。
 
@@ -822,12 +850,12 @@ Makefile 在构建时检查 `PATH`、`HOMEBREW_PREFIX`、`/opt/homebrew`、
   并清掉更新字段；
 - `install_package` / `update_package` / `uninstall_package` 分别调用
   `brew install|upgrade|uninstall --formula|--cask <name>`，
-  包名先过 `[A-Za-z0-9@._+-/]` 白名单，命令带 `HOMEBREW_NO_AUTO_UPDATE=1`；
+  包名先过 `[A-Za-z0-9@._+-/]` 白名单，默认带 `HOMEBREW_NO_AUTO_UPDATE=1`；
 - `update()` / `update_all()` 分别对应 `brew update` / `brew upgrade`；
 - Homebrew CLI 文本没有 licenses、maintainer、submitter、描述等字段，这些内容
   使用卡片的空值回退；
 - `search(keyword)` 调用 `brew search --formula <keyword>` 和
-  `brew search --cask <keyword>`（带 `HOMEBREW_NO_AUTO_UPDATE=1`，避免搜索时
+  `brew search --cask <keyword>`（默认带 `HOMEBREW_NO_AUTO_UPDATE=1`，避免搜索时
   触发自动更新），逐行取包名并通过 `pkg_available_add()` 加入可安装视图；
 - 搜索关键词只保留 `[A-Za-z0-9@._+-/]`，确保不会被拼进 shell 命令；
 - 搜索结果没有版本号，先填 `unknown`；命中已安装列表时由页面补上本地版本号。
@@ -1104,19 +1132,21 @@ Linux 读取 KDE 的 `kdeglobals`，其他平台保留切片颜色。Windows 标
 
 未设置 `SDLGUI_THEME_PATH` 时，搜索路径依次是：
 
-- 可执行文件/应用包所在目录下的 `assets`、`../assets`、`themes`；开发时由构建生成到 `build/assets/`
+- 仅 DEBUG 优先查找可执行文件所在目录下的 `assets`、`../assets`、`themes`；开发时由构建生成到 `build/assets/`
 - macOS：`~/Library/Application Support/sdlgui`、`/Library/Application Support/sdlgui`、
   `/opt/homebrew/share/sdlgui`、`/usr/local/share/sdlgui`
-- Linux：`/usr/share/sdlgui`、`~/.local/share/sdlgui`、`~/.config/sdlgui`
+- Linux：`~/.local/share/sdlgui`、`~/.config/sdlgui`、`/etc/sdlgui`、`PREFIX/share/sdlgui`、`/usr/share/sdlgui`
+
+pacman-gui 的 Linux 安装把主题放到 `PREFIX/share/sdlgui`，并沿用上述默认搜索顺序，
+不覆盖 `SDLGUI_THEME_PATH`。
 
 `SDLGUI_THEME_PATH` 环境变量会完全覆盖这份列表。例如在仓库根目录测试示例主题：
 
 ```bash
-SDLGUI_THEME_PATH=build/assets ./build/pacman-gui
+SDLGUI_THEME_PATH=src/sdlgui/assets ./build/pacman-gui
 ```
 
-应用图标同理：`sdlgui_init()` 先按当前目录/绝对路径找，再找
-`<可执行文件目录>/assets` 和 `<可执行文件目录>/../assets`。
+Linux 发布构建使用 `PREFIX/share/icons/hicolor/scalable/apps/pacman-gui.svg`，调试构建使用可执行文件旁的 `assets/icon.svg`。
 macOS 的窗口图标 API 本身不生效，图标由应用包里的 `.icns` 提供。
 
 ### 主题配置格式 0.0.2
@@ -1202,14 +1232,8 @@ text = [0x232629FF, 0x4E5964FF, 0x232629FF]
 `make` 和 `make locale` 都会生成；没有安装 `msgfmt` 时跳过，界面回退英文。
 仓库里的 `po/zh_CN.po` 只翻译界面文字，日志保持英文 msgid，方便对照源码排查。
 
-运行时依次查找：
-
-1. `<可执行文件目录>/locale`
-2. `<可执行文件目录>/../locale`（开发时从 `build/` 回到仓库根）
-3. `<可执行文件目录>/../Resources/locale`（macOS 应用包）
-4. 编译时的 `SDLGUI_LOCALEDIR`（默认当前目录的 `locale`）
-
-也可以用 `-DSDLGUI_LOCALEDIR=\"...\"` 指定其他目录。
+Linux 运行时先查找 `~/.local/share/locale`，再查找 `PREFIX/share/locale`、`/usr/local/share/locale` 和 `/usr/share/locale`。
+仅 DEBUG 会继续查找可执行文件相对的 `locale`、`../locale` 和 `../Resources/locale`。macOS 和 Windows 发布包保留自己的 `locale` 目录。
 
 `sdlgui_init()` 先把 locale 固定为 C，再加载主题：
 

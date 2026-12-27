@@ -59,3 +59,18 @@
  
      (cd "$build" && zip -q -0 base.apk lib/"$abi"/*.so)
      (cd "$build/dex" && zip -q "$build/base.apk" classes.dex)
+@@ -218,5 +232,11 @@
+-    ks=$(android_debug_keystore)
++    if [ "${BUILD:-DEBUG}" = RELEASE ]; then
++        ks=$signing_dir/android.p12
++        password=file:$signing_dir/android.pass
++    else
++        ks=$(android_debug_keystore)
++        password=pass:android
++    fi
+     "$ANDROID_BUILD_TOOLS/zipalign" -f -p 4 "$build/base.apk" "$build/aligned.apk"
+-    "$ANDROID_BUILD_TOOLS/apksigner" sign --ks "$ks" --ks-pass pass:android \
+-        --key-pass pass:android --min-sdk-version "$ANDROID_MIN_API" \
++    "$ANDROID_BUILD_TOOLS/apksigner" sign --ks "$ks" --ks-pass "$password" \
++        --min-sdk-version "$ANDROID_MIN_API" \
+         --out "$out" "$build/aligned.apk" || android_die "签名失败"

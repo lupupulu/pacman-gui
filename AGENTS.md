@@ -108,6 +108,8 @@ make OPT=-Os LTO=1
 make OPT=-O3 LTO=1
 ```
 
+- 测试时，所有编译采用 BUILD=DEBUG ，只有在发布时才切换 RELEASE 测试验证。
+- 每次make，确保没有警告和报错。
 - 主程序入口和事件循环在 `src/main.c`；界面创建在 `src/init.c`。
 - 包管理器后端测试在 `tests/backends_test.c`、`tests/backends_test.py` 和
   `tests/package_helper_test.py`，用 `make test` 运行。

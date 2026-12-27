@@ -24,6 +24,15 @@
 
 #include <stddef.h>
 #include <SDL3/SDL_events.h>
+#include "sdlgui.h"
+
+#ifdef HAVE_LIBALPM
+layout_t *init_ui_aur_settings(void);
+#endif
+#if defined(__APPLE__)||(defined(__linux__)&&!defined(__ANDROID__))
+layout_t *init_ui_homebrew_settings(void);
+layout_t *init_ui_flatpak_settings(void);
+#endif
 
 /* 创建侧栏和页面布局；成功返回 1。
  * 调用前只需执行 pacman_init_all()；包列表由后台线程另行加载。 */
@@ -41,6 +50,8 @@ int init_ui_refresh_packages_batch(size_t max_items);
 int init_ui_refresh_available_packages(void);
 /* 停止搜索等 UI 后台线程；必须在 sdlgui_quit() 之前调用。 */
 void init_ui_stop_threads(void);
+/* 布局销毁前保存侧栏、当前页和软件包来源。 */
+void init_ui_save_state(void);
 /* 释放 pacman 后端和已安装包数据；应在界面销毁后调用。 */
 void init_ui_quit(void);
 

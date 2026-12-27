@@ -1,5 +1,6 @@
 #ifdef __ANDROID__
 #include <jni.h>
+#include <SDL3/SDL_system.h>
 #include <stdlib.h>
 #include <string.h>
 #include "pacman.h"
@@ -20,7 +21,7 @@ static void android_add(const char *name,const char *version,const char *id,int 
     package_t pkg={
         .from=&android_backend,.name=strdup(name),.version=strdup(version),
         .meta_data=strdup(id),.owns_meta_data=1,.description=strdup(id),
-        .stat=installed?PKG_STAT_INSTALLED:PKG_STAT_NULL,.size=(unsigned long)-1
+        .stat=installed?PKG_STAT_INSTALLED:PKG_STAT_NULL
     };
     if(installed){
         pkg_add(&pkg);

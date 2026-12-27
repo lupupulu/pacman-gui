@@ -53,7 +53,7 @@ static void add_readonly(pacman_t *backend,const char *name,const char *version)
     }
     package_t pkg={
         .from=backend,.name=(char *)name,.version=(char *)(version&&*version?version:"-"),
-        .stat=PKG_STAT_INSTALLED,.size=(unsigned long)-1
+        .stat=PKG_STAT_INSTALLED
     };
     pkg_add_borrowed(&pkg);
 }

@@ -1,7 +1,15 @@
 #undef NDEBUG
 #include <assert.h>
+#include <SDL3/SDL_timer.h>
 #include <string.h>
 #include "pacman.h"
+#include "pacman_homebrew.h"
+#include "pacman_linux.h"
+#ifdef HAVE_LIBALPM
+#include "pacman_alpm.h"
+#include "pacman_sources.h"
+#endif
+#include <stdlib.h>
 #include "init.h"
 
 void pacman_register_windows(void);
@@ -101,7 +109,15 @@ static void wait_progress(int value){
 
 static void check_progress(package_t *user,package_t *system){
     assert(init_ui("assets/icon.svg")&&init_ui_begin_refresh_packages());
-    widget_sidebar_t *sidebar=(widget_sidebar_t *)layout_root_get()->sons[0];
+    const layout_t *root=layout_root_get();
+    widget_sidebar_t *sidebar=NULL;
+    for(size_t i=0;i<root->son_size;i++){
+        if(layout_is(root->sons[i],WIDGET_SIDEBAR)){
+            sidebar=(widget_sidebar_t *)root->sons[i];
+            break;
+        }
+    }
+    assert(sidebar!=NULL);
     widget_tabs_t *tabs=widget_sidebar_get_tabs(sidebar);
     assert(tabs->pages[1]->son_size==0&&tabs->pages[2]->son_size==0&&tabs->pages[3]->son_size==0);
     widget_tabs_select(tabs,1);
@@ -173,8 +189,103 @@ static void check_progress(package_t *user,package_t *system){
     assert(((layout_vlist_t *)installed_page->sons[0])->count==rows);
 }
 
+static layout_t *test_settings_create(void){
+    layout_t *page=layout_create(sizeof(*page),NULL,1,1,NULL,ALIGN_POS_FREE,ALIGN_SIZE_FIXED);
+    assert(page);
+    page->name="test-settings";
+    return page;
+}
+
+/* 只有设置回调的后端也应能从卡片打开页面，无需登记名称。 */
+static void check_settings_callback(void){
+    pacman_t backend={.name="test-manager"};
+    assert(!layout_manager_create(&backend,backend.name,NULL,NULL));
+    backend.init_settings=test_settings_create;
+    layout_rect_t *card=layout_manager_create(&backend,backend.name,NULL,NULL);
+    layout_t *root=layout_root_get_layout();
+    assert(card&&layout_attach(&card->l,root));
+    layout_button_t *open=NULL;
+    for(size_t i=0;i<card->l.son_size;i++){
+        if(layout_is(card->l.sons[i],LAYOUT_BUTTON)){
+            open=(layout_button_t *)card->l.sons[i];
+        }
+    }
+    assert(open&&open->callback);
+    open->callback(BUTTON_STATUS_TRIGGER,open->data);
+    layout_t *tab=root->overlay;
+    assert(tab&&layout_find(tab,"test-settings"));
+    layout_detach(tab);
+    layout_delete(tab);
+    layout_detach(&card->l);
+    layout_delete(&card->l);
+}
+
+static void check_manager_settings(pacman_t *backend){
+    assert(backend->init_settings&&backend->settings_title);
+    layout_t *page=backend->init_settings();
+    assert(page&&layout_attach(page,layout_root_get_layout()));
+    page->width=900;
+    page->height=600;
+    sdlgui_render_frame();
+    layout_list_t *list=NULL;
+    widget_button_t *save=NULL;
+    for(size_t i=0;i<page->son_size;i++){
+        layout_t *child=page->sons[i];
+        if(layout_is(child,WIDGET_BUTTON)){
+            save=(widget_button_t *)child;
+        }else if(layout_is(child,LAYOUT_LIST)){
+            list=(layout_list_t *)child;
+        }
+    }
+    assert(list&&save);
+    if(!strcmp(backend->name,"homebrew")){
+        widget_table_t *env=(widget_table_t *)list->sons.arr[0];
+        assert(layout_is(env,WIDGET_TABLE)&&env->rows==6);
+        assert(widget_table_set_cell(env,4,1,getenv("HOME")));
+        assert(widget_table_set_cell(env,0,1,"https://test.invalid"));
+        assert(widget_table_insert_row(env,6));
+        assert(widget_table_set_cell(env,6,0,"PACMAN_TEST_VALUE"));
+        assert(widget_table_set_cell(env,6,1,"literal $(false) $HOME"));
+        save->callback(BUTTON_STATUS_TRIGGER,save->data);
+        pacman_t *brew=backend;
+        assert(brew->init());
+        brew->list_installed();
+        assert(brew->update());
+        assert(widget_table_set_cell(env,6,1,"second"));
+        save->callback(BUTTON_STATUS_TRIGGER,save->data);
+        assert(brew->update_all());
+        brew->search("demo");
+        assert(brew->check_updates());
+        package_t pkg={.from=brew,.name="demo",.meta_data="cask"};
+        assert(brew->install_package(&pkg));
+        assert(brew->update_package(&pkg));
+        assert(brew->uninstall_package(&pkg));
+        assert(!getenv("PACMAN_TEST_VALUE"));
+    }else{
+        assert(list->sons.size==6);
+        if(!strcmp(backend->name,"aur")){
+            widget_input_set_text((widget_input_t *)list->sons.arr[5],"37");
+        }else{
+            widget_selector_set_index((widget_selector_t *)list->sons.arr[3],1);
+            widget_selector_set_index((widget_selector_t *)list->sons.arr[5],2);
+        }
+        save->callback(BUTTON_STATUS_TRIGGER,save->data);
+    }
+    layout_detach(page);
+    layout_delete(page);
+}
+
 int main(void){
     sdlgui_init("test",900,680,NULL,NULL);
+    if(getenv("PACMAN_TEST_MANAGERS")){
+        check_settings_callback();
+        check_manager_settings(pacman_homebrew());
+        check_manager_settings(pacman_flatpak());
+#ifdef HAVE_LIBALPM
+        assert(pacman_alpm()->init_settings==init_ui_pacman_sources);
+        check_manager_settings(pacman_aur());
+#endif
+    }
     check_registry_memory();
     assert(pacman_init_all()==3);
     pacman_list_installed_all();
