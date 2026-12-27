@@ -21,7 +21,7 @@ CDS_TAG := v0.5.1
 CDS_SRC := $(CDS_DIR)/cds.c
 SDLGUI_DEP_DIR := $(SRCDIR)/sdlgui
 export SDLGUI_REPO ?= $(if $(wildcard ../sdlgui/.git),$(abspath ../sdlgui),https://github.com/lupupulu/sdlgui.git)
-SDLGUI_REF := ba3a138124a43a49fe4dc67e78bcafc72f3f3c7e
+SDLGUI_REF := v0.0.4
 SDLGUI_SRC := $(SDLGUI_DEP_DIR)/src
 SDLGUI_ASSETS := $(SDLGUI_DEP_DIR)/assets
 APP_ASSETS_DIR := build/assets
@@ -36,7 +36,7 @@ prepare-sdlgui:
 
 SDLGUI_REV_FILE := build/sdlgui.mk
 ifeq ($(MAKE_RESTARTS),)
-SDLGUI_SKIP := uninstall clean debug compdb locale prepare-cds prepare-sdlgui android apk \
+SDLGUI_SKIP := uninstall clean debug compdb locale prepare-cds prepare-sdlgui msi android apk \
                build/lost_icon.c
 ifneq ($(filter-out $(SDLGUI_SKIP),$(or $(MAKECMDGOALS),all)),)
 $(SDLGUI_REV_FILE): prepare-sdlgui
@@ -341,6 +341,10 @@ $(LOST_ICON_C): | $(LOST_ICON_GENERATOR)
 $(LOST_ICON_OBJ): $(LOST_ICON_C)
 	@mkdir -p $(dir $@) $(COMPDB_DIR)
 	$(CC) $(CFLAGS) $(COMPDB_ICON_FLAG) -c $(LOST_ICON_C) -o $@
+
+.PHONY: msi
+msi:
+	@bash tools/build-windows.sh --msi
 
 # Android APK：交叉编译 src/sdlgui 依赖副本 + 本项目源码，再用 aapt2/d8/apksigner 打包
 android:

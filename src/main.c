@@ -61,7 +61,7 @@ int main(int argc,char *argv[]){
     (void)argv;
 
     /* 应用名/版本/标识符；macOS 的菜单栏和包信息会用到 */
-    SDL_SetAppMetadata(WINDOW_TITLE,"0.0.4","io.github.lupupulu.pacman-gui");
+    SDL_SetAppMetadata(WINDOW_TITLE,"0.0.5","io.github.lupupulu.pacman-gui");
 
 #if defined(__linux__)&&!defined(__ANDROID__)
     /* 让桌面环境按 pacman-gui.desktop 匹配窗口和应用图标。 */

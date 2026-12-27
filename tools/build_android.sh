@@ -11,9 +11,18 @@ cd "$root"
 abi=${1:-x86_64}
 api=${ANDROID_MIN_API:-21}
 sdlgui_dir=${SDLGUI_DEP_DIR:-src/sdlgui}
-sdlgui_ref=ba3a138124a43a49fe4dc67e78bcafc72f3f3c7e
+sdlgui_ref=v0.0.4
+ANDROID_VERSION_CODE=5
+ANDROID_VERSION_NAME=$(cat VERSION)
+if [ "${BUILD:-DEBUG}" = RELEASE ]; then
+    signing_dir=${ANDROID_SIGNING_DIR:-$HOME/.local/share/pacman-gui/signing}
+    test -r "$signing_dir/android.p12" && test -r "$signing_dir/android.pass" || {
+        echo "缺少 Android 发布签名文件：$signing_dir" >&2
+        exit 1
+    }
+fi
 
-# SDLGUI 使用固定提交的依赖副本，Android 打包函数也由它提供。
+# SDLGUI 使用固定标签的依赖副本，Android 打包函数也由它提供。
 sh tools/prepare_sdlgui.sh "$sdlgui_dir" "$sdlgui_ref"
 if [ ! -f "$sdlgui_dir/tools/android/common.sh" ]; then
     echo "android: $sdlgui_dir 太旧，缺少 tools/android/common.sh" >&2
@@ -85,9 +94,10 @@ python3 tools/gen_android_locales.py "$locale_dir" \
 cc=$(android_cc)
 objdir=build/android/obj-$abi
 rm -rf "$objdir"
+mkdir -p "$objdir"
 
 # shellcheck disable=SC2046
-cflags="-std=c99 -O2 -g -fPIC -Wno-typedef-redefinition -D__ANDROID__=1 \
+cflags="-std=c99 -O2 -fPIC -Wno-typedef-redefinition -D__ANDROID__=1 \
  -Isrc -Ipackaging/android -I$sdlgui_dir/src $(android_headers)"
 
 sources=""
@@ -120,7 +130,7 @@ sed -i -e 's/org.libsdl.app.SDLActivity/io.github.lupupulu.pacman_gui.PackageAct
     -e '/<application$/i\    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />\n    <queries><intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent></queries>' \
     build/android/AndroidManifest.xml
 mkdir -p build/android/java build/android/deps/SDL3
-javac --release 8 -encoding UTF-8 -classpath "$ANDROID_JAR:$ANDROID_DEPS/SDL3/classes.jar" \
+javac --release 11 -encoding UTF-8 -classpath "$ANDROID_JAR:$ANDROID_DEPS/SDL3/classes.jar" \
     -d build/android/java packaging/android/PackageActivity.java
 cp "$ANDROID_DEPS/SDL3/classes.jar" build/android/deps/SDL3/classes.jar
 jar uf build/android/deps/SDL3/classes.jar -C build/android/java .
@@ -128,8 +138,12 @@ ln -sfn "$ANDROID_DEPS/SDL3/aar" build/android/deps/SDL3/aar
 for lib in SDL3_image SDL3_ttf; do
     ln -sfn "$ANDROID_DEPS/$lib" "build/android/deps/$lib"
 done
-android_debug_keystore >/dev/null
-ln -sfn "$ANDROID_DEPS/debug.keystore" build/android/deps/debug.keystore
+if [ "${BUILD:-DEBUG}" = RELEASE ]; then
+    sed -i 's/android:debuggable="true"/android:debuggable="false"/' build/android/AndroidManifest.xml
+else
+    android_debug_keystore >/dev/null
+    ln -sfn "$ANDROID_DEPS/debug.keystore" build/android/deps/debug.keystore
+fi
 ANDROID_DEPS="$root/build/android/deps"
 android_package "$root/build/android/pacman-gui-$abi.apk" pacman-gui \
     io.github.lupupulu.pacman_gui build/android/AndroidManifest.xml \

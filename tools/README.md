@@ -20,7 +20,7 @@ SDL3_ttf、SDL3_image 的 Android 预编译包到 `build/android-deps/`。
 `patches/sdlgui-android-package.patch`，使 APK 能声明并打包启动图标，并让清单显示系统状态栏。
 该补丁不修改依赖仓库，也不参与桌面构建。
 
-脚本会先同步 `src/sdlgui/` 的 `ba3a138` 依赖，再编译 `src/*.c`（不含 alpm/Homebrew 后端）、
+脚本会先同步 `src/sdlgui/` 的 `v0.0.4` 依赖，再编译 `src/*.c`（不含 alpm/Homebrew 后端）、
 SDLGUI 源码、CDS、嵌入字体和图标，最后生成 `build/android/pacman-gui-<abi>.apk`。
 `build_android.sh` 会把 `assets/` 与 SDLGUI 的默认主题/字体合并到 `build/android/assets/`，
 再由 `gen_android_assets.py` 生成清单；`src/main.c` 启动时调用
@@ -192,3 +192,10 @@ sh tools/render_icons.sh build/theme-icons
 ```
 
 需要 `rsvg-convert`（librsvg）。SVG 源文件保留在 SDLGUI 仓库中。
+
+### Android 发布签名
+
+`make BUILD=RELEASE android ABI=arm64-v8a` 生成不可调试的签名 APK。
+`ANDROID_SIGNING_DIR` 默认为 `~/.local/share/pacman-gui/signing`，目录内需提供
+单密钥的 `android.p12` 和密码文件 `android.pass`。请私下备份两者，后续升级需沿用同一证书。
+本地调试使用 `make BUILD=DEBUG android ABI=arm64-v8a`。

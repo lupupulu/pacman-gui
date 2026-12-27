@@ -2,7 +2,7 @@
 
 pacman-gui 是用 C99 和 SDL3 编写的图形化软件包管理器。它以 Arch Linux 的 pacman 和 AUR 为主，也能在同一个窗口里查看和管理其他来源的软件包。
 
-当前版本 **v0.0.4**，开发中。
+当前版本 **v0.0.5**。
 
 ## 功能
 
@@ -18,12 +18,14 @@ pacman-gui 是用 C99 和 SDL3 编写的图形化软件包管理器。它以 Arc
 
 ## 安装及使用
 
+在 [Releases](https://github.com/lupupulu/pacman-gui/releases/latest) 下载对应安装包。Windows x64 运行 MSI 后从开始菜单启动。Android arm64-v8a 从 v0.0.4 升级时需先卸载旧版，卸载会清除应用数据。
+
 ### Arch Linux 软件包
 
 已有本地软件包时，在文件所在目录安装。安装后从应用菜单打开 **pacman-gui**，或在终端运行 `pacman-gui`。请用普通用户启动程序。
 
 ```sh
-sudo pacman -U ./pacman-gui-0.0.4-1-x86_64.pkg.tar.zst
+sudo pacman -U ./pacman-gui-0.0.5-1-x86_64.pkg.tar.zst
 ```
 
 也可以用仓库中的 [PKGBUILD](packaging/arch/PKGBUILD) 构建。它从 Git 获取当前发行标签及固定版本的依赖，运行测试并打包。用普通用户执行下列命令。
@@ -47,7 +49,7 @@ make
 ./build/pacman-gui
 ```
 
-构建使用 [CDS v0.5.1](https://github.com/lupupulu/CDS/tree/v0.5.1) 和 [SDLGUI](https://github.com/lupupulu/sdlgui)。各平台固定使用支持多窗口、只读文本框、可编辑表格和窄窗口选区把手的 SDLGUI 提交 `ba3a138`。首次构建优先在同级的 `../CDS` 和 `../sdlgui` 查找指定版本，找不到仓库时从 GitHub 克隆。也可以通过 `CDS_REPO` 和 `SDLGUI_REPO` 指定来源。依赖副本放在 `src/CDS/` 和 `src/sdlgui/`，指定版本已缓存时可离线构建。
+构建使用 [CDS v0.5.1](https://github.com/lupupulu/CDS/tree/v0.5.1) 和 [SDLGUI v0.0.4](https://github.com/lupupulu/sdlgui/tree/v0.0.4)。首次构建优先在同级的 `../CDS` 和 `../sdlgui` 查找指定版本，找不到仓库时从 GitHub 克隆。也可以通过 `CDS_REPO` 和 `SDLGUI_REPO` 指定来源。依赖副本放在 `src/CDS/` 和 `src/sdlgui/`，指定版本已缓存时可离线构建。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -114,12 +116,12 @@ AUR 后端使用 C99 和 json-c，安装和更新需要 curl、Git、base-devel�
 
 - **Linux**　主要开发环境为 Arch Linux。运行时检测可用的后端。启用 Homebrew 的构建会检查 `HOMEBREW_PREFIX`、常见安装目录和 `PATH`，包括 `/home/linuxbrew/.linuxbrew`。
 - **macOS**　运行 `brew install git sdl3 sdl3_ttf sdl3_image pkgconf python gettext librsvg` 后执行 `make app`，生成 `build/pacman-gui.app`。
-- **Windows x64**　在 Linux 上使用 MinGW-w64 执行 `bash tools/build-windows.sh`，保留整个 `windows/app/` 目录。WinGet 需要启用应用执行别名。MSYS2 默认检测 `C:\msys64`，自定义安装位置可设置 `MSYS2_ROOT`。本机构建见 [Windows 构建说明](tools/win32/README.md)。
+- **Windows x64**　在 Linux 上使用 MinGW-w64 执行 `bash tools/build-windows.sh`，安装 msitools 后可用 `make msi` 生成 MSI 安装包。直接运行时保留整个 `windows/app/` 目录。WinGet 需要启用应用执行别名。MSYS2 默认检测 `C:\msys64`，自定义安装位置可设置 `MSYS2_ROOT`。本机构建见 [Windows 构建说明](tools/win32/README.md)。
 - **Android（实验性）**　安装 JDK、Android SDK、NDK、`rsvg-convert`（librsvg）和 `msgfmt`（gettext）后，执行 `make android` 生成 x86_64 模拟器版本，或执行 `make android ABI=arm64-v8a` 生成 ARM64 版本。APK 位于 `build/android/`。详见[打包工具说明](tools/README.md)。
 
 ## 主题与翻译
 
-默认主题来自 SDLGUI 依赖的 [assets/default](https://github.com/lupupulu/sdlgui/tree/ba3a138/assets/default)，由同目录的 [theme.toml](https://github.com/lupupulu/sdlgui/tree/ba3a138/assets/theme.toml) 选择。Linux 下主题安装到 `PREFIX/share/sdlgui`；仅 DEBUG 优先查找可执行文件相对的 `assets`、`../assets` 和 `themes`。RELEASE 先查用户目录（`~/.local/share/sdlgui`、`~/.config/sdlgui`），再查系统目录（`/etc/sdlgui`、`PREFIX/share/sdlgui`、`/usr/share/sdlgui`）。设置 `SDLGUI_THEME_PATH` 可覆盖搜索路径。Linux 和 macOS 使用冒号分隔路径，Windows 使用分号。安装 gettext 后执行 `make locale` 可重新生成简体中文翻译。Linux 下 DEBUG 优先查找相对可执行文件的 `locale`、`../locale` 和 `../Resources/locale`，再查用户和系统翻译目录。RELEASE 只查用户和系统翻译目录。
+默认主题来自 SDLGUI 依赖的 [assets/default](https://github.com/lupupulu/sdlgui/tree/v0.0.4/assets/default)，由同目录的 [theme.toml](https://github.com/lupupulu/sdlgui/tree/v0.0.4/assets/theme.toml) 选择。Linux 下主题安装到 `PREFIX/share/sdlgui`；仅 DEBUG 优先查找可执行文件相对的 `assets`、`../assets` 和 `themes`。RELEASE 先查用户目录（`~/.local/share/sdlgui`、`~/.config/sdlgui`），再查系统目录（`/etc/sdlgui`、`PREFIX/share/sdlgui`、`/usr/share/sdlgui`）。设置 `SDLGUI_THEME_PATH` 可覆盖搜索路径。Linux 和 macOS 使用冒号分隔路径，Windows 使用分号。安装 gettext 后执行 `make locale` 可重新生成简体中文翻译。Linux 下 DEBUG 优先查找相对可执行文件的 `locale`、`../locale` 和 `../Resources/locale`，再查用户和系统翻译目录。RELEASE 只查用户和系统翻译目录。
 
 ## 许可证
 

@@ -6,6 +6,10 @@ target=x86_64-w64-mingw32
 cc=$target-gcc
 sdk=windows/$target
 app=windows/app
+if [[ ${1:-} == --msi ]]; then
+    app=$(mktemp -d windows/msi.XXXXXXXX)
+    trap 'rm -rf "$app"' EXIT
+fi
 gui=src/sdlgui/src
 mkdir -p "$app"
 
@@ -33,11 +37,16 @@ cp -R assets/. "$app/assets/"
 cp -R src/sdlgui/assets/default "$app/assets/"
 cp src/sdlgui/assets/theme.toml src/sdlgui/assets/PacmanPixel-ASCII.ttf "$app/assets/"
 cp "$sdk"/bin/SDL3*.dll "$app/"
+cp LICENSE "$app/"
 cp -R "$sdk/share/licenses" "$app/"
 cp "$(dirname "$($cc -print-file-name=libwinpthread.a)")/../bin/libwinpthread-1.dll" "$app/"
 cp /usr/share/fonts/noto/NotoSans-Regular.ttf "$app/assets/"
 cp /usr/share/licenses/noto-fonts/LICENSE "$app/assets/NotoSans-LICENSE"
+# SDL 使用 C99 的 %zu 等格式，MinGW 默认按旧版 MSVCRT 检查。
 "$cc" -std=c99 -O2 -mwindows -DWINVER=0x0A00 -D_WIN32_WINNT=0x0A00 -Wall -Wextra -Isrc -I"$gui" -I"$sdk/include" \
-    -DSDLGUI_NO_GETTEXT -Itools/win32/compat-shared -include win_compat.h tools/win32/compat-shared/win_compat.c \
+    -D__printf__=__gnu_printf__ -DSDLGUI_NO_GETTEXT -Itools/win32/compat-shared -include win_compat.h tools/win32/compat-shared/win_compat.c \
     src/{main,init,pacman,pacman_windows}.c src/CDS/cds.c "$gui"/*.c build/{pacman_pixel_font,lost_icon}.c \
     -L"$sdk/lib" -lSDL3_ttf -lSDL3_image -lSDL3 -ldwmapi -lcomctl32 -lgdi32 -static-libgcc -pthread -o "$app/pacman-gui.exe"
+if [[ ${1:-} == --msi ]]; then
+    python3 tools/win32/build_msi.py "$app" "$(cat VERSION)"
+fi
