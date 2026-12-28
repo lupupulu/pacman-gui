@@ -179,12 +179,17 @@ static void check_progress(package_t *user,package_t *system){
     sdlgui_render_frame();
     widget_tabs_select(tabs,3);
     sdlgui_render_frame();
+    assert(tabs->pages[1]->suspended&&!tabs->pages[1]->active&&!tabs->pages[1]->enable);
+    assert(!tabs->pages[3]->suspended&&tabs->pages[3]->active&&tabs->pages[3]->enable);
+    init_ui_release_idle_pages(SDL_GetTicks());
+    assert(tabs->pages[1]->son_size==1);
     init_ui_release_idle_pages(SDL_GetTicks()+61000);
     assert(tabs->pages[3]->son_size==1);
     assert(!tabs->pages[0]->son_size&&!tabs->pages[1]->son_size&&!tabs->pages[2]->son_size);
     assert(init_ui_begin_refresh_packages());
     widget_tabs_select(tabs,1);
     sdlgui_render_frame();
+    assert(!tabs->pages[1]->suspended&&tabs->pages[1]->active&&tabs->pages[1]->enable);
     installed_page=tabs->pages[1]->sons[0];
     assert(((layout_vlist_t *)installed_page->sons[0])->count==rows);
 }
@@ -202,7 +207,7 @@ static void check_settings_callback(void){
     assert(!layout_manager_create(&backend,backend.name,NULL,NULL));
     backend.init_settings=test_settings_create;
     layout_rect_t *card=layout_manager_create(&backend,backend.name,NULL,NULL);
-    layout_t *root=layout_root_get_layout();
+    layout_t *root=(layout_t *)layout_root_get();
     assert(card&&layout_attach(&card->l,root));
     layout_button_t *open=NULL;
     for(size_t i=0;i<card->l.son_size;i++){
@@ -223,7 +228,7 @@ static void check_settings_callback(void){
 static void check_manager_settings(pacman_t *backend){
     assert(backend->init_settings&&backend->settings_title);
     layout_t *page=backend->init_settings();
-    assert(page&&layout_attach(page,layout_root_get_layout()));
+    assert(page&&layout_attach(page,(layout_t *)layout_root_get()));
     page->width=900;
     page->height=600;
     sdlgui_render_frame();

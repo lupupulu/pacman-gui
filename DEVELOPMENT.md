@@ -286,7 +286,7 @@ static void on_switch(int on,void *data){
 }
 
 widget_switch_t *sw = widget_switch_create(
-    layout_root_get_layout(),
+    layout_root_get(),
     ALIGN_POS_CENTER,ALIGN_SIZE_FIXED,
     on_switch,
     NULL
@@ -360,20 +360,20 @@ if(cb!=NULL){
 
 ```c
 widget_item_t *s = widget_item_switch_create(
-    layout_root_get_layout(), row_align,
+    layout_root_get(), row_align,
     "\\settings Enable feature",
     on_switch, NULL
 );
 
 widget_item_t *b = widget_item_with_button_create(
-    layout_root_get_layout(), row_align,
+    layout_root_get(), row_align,
     "\\package Open settings",
     "\\settings Open",
     on_button, NULL
 );
 
 widget_item_t *sel = widget_item_selector_create(
-    layout_root_get_layout(), row_align,
+    layout_root_get(), row_align,
     "Theme",
     on_theme,
     NULL,
@@ -410,7 +410,7 @@ static void on_select(size_t now,size_t from,void *data){
 }
 
 widget_selector_t *selector = widget_selector_create(
-    layout_root_get_layout(),
+    layout_root_get(),
     ALIGN_POS_CENTER_X,ALIGN_SIZE_FIXED,
     140.0f,                              // 每项宽度
     on_select,
@@ -479,7 +479,7 @@ static void on_slide(float offset,void *data){
 
 layout_list_t *list = layout_list_create(...);
 widget_slider_t *slider = widget_slider_create(
-    layout_root_get_layout(),
+    layout_root_get(),
     ALIGN_POS_RIGHT,ALIGN_SIZE_FILL_HEIGHT, // 父布局右侧
     ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
     list_content_height,                  // 内容总长度
@@ -887,7 +887,7 @@ static void tabs_size(float *w,float *h){
 }
 
 widget_selector_t *selector = widget_selector_create_title(
-    layout_root_get_layout(), selector_align, 200.0f,
+    layout_root_get(), selector_align, 200.0f,
     on_tab, NULL,                       // 用户 callback 留在 selector 上
     "\\package 软件包",
     "\\installed 已安装",
@@ -896,7 +896,7 @@ widget_selector_t *selector = widget_selector_create_title(
 );
 
 widget_tabs_t *tabs = widget_tabs_create(
-    layout_root_get_layout(),
+    layout_root_get(),
     ALIGN_POS_FREE,ALIGN_SIZE_FIXED,
     tabs_size,
     selector
@@ -947,7 +947,7 @@ TTF_Font *font = theme_obtain_font(theme_get_font(TEXT_CONTEXT),
                              theme_get_text_size(TEXT_CONTEXT));
 
 layout_input_t *input = layout_input_create(
-    layout_root_get_layout(),
+    layout_root_get(),
     320.0f,                     // 宽
     44.0f,                      // 高
     ALIGN_POS_CENTER_X,ALIGN_SIZE_FIXED,

@@ -61,7 +61,7 @@ bool __wrap_SDL_RenderPresent(SDL_Renderer *renderer){
     frame++;
     SDL_WindowID id=SDL_GetWindowID(sdlgui_get_window());
     if(frame==1){
-        widget_textbox_t *box=(widget_textbox_t *)layout_find(layout_root_get_layout(),"aur-script");
+        widget_textbox_t *box=(widget_textbox_t *)layout_find((layout_t *)layout_root_get(),"aur-script");
         if(!layout_is(box,WIDGET_TEXTBOX)||!strstr(widget_textbox_text(box),"pkgname=demo")||
             !strstr(widget_textbox_text(box),".SRCINFO")){
             abort();

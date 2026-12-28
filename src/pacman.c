@@ -1617,11 +1617,11 @@ static void package_open(int status,void *data){
     }
     /* 列表只临时挂接可见卡片，详情页由窗口的顶层布局持有。 */
     layout_t *host=&card->rect.l;
-    while(host->parent&&host->parent!=(sublayout_t *)layout_root_get_layout()){
+    while(host->parent&&host->parent!=(sublayout_t *)layout_root_get()){
         host=(layout_t *)host->parent;
     }
     if(host==&card->rect.l){
-        host=layout_root_get_layout();
+        host=(layout_t *)layout_root_get();
     }
     if(host->overlay){
         return;

@@ -22,6 +22,7 @@
 #include <SDL3/SDL.h>
 #include <ctype.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1841,7 +1842,7 @@ typedef struct {
     layout_t l;
     layout_t *content;
     size_t index;
-    Uint64 last_used;
+    Uint64 suspended_at;
     char text[128];
     float slide;
     char *icon_path;
@@ -1905,6 +1906,17 @@ static layout_t *page_content_create(page_slot_t *slot){
 /* tabs 只持有轻量占位布局。首次进入时再创建控件和纹理。 */
 static int page_slot_event(void *p,layout_event_t ev,...){
     page_slot_t *slot=p;
+    if(ev==LAYOUT_EV_SUSPEND){
+        va_list args;
+        va_start(args,ev);
+        int suspended=va_arg(args,int);
+        va_end(args);
+        slot->l.enable=!suspended;
+        if(suspended){
+            slot->suspended_at=SDL_GetTicks();
+        }
+        return 0;
+    }
     if(ev==LAYOUT_EV_CLEAR){
         free(slot->icon_path);
         return 0;
@@ -1913,7 +1925,6 @@ static int page_slot_event(void *p,layout_event_t ev,...){
         return LAYOUT_EVENT_UNHANDLED;
     }
     layout_update(p);
-    slot->last_used=SDL_GetTicks();
     if(slot->content){
         return 0;
     }
@@ -1945,7 +1956,7 @@ void init_ui_release_idle_pages(Uint64 now){
     widget_tabs_t *tabs=main_sidebar->tabs;
     for(size_t i=0;i<PAGE_COUNT;i++){
         page_slot_t *slot=(page_slot_t *)tabs->pages[i];
-        if(i==tabs->now_page||!slot->content||now<slot->last_used||now-slot->last_used<60000){
+        if(!slot->l.suspended||!slot->content||now<slot->suspended_at||now-slot->suspended_at<60000){
             continue;
         }
         if(i==PAGE_EXPLORE){
@@ -2083,22 +2094,14 @@ void init_ui_save_state(void){
 
 int init_ui(const char *icon_path){
     layout_root_update();
-    const widget_sidebar_item_t navigation[PAGE_COUNT]={
+    widget_sidebar_item_t navigation[PAGE_COUNT]={
         {.text=_("Explore"),.icon="package"},
         {.text=_("Installed"),.icon="installed"},
         {.text=_("Packages"),.icon="update"},
         {.text=_("Information"),.icon="info"}
     };
     size_t count=sizeof(navigation)/sizeof(navigation[0]);
-    widget_sidebar_t *sidebar=widget_sidebar_create(layout_root_get_layout(),ALIGN_POS_CENTER,ALIGN_SIZE_FILL,
-        400.0f,_("Software"),navigation,count);
-    if(sidebar==NULL){
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("Failed to create main tabs"));
-        return 0;
-    }
-
-    widget_tabs_t *tabs=sidebar->tabs;
-    layout_t *pages[PAGE_COUNT]={0};
+    widget_sidebar_t *sidebar=NULL;
     for(size_t i=0;i<count;i++){
         page_slot_t *slot=layout_create(
             sizeof(*slot),NULL,0,0,page_slot_event,ALIGN_POS_FREE,ALIGN_SIZE_FIXED
@@ -2106,7 +2109,7 @@ int init_ui(const char *icon_path){
         if(!slot){
             goto fail;
         }
-        pages[i]=&slot->l;
+        navigation[i].layout=&slot->l;
         slot->index=i;
         if(i==PAGE_INFORMATION&&icon_path){
             slot->icon_path=page_strdup(icon_path);
@@ -2116,14 +2119,12 @@ int init_ui(const char *icon_path){
         }
     }
 
-    widget_set_tabs(tabs,pages,count);
-    if(tabs->page_count!=count){
+    sidebar=widget_sidebar_create(
+        layout_root_get(),ALIGN_POS_CENTER,ALIGN_SIZE_FILL,
+        400.0f,_("Software"),navigation,count
+    );
+    if(!sidebar){
         goto fail;
-    }
-    for(size_t i=0;i<count;i++){
-        if(tabs->pages[i]!=pages[i]){
-            goto fail;
-        }
     }
 
     filters=package_filters_create(sidebar);
@@ -2137,13 +2138,16 @@ int init_ui(const char *icon_path){
     return 1;
 
 fail:
-    for(size_t i=0;i<count;i++){
-        if(pages[i]!=NULL&&pages[i]->parent==NULL){
-            layout_delete(pages[i]);
+    if(sidebar){
+        layout_detach(&sidebar->l);
+        layout_delete(&sidebar->l);
+    }else{
+        for(size_t i=0;i<count;i++){
+            if(navigation[i].layout){
+                layout_delete(navigation[i].layout);
+            }
         }
     }
-    layout_detach(&sidebar->l);
-    layout_delete(&sidebar->l);
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("Failed to create main tabs"));
     return 0;
 }
