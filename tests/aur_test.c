@@ -27,13 +27,16 @@ int alpm_run_cancelable(char *const args[],char **output,SDL_AtomicInt *stop){
     if(getenv("OFFLINE")){
         abort();
     }
+    if(!strcmp(args[0],"/usr/bin/curl")&&strstr(args[10],"%2D%64%65%62%75%67")){
+        abort();
+    }
     if(getenv("TEST_AUR_CONFIG")&&!strcmp(args[0],"/usr/bin/curl")&&
         (strcmp(args[4],"37")||strncmp(args[10],"https://api.invalid/",strlen("https://api.invalid/"))||
         strstr(args[10],"invalid//"))){
         abort();
     }
     if(!strcmp(args[0],"/usr/bin/pacman")){
-        *output=strdup("demo 1\nextra 1\n");
+        *output=strdup("demo 1\ndemo-debug 1\nextra 1\n");
     }else if(strstr(args[10],"/cgit/")){
         *output=strdup("# Author: Ana\n# Contributor: Bea\npkgname=demo\n# Author: ignored");
     }else{
@@ -100,7 +103,7 @@ static SDL_AtomicInt finished;
 static int result;
 
 static void *install_thread(void *name){
-    result=pacman_aur_install(name);
+    result=getenv("LOCAL_BUILD")?pacman_aur_install_file(name):pacman_aur_install(name);
     SDL_SetAtomicInt(&finished,1);
     return NULL;
 }

@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+# 当前部署的真实路径可由宿主访问。不要使用 PATH 中可能存在的其他 pacman-gui。
+files=$(sed -n 's/^app-path=//p' /.flatpak-info)
+case "$files" in
+    /*/files) ;;
+    *) echo "Cannot locate the installed pacman-gui deployment" >&2; exit 1 ;;
+esac
+exec flatpak-spawn --host --watch-bus --directory=/ "$files/libexec/pacman-gui" "$@"

@@ -11,7 +11,7 @@ cd "$root"
 abi=${1:-x86_64}
 api=${ANDROID_MIN_API:-21}
 sdlgui_dir=${SDLGUI_DEP_DIR:-src/sdlgui}
-sdlgui_ref=1fd2122486a865a2e1eda768bbb4ab4c5f7902e6
+sdlgui_ref=552eb3e6b1889db40503acd4c0742eee3570535f
 ANDROID_VERSION_CODE=5
 ANDROID_VERSION_NAME=$(cat VERSION)
 if [ "${BUILD:-DEBUG}" = RELEASE ]; then

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>@ID@</id>
+  <name>pacman-gui</name>
+  <summary>Manage Arch Linux packages, AUR builds and Flatpaks</summary>
+  <summary xml:lang="zh_CN">管理 Arch Linux 软件包、AUR 构建和 Flatpak 应用</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LGPL-3.0-or-later</project_license>
+  <description>
+    <p>This build runs the bundled package manager on the host via flatpak-spawn. It requires an Arch Linux host with pacman and compatible system libraries.</p>
+    <p xml:lang="zh_CN">此版本通过 flatpak-spawn 在宿主机上运行包内的软件包管理器，需要安装 pacman 和兼容系统库的 Arch Linux 主机。</p>
+  </description>
+  <launchable type="desktop-id">@ID@.desktop</launchable>
+  <url type="homepage">https://github.com/lupupulu/pacman-gui</url>
+  <developer id="io.github.lupupulu"><name>Zhang Cw</name></developer>
+  <releases><release version="@VERSION@" date="@DATE@"/></releases>
+</component>

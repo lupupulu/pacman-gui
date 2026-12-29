@@ -637,6 +637,9 @@ typedef struct {
     pacman_t *backend;
     pacman_action_t action;
     int result;
+    char *file;
+    int bundle;
+    char diagnostic[512];
     int (*maintenance)(void);
     int all;
     int digits;
@@ -701,8 +704,11 @@ int pacman_action_execute(const char *const *args){
         return 0;
     }
     SDL_Process *process=NULL;
+    int bundle=action_job.bundle;
     if(SDL_SetPointerProperty(props,SDL_PROP_PROCESS_CREATE_ARGS_POINTER,(void *)args)&&
-        SDL_SetNumberProperty(props,SDL_PROP_PROCESS_CREATE_STDIN_NUMBER,SDL_PROCESS_STDIO_INHERITED)&&
+        (!bundle||SDL_SetBooleanProperty(props,SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN,true))&&
+        SDL_SetNumberProperty(props,SDL_PROP_PROCESS_CREATE_STDIN_NUMBER,
+            bundle?SDL_PROCESS_STDIO_NULL:SDL_PROCESS_STDIO_INHERITED)&&
         SDL_SetNumberProperty(props,SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER,SDL_PROCESS_STDIO_APP)){
         process=SDL_CreateProcessWithProperties(props);
     }
@@ -713,11 +719,22 @@ int pacman_action_execute(const char *const *args){
     }
     SDL_IOStream *stream=SDL_GetProcessOutput(process);
     char buffer[4096];
+    size_t length=0;
     int status=-1;
     for(;;){
         int done=SDL_WaitProcess(process,false,&status);
         size_t n=stream?SDL_ReadIO(stream,buffer,sizeof(buffer)):0;
-        if(n){
+        if(n&&bundle){
+            /* 非交互安装输出的是分阶段消息，保留最后一条诊断供主线程显示。 */
+            for(size_t i=0;i<n;i++){
+                if(buffer[i]=='\n'||buffer[i]=='\r'){
+                    length=0;
+                }else if(length+1<sizeof(action_job.diagnostic)){
+                    action_job.diagnostic[length++]=buffer[i];
+                    action_job.diagnostic[length]=0;
+                }
+            }
+        }else if(n){
             pacman_action_output(buffer,n);
         }
         if(done){
@@ -728,7 +745,7 @@ int pacman_action_execute(const char *const *args){
         }
     }
     SDL_DestroyProcess(process);
-    if(status!=0){
+    if(status!=0&&!bundle){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,_("%s exited with status %d"),args[0],status);
     }
     return status==0;
@@ -756,7 +773,11 @@ static void *pacman_action_thread(void *data){
     int result=0;
 
     if(job->backend!=NULL){
-        if(job->maintenance){
+        if(job->file){
+            result=job->backend->install_file(job->file);
+            SDL_free(job->file);
+            job->file=NULL;
+        }else if(job->maintenance){
             result=job->maintenance();
         }else if(job->action==PACMAN_ACTION_INSTALL&&job->backend->install_package!=NULL){
             result=job->backend->install_package(&job->pkg);
@@ -821,6 +842,26 @@ int pacman_maintenance_start(pacman_t *backend,int all){
     action_job.all=all;
     snprintf(action_job.name,sizeof(action_job.name),"%s",backend->name);
     return action_launch();
+}
+
+int pacman_file_start(pacman_t *backend,const char *name,const char *path){
+    if(!backend||!backend->install_file||!path||!name||strlen(name)>=sizeof(action_job.name)||
+        action_running||!pacman_installed_ready()){
+        return 0;
+    }
+    memset(&action_job,0,sizeof(action_job));
+    action_job.backend=backend;
+    action_job.action=PACMAN_ACTION_INSTALL;
+    SDL_strlcpy(action_job.name,name,sizeof(action_job.name));
+    action_job.file=SDL_strdup(path);
+    action_job.bundle=!strcmp(backend->name,"flatpak");
+    action_display=(package_t){.from=backend,.name=action_job.name};
+    if(!action_job.file||!action_launch()){
+        SDL_free(action_job.file);
+        action_job.file=NULL;
+        return 0;
+    }
+    return 1;
 }
 
 int pacman_action_start(package_t *pkg,pacman_action_t action){
@@ -901,6 +942,9 @@ int pacman_action_poll(void){
     }else if(action_job.action==PACMAN_ACTION_INSTALL){
         if(action_job.result){
             sdlgui_message_fmt(_("Installed %s successfully"),action_job.name);
+        }else if(action_job.diagnostic[0]){
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,"%s",action_job.diagnostic);
+            sdlgui_message_fmt("%s",action_job.diagnostic);
         }else{
             sdlgui_message_fmt(_("Failed to install %s"),action_job.name);
         }
@@ -1373,7 +1417,7 @@ static const char *package_action_text(layout_package_t *card){
 /* 仅为正在执行操作的卡片创建进度控件，避免为整份已安装列表分配纹理。 */
 static void package_update_progress(layout_package_t *card,float x,float center){
     const char *action=package_action_text(card);
-    if(!action&&(!card->progress||!card->progress->l.enable)){
+    if(!action&&(!card->status||!card->status->l.enable)&&(!card->progress||!card->progress->l.enable)){
         return;
     }
     if(!card->progress){
@@ -1385,7 +1429,8 @@ static void package_update_progress(layout_package_t *card,float x,float center)
         }
     }
     int running=action!=NULL;
-    card->progress->l.enable=running;
+    int text_only=action_job.bundle&&!action_job.maintenance;
+    card->progress->l.enable=running&&!text_only;
     if(card->status){
         card->status->l.enable=running;
     }
@@ -1402,7 +1447,7 @@ static void package_update_progress(layout_package_t *card,float x,float center)
 
     int percent=pacman_action_progress();
     widget_progress_set_value(card->progress,percent<0?1.0f:percent/100.0f);
-    widget_progress_set_busy(card->progress,percent<0||percent==100);
+    widget_progress_set_busy(card->progress,!text_only&&(percent<0||percent==100));
     package_set_box(&card->progress->l,x,center+12.0f,PACKAGE_PRIMARY_WIDTH,card->progress->l.height);
 
     char text[160];
@@ -1427,7 +1472,7 @@ static void package_update_progress(layout_package_t *card,float x,float center)
         }
     }
     if(card->status){
-        package_set_box(&card->status->l,x,center-30.0f,PACKAGE_PRIMARY_WIDTH,38.0f);
+        package_set_box(&card->status->l,x,center-(text_only?19.0f:30.0f),PACKAGE_PRIMARY_WIDTH,38.0f);
     }
 }
 

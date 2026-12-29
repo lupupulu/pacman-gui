@@ -288,6 +288,79 @@ static int flatpak_action(package_t *pkg,const char *action){
     return pacman_action_execute(args);
 }
 
+/* Flatpak 是可选依赖。GObject 类型注册后需保留库，避免重复加载时类型失效。 */
+static char *flatpak_bundle_info(const char *path,char **ref,char **commit){
+    static SDL_SharedObject *library;
+    size_t len=strlen(path);
+    if(len<=8||strcmp(path+len-8,".flatpak")){
+        return NULL;
+    }
+    if(!library){
+        library=SDL_LoadObject("libflatpak.so.0");
+    }
+    if(!library){
+        return NULL;
+    }
+    void *(*new_file)(const char *)=(void *(*)(const char *))SDL_LoadFunction(library,"g_file_new_for_path");
+    void *(*new_bundle)(void *,void *)=(void *(*)(void *,void *))SDL_LoadFunction(library,"flatpak_bundle_ref_new");
+    const char *(*get_name)(void *)=(const char *(*)(void *))SDL_LoadFunction(library,"flatpak_ref_get_name");
+    void (*unref)(void *)=(void (*)(void *))SDL_LoadFunction(library,"g_object_unref");
+    if(!new_file||!new_bundle||!get_name||!unref){
+        return NULL;
+    }
+    void *file=new_file(path);
+    if(!file){
+        return NULL;
+    }
+    void *bundle=new_bundle(file,NULL);
+    unref(file);
+    if(!bundle){
+        return NULL;
+    }
+    const char *id=get_name(bundle);
+    char *name=id?SDL_strdup(id):NULL;
+    if(ref&&commit){
+        const char *(*format)(void *)=(const char *(*)(void *))SDL_LoadFunction(library,"flatpak_ref_format_ref_cached");
+        const char *(*revision)(void *)=(const char *(*)(void *))SDL_LoadFunction(library,"flatpak_ref_get_commit");
+        if(format&&revision&&format(bundle)&&revision(bundle)){
+            *ref=SDL_strdup(format(bundle));
+            *commit=SDL_strdup(revision(bundle));
+        }
+    }
+    unref(bundle);
+    return name;
+}
+
+static char *flatpak_inspect_file(const char *path){
+    return flatpak_bundle_info(path,NULL,NULL);
+}
+
+static int flatpak_install_file(const char *path){
+    const char *args[]={"flatpak","install","--user","--bundle","--noninteractive","--no-related","--",path,NULL};
+    if(getenv("PACMAN_GUI_DRY_RUN")||pacman_action_execute(args)){
+        return 1;
+    }
+
+    /* 重复导入同一构建时 Flatpak 返回失败。只在完整引用和提交均匹配时视作已完成。 */
+    char *ref=NULL,*commit=NULL;
+    char *name=flatpak_bundle_info(path,&ref,&commit);
+    int installed=0;
+    if(name&&ref&&commit){
+        SDL_AtomicInt stop={0};
+        const char *query[]={"flatpak","info","--user","--show-commit","--",ref,NULL};
+        char *current=pacman_read_command(query,&stop);
+        if(current){
+            current[strcspn(current,"\r\n")]=0;
+            installed=!strcmp(current,commit);
+            free(current);
+        }
+    }
+    SDL_free(name);
+    SDL_free(ref);
+    SDL_free(commit);
+    return installed;
+}
+
 static int flatpak_install(package_t *pkg){
     return flatpak_action(pkg,"install");
 }
@@ -610,6 +683,7 @@ static pacman_t flatpak={
     .create_description=flatpak_details,
     .init_settings=init_ui_flatpak_settings,
     .settings_title="Flatpak settings",
+    .inspect_file=flatpak_inspect_file,.install_file=flatpak_install_file,
     .name="flatpak",.update=flatpak_sources,.update_all=flatpak_all,.official=1,.update_only=1,.list_installed=flatpak_list,
     .query_installed=flatpak_query,.search=flatpak_search,.check_updates=flatpak_updates,.install_package=flatpak_install,
     .update_package=flatpak_update,.uninstall_package=flatpak_remove

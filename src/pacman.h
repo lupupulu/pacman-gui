@@ -104,6 +104,9 @@ struct pacman_t {
     int (*query_installed)(package_t *pkg);
 
     /* 返回 1 表示成功，0 表示失败，也可上报取消或转交系统。 */
+    /* 检查本地包，返回由调用方 SDL_free 的包名。 */
+    char *(*inspect_file)(const char *path);
+    int (*install_file)(const char *path);
     int (*install_package)(package_t *pkg);
     int (*update_package)(package_t *pkg);
     int (*uninstall_package)(package_t *pkg);
@@ -231,6 +234,7 @@ typedef enum{
 /* 启动一个后台操作；已有操作在跑、后端不支持或包名非法时返回 0。
  * 包的 name 等字段在启动时会复制，后台线程不会继续引用注册表里的
  * package_t，因此搜索/刷新可以同时发生。 */
+int pacman_file_start(pacman_t *backend,const char *name,const char *path);
 int pacman_action_start(package_t *pkg,pacman_action_t action);
 /* 是否有操作仍在运行。 */
 int pacman_action_busy(void);

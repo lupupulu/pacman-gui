@@ -38,10 +38,12 @@
 #include <alpm.h>
 #include "CDS/darray.h"
 #include "pacman_aur.h"
+#include "pacman_config.h"
 
 static pacman_t alpm_backend;
 static pacman_t *alpm_self(void);
 static void alpm_search_aur(const char *keyword);
+static int alpm_is_foreign_name(const char *name);
 static int alpm_check_aur_updates(void);
 static int alpm_run_aur_action(package_t *pkg,int action);
 /* pacman -Qm 的缓存，用于查询本地包是否来自 AUR。 */
@@ -523,6 +525,8 @@ static int aur_update_all(void){
 pacman_t *pacman_aur(void){
     static pacman_t aur={
         .name="aur",
+        .inspect_file=pacman_aur_inspect_file,
+        .install_file=pacman_aur_install_file,
         .init_settings=init_ui_aur_settings,
         .settings_title="AUR settings"
     };
@@ -603,9 +607,18 @@ static int alpm_run_package_action(package_t *pkg,int action){
     for(size_t i=0;i<operation_count&&used+3<sizeof(argv)/sizeof(argv[0]);i++){
         argv[used++]=operation[i];
     }
+    char debug[NAME_MAX+1];
     if(pkg){
         argv[used++]="--";
         argv[used++]=pkg->name;
+        if(action==2&&pkg->foreign&&!alpm_foreign_unknown&&strlen(pkg->name)+6<sizeof(debug)){
+            ini_t doc=pacman_config_load("aur");
+            snprintf(debug,sizeof(debug),"%s-debug",pkg->name);
+            if(!strcmp(pacman_config_get(&doc,"RemoveDebug","0"),"1")&&alpm_is_foreign_name(debug)){
+                argv[used++]=debug;
+            }
+            ini_unload(&doc);
+        }
     }
     argv[used]=NULL;
 
@@ -635,6 +648,26 @@ static int alpm_update_sources(void){
 
 static int alpm_update_all(void){
     return alpm_run_package_action(NULL,4);
+}
+
+static char *alpm_inspect_file(const char *path){
+    alpm_handle_t *handle=alpm_open();
+    if(!handle){
+        return NULL;
+    }
+    alpm_pkg_t *pkg=NULL;
+    char *name=NULL;
+    if(!alpm_pkg_load(handle,path,0,0,&pkg)){
+        name=SDL_strdup(alpm_pkg_get_name(pkg));
+        alpm_pkg_free(pkg);
+    }
+    alpm_release(handle);
+    return name;
+}
+
+static int alpm_install_file(const char *path){
+    const char *args[]={"/usr/bin/pkexec","/usr/bin/pacman","-U","--noconfirm","--",path,NULL};
+    return getenv("PACMAN_GUI_DRY_RUN")||pacman_action_execute(args+(geteuid()==0));
 }
 
 static int alpm_install_package(package_t *pkg){
@@ -781,6 +814,21 @@ static void alpm_mark_foreign(void){
         }
     }
     free(text);
+    /* 保留完整 foreign 名单供卸载使用，只折叠有对应主包的调试包。 */
+    for(size_t i=0;!alpm_foreign_unknown&&i<alpm_foreign_name_count;i++){
+        const char *name=alpm_foreign_names[i];
+        size_t len=strlen(name);
+        if(len>6&&!strcmp(name+len-6,"-debug")){
+            char *parent=alpm_strdup(name);
+            if(parent){
+                parent[len-6]=0;
+            }
+            if(parent&&alpm_is_foreign_name(parent)){
+                pkg_del(pacman_installed_find(alpm_self(),name));
+            }
+            free(parent);
+        }
+    }
 }
 
 static void alpm_list_installed(void){
@@ -1185,6 +1233,7 @@ static pacman_t alpm_backend={
     .list_installed=alpm_list_installed,
     .search=alpm_search,
     .query_installed=alpm_query_installed,
+    .inspect_file=alpm_inspect_file,.install_file=alpm_install_file,
     .install_package=alpm_install_package,
     .update_package=alpm_update_package,
     .uninstall_package=alpm_uninstall_package,

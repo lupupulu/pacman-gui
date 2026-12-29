@@ -11,6 +11,7 @@
 #endif
 #include <stdlib.h>
 #include "init.h"
+#include "vwindow.h"
 
 void pacman_register_windows(void);
 
@@ -107,6 +108,72 @@ static void wait_progress(int value){
     sdlgui_render_frame();
 }
 
+static void check_drop_layer(const layout_t *root,int active){
+    size_t layers=root->son_size;
+    SDL_Event drop={.drop={.type=SDL_EVENT_DROP_BEGIN}};
+    if(!init_ui_handle_event(&drop)){
+        sdlgui_handle_event(&drop);
+    }
+    assert(root->son_size==layers+active);
+    drop.type=SDL_EVENT_DROP_POSITION;
+    if(!init_ui_handle_event(&drop)){
+        sdlgui_handle_event(&drop);
+    }
+    assert(root->son_size==layers+active);
+    drop.type=SDL_EVENT_DROP_COMPLETE;
+    if(!init_ui_handle_event(&drop)){
+        sdlgui_handle_event(&drop);
+    }
+    assert(root->son_size==layers);
+}
+
+static char *inspect_drop(const char *path){
+    assert(!strcmp(path,getenv("TEST_INVALID")));
+    return SDL_strdup("DropTest");
+}
+
+static vwindow_message_box_t *open_drop_prompt(pacman_t *backend){
+    char *(*inspect)(const char *)=backend->inspect_file;
+    backend->inspect_file=inspect_drop;
+    char *path=SDL_strdup(getenv("TEST_INVALID"));
+    SDL_Event drop={.drop={.type=SDL_EVENT_DROP_FILE,.data=path}};
+    if(!init_ui_handle_event(&drop)){
+        sdlgui_handle_event(&drop);
+    }
+    SDL_free(path);
+    backend->inspect_file=inspect;
+    layout_window_t *window=sdlgui_window_main();
+    assert(sdlgui_window_current()==window&&!pacman_action_busy());
+    vwindow_message_box_t *box=window->window_mode==LAYOUT_WINDOW_WIDE?
+        (vwindow_message_box_t *)window->next:(vwindow_message_box_t *)window->l.overlay;
+    assert(box&&box->confirm&&box->cancel&&strstr(box->message->text.context,"DropTest"));
+    return box;
+}
+
+static void check_drop_prompt(pacman_t *backend){
+    layout_window_t *window=sdlgui_window_main();
+    window->forced_window_mode=LAYOUT_WINDOW_NARROW;
+    layout_root_resize(900,680);
+    vwindow_message_box_t *box=open_drop_prompt(backend);
+    assert(vwindow_is_embedded(&box->l));
+    box->cancel->callback(BUTTON_STATUS_TRIGGER,box->cancel->data);
+    sdlgui_render_frame();
+    sdlgui_render_frame();
+    assert(!pacman_action_busy()&&!window->l.overlay);
+
+    window->forced_window_mode=LAYOUT_WINDOW_AUTO;
+    layout_root_resize(900,680);
+    box=open_drop_prompt(backend);
+    assert(!vwindow_is_embedded(&box->l));
+    vwindow_close(&box->l);
+    sdlgui_render_frame();
+    assert(!window->next&&!pacman_action_busy());
+
+    box=open_drop_prompt(backend);
+    box->confirm->callback(BUTTON_STATUS_TRIGGER,box->confirm->data);
+    assert(pacman_action_busy());
+}
+
 static void check_progress(package_t *user,package_t *system){
     assert(init_ui("assets/icon.svg")&&init_ui_begin_refresh_packages());
     const layout_t *root=layout_root_get();
@@ -120,8 +187,10 @@ static void check_progress(package_t *user,package_t *system){
     assert(sidebar!=NULL);
     widget_tabs_t *tabs=widget_sidebar_get_tabs(sidebar);
     assert(tabs->pages[1]->son_size==0&&tabs->pages[2]->son_size==0&&tabs->pages[3]->son_size==0);
+    check_drop_layer(root,1);
     widget_tabs_select(tabs,1);
     sdlgui_render_frame();
+    check_drop_layer(root,1);
     assert(tabs->pages[1]->son_size==1);
     layout_t *page=tabs->pages[1]->sons[0];
     layout_vlist_t *list=(layout_vlist_t *)page->sons[0];
@@ -130,6 +199,21 @@ static void check_progress(package_t *user,package_t *system){
     assert(rows==pacman_package_count());
 
     pacman_t *backend=user->from;
+    /* 本地 Flatpak 没有连续进度，显示安装状态并保持进度条隐藏。 */
+    check_drop_prompt(backend);
+    sdlgui_render_frame();
+    assert(page->son_size==children+1);
+    layout_t *bundle=page->sons[children];
+    widget_progress_t *progress=(widget_progress_t *)bundle->sons[bundle->son_size-2];
+    assert(layout_is(progress,WIDGET_PROGRESS)&&!progress->busy&&!progress->l.enable);
+    assert(bundle->sons[bundle->son_size-1]->enable);
+    Uint64 begin=SDL_GetTicks();
+    while(!pacman_action_poll()){
+        assert(SDL_GetTicks()-begin<5000);
+        SDL_Delay(1);
+    }
+    sdlgui_render_frame();
+    assert(page->son_size==children);
     int (*update)(package_t *)=backend->update_package;
     backend->update_package=test_update;
     assert(pacman_action_start(user,PACMAN_ACTION_UPDATE));
@@ -158,6 +242,7 @@ static void check_progress(package_t *user,package_t *system){
 
     widget_tabs_select(tabs,2);
     sdlgui_render_frame();
+    check_drop_layer(root,0);
     layout_list_t *managers=(layout_list_t *)tabs->pages[2]->sons[0]->sons[0];
     assert(managers->sons.size==1);
     layout_t *manager=managers->sons.arr[0];
@@ -179,6 +264,7 @@ static void check_progress(package_t *user,package_t *system){
     sdlgui_render_frame();
     widget_tabs_select(tabs,3);
     sdlgui_render_frame();
+    check_drop_layer(root,0);
     assert(tabs->pages[1]->suspended&&!tabs->pages[1]->active&&!tabs->pages[1]->enable);
     assert(!tabs->pages[3]->suspended&&tabs->pages[3]->active&&tabs->pages[3]->enable);
     init_ui_release_idle_pages(SDL_GetTicks());
@@ -267,10 +353,16 @@ static void check_manager_settings(pacman_t *backend){
         assert(brew->uninstall_package(&pkg));
         assert(!getenv("PACMAN_TEST_VALUE"));
     }else{
-        assert(list->sons.size==6);
         if(!strcmp(backend->name,"aur")){
-            widget_input_set_text((widget_input_t *)list->sons.arr[5],"37");
+            assert(list->sons.size==8);
+            for(size_t i=4;i<=5;i++){
+                widget_checkbox_t *check=(widget_checkbox_t *)list->sons.arr[i];
+                assert(layout_is(check,WIDGET_CHECKBOX)&&!check->on);
+                widget_checkbox_set(check,1);
+            }
+            widget_input_set_text((widget_input_t *)list->sons.arr[7],"37");
         }else{
+            assert(list->sons.size==6);
             widget_selector_set_index((widget_selector_t *)list->sons.arr[3],1);
             widget_selector_set_index((widget_selector_t *)list->sons.arr[5],2);
         }
@@ -286,9 +378,14 @@ int main(void){
         check_settings_callback();
         check_manager_settings(pacman_homebrew());
         check_manager_settings(pacman_flatpak());
+        assert(!pacman_flatpak()->inspect_file(getenv("TEST_INVALID")));
 #ifdef HAVE_LIBALPM
         assert(pacman_alpm()->init_settings==init_ui_pacman_sources);
         check_manager_settings(pacman_aur());
+        assert(!pacman_alpm()->inspect_file(getenv("TEST_INVALID")));
+        char *name=pacman_alpm()->inspect_file(getenv("TEST_ARCHIVE"));
+        assert(name&&!strcmp(name,"local-demo"));
+        SDL_free(name);
 #endif
     }
     check_registry_memory();

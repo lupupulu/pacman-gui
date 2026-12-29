@@ -472,3 +472,24 @@ msgstr "设置已保存"
 
 msgid "Could not save settings"
 msgstr "无法保存设置"
+
+msgid "Install debug packages"
+msgstr "安装debug包"
+
+msgid "Remove debug packages"
+msgstr "删除debug包"
+
+msgid "Drop here to install"
+msgstr "拖拽到此处安装"
+
+msgid "Install local package"
+msgstr "安装本地软件包"
+
+msgid "Install %s using %s? Only install packages you trust.\n\n%s"
+msgstr "使用 %2$s 安装 %1$s 吗？请仅安装可信来源的软件包。\n\n%3$s"
+
+msgid "Unsupported or invalid package file"
+msgstr "不支持的安装包格式或文件无效"
+
+msgid "Will be generated after approval"
+msgstr "确认后生成"

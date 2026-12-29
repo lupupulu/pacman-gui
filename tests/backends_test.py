@@ -1,5 +1,7 @@
 """用隔离的 PATH、Wine 前缀和 Android 清单验证后端，不调用真实包管理器。"""
+import io
 import os
+import tarfile
 from pathlib import Path
 import subprocess
 import tempfile
@@ -63,6 +65,15 @@ esac
     msys.chmod(0o755)
     env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
                SDLGUI_THEME_PATH=str(Path("src/sdlgui/assets").resolve()), MSYS2_ROOT=tmp, HOME=tmp, WINEPREFIX=tmp, XDG_DATA_HOME=tmp, PATH=tmp)
+    archive = root / "local package.pkg.tar"
+    with tarfile.open(archive, "w") as out:
+        data = b"pkgname = local-demo\npkgver = 1-1\narch = any\nsize = 0\n"
+        info = tarfile.TarInfo(".PKGINFO")
+        info.size = len(data)
+        out.addfile(info, io.BytesIO(data))
+    invalid = root / "invalid package.flatpak"
+    invalid.write_bytes(b"not a package")
+    env.update(TEST_ARCHIVE=str(archive), TEST_INVALID=str(invalid))
     env["PACMAN_TEST_MANAGERS"] = "1"
     env.pop("PACMAN_TEST_VALUE", None)
     subprocess.run(["./build/backends-test"], env=env, check=True, timeout=15)
@@ -79,8 +90,10 @@ esac
     config = root / ".config/pacman-gui"
     assert (config / "homebrew.ini").stat().st_mode & 0o777 == 0o600
     if (config / "aur.ini").exists():
-        assert "Timeout=37" in (config / "aur.ini").read_text()
+        aur = (config / "aur.ini").read_text()
+        assert "Timeout=37" in aur and "InstallDebug=1" in aur and "RemoveDebug=1" in aur
     assert (root / "actions").read_text().splitlines() == [
+        f"install --user --bundle --noninteractive --no-related -- {invalid}",
         "update --appstream --noninteractive --system",
         "install --user --app --noninteractive -- demo app/org.example.New/x86_64/beta",
         "update --user --app --noninteractive -- app/org.example.App/x86_64/stable",

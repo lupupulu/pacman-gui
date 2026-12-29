@@ -71,6 +71,9 @@ int pacman_config_valid(const char *key,const char *value){
     if(!value||!*value||strpbrk(value,"\r\n#")){
         return 0;
     }
+    if(!strcmp(key,"InstallDebug")||!strcmp(key,"RemoveDebug")){
+        return !strcmp(value,"0")||!strcmp(value,"1");
+    }
     if(!strcmp(key,"Timeout")){
         return strlen(value)<=3&&strspn(value,"0123456789")==strlen(value)&&atoi(value)>0;
     }

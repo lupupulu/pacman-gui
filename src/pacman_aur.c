@@ -99,21 +99,40 @@ static json_object *aur_rpc(const char *keyword,char **names,size_t count,SDL_At
     return rows;
 }
 
+static int aur_paired_debug(json_object *names,const char *name){
+    size_t len=strlen(name);
+    if(len<=6||strcmp(name+len-6,"-debug")){
+        return 0;
+    }
+    char *parent=strndup(name,len-6);
+    int paired=parent&&json_object_object_get(names,parent);
+    free(parent);
+    return paired;
+}
+
 int pacman_aur_query(const char *keyword,char **names,size_t count,aur_row_t row){
     for(size_t i=0;i<(keyword?1:count);i+=BATCH){
         json_object *rows=aur_rpc(keyword,names?names+i:NULL,SDL_min(BATCH,count-i),NULL);
         if(!rows){
             return 0;
         }
+        json_object *matches=json_object_new_object();
+        for(size_t j=0;j<json_object_array_length(rows);j++){
+            const char *name=aur_field(json_object_array_get_idx(rows,j),"Name");
+            if(aur_name(name)){
+                json_object_object_add(matches,name,json_object_new_boolean(1));
+            }
+        }
         for(size_t j=0;j<json_object_array_length(rows);j++){
             json_object *pkg=json_object_array_get_idx(rows,j);
             const char *name=aur_field(pkg,"Name");
             const char *version=aur_field(pkg,"Version");
             const char *desc=aur_field(pkg,"Description");
-            if(aur_name(name)&&version&&*version){
+            if(aur_name(name)&&version&&*version&&!aur_paired_debug(matches,name)){
                 row(name,version,desc?desc:"-",!keyword);
             }
         }
+        json_object_put(matches);
         json_object_put(rows);
     }
     return 1;
@@ -707,14 +726,27 @@ static int aur_same(const char *dir,const char *file,const char *expected){
 }
 
 /* 只接受 pacman 识别的目标分包。复用时还必须匹配上次构建记录。 */
-static json_object *aur_archives(const char *dir,json_object *targets,json_object *record){
+static json_object *aur_archive_target(json_object *targets,const char *name,int debug){
+    json_object *target=json_object_object_get(targets,name);
+    size_t len=strlen(name);
+    if(!target&&debug&&len>6&&!strcmp(name+len-6,"-debug")){
+        char *parent=strndup(name,len-6);
+        if(parent){
+            target=json_object_object_get(targets,parent);
+            free(parent);
+        }
+    }
+    return target;
+}
+
+static json_object *aur_archives(int debug,const char *dir,json_object *targets,json_object *record){
     DIR *folder=opendir(dir);
     if(!folder){
         return NULL;
     }
     json_object *files=json_object_new_object();
     struct dirent *entry;
-    int valid=1;
+    int valid=1,found=0;
     while((entry=readdir(folder))){
         const char *file=entry->d_name;
         if(!strstr(file,".pkg.tar")||strstr(file,".sig")){
@@ -731,9 +763,10 @@ static json_object *aur_archives(const char *dir,json_object *targets,json_objec
             aur_run((const char *[]){PACMAN,"-Qp","--",path,NULL},&output)==0&&output){
             char *version=output;
             char *name=strsep(&version," ");
-            if(version&&aur_selected(targets,name)){
+            json_object *target=aur_archive_target(targets,name,debug);
+            if(version&&target){
+                found+=aur_selected(targets,name);
                 version[strcspn(version," \r\n")]=0;
-                json_object *target=json_object_object_get(targets,name);
                 const char *installed=aur_field(target,"installed");
                 const char *available=aur_field(target,"available");
                 json_object *prior=record?json_object_object_get(record,name):NULL;
@@ -758,7 +791,7 @@ static json_object *aur_archives(const char *dir,json_object *targets,json_objec
         free(path);
     }
     closedir(folder);
-    if(!valid||json_object_object_length(files)!=json_object_object_length(targets)){
+    if(!valid||found!=json_object_object_length(targets)){
         json_object_put(files);
         return NULL;
     }
@@ -775,8 +808,8 @@ static char *aur_revision(const char *dir){
     return rev;
 }
 
-static int aur_install_files(const char *dir,json_object *targets,json_object *files){
-    const char **args=calloc(json_object_object_length(targets)+6,sizeof(*args));
+static int aur_install_files(const char *dir,json_object *files){
+    const char **args=calloc(json_object_object_length(files)+6,sizeof(*args));
     if(!args){
         return 0;
     }
@@ -786,10 +819,10 @@ static int aur_install_files(const char *dir,json_object *targets,json_object *f
     args[3]="--noconfirm";
     args[4]="--";
     int n=5,result=0;
-    json_object_object_foreach(targets,name,value){
-        (void)value;
+    json_object_object_foreach(files,name,value){
+        (void)name;
         char *path=NULL;
-        const char *file=aur_field(json_object_object_get(files,name),"file");
+        const char *file=aur_field(value,"file");
         if(!file||asprintf(&path,"%s/%s",dir,file)<0){
             goto done;
         }
@@ -827,7 +860,109 @@ static int aur_record(const char *path,const char *revision,json_object *files){
     return ok;
 }
 
+static char *aur_local_dir(const char *path){
+    const char *slash=path?strrchr(path,'/'):NULL;
+    if(!slash||*path!='/'||strcmp(slash+1,"PKGBUILD")){
+        return NULL;
+    }
+    return strndup(path,slash-path+1);
+}
+
+char *pacman_aur_inspect_file(const char *path){
+    char *dir=aur_local_dir(path);
+    char *script=dir?aur_read(dir,"PKGBUILD"):NULL;
+    char *name=script&&strstr(script,"pkgname=")?SDL_strdup("PKGBUILD"):NULL;
+    free(script);
+    free(dir);
+    return name;
+}
+
+/* makepkg --printsrcinfo 也会执行脚本，只能在审核通过后使用。 */
+static int aur_local_targets(const char *info,json_object *targets,json_object *deps){
+    char *copy=strdup(info);
+    if(!copy){
+        return 0;
+    }
+    char *cursor=copy,*line,*base=NULL;
+    while((line=strsep(&cursor,"\n"))){
+        line+=strspn(line," \t");
+        if(!strncmp(line,"pkgbase = ",10)){
+            base=line+10;
+        }else if(!strncmp(line,"pkgname = ",10)&&aur_name(line+10)){
+            json_object_object_add(targets,line+10,json_object_new_object());
+        }
+    }
+    char *metadata=strdup(info);
+    int valid=metadata&&aur_name(base)&&json_object_object_length(targets)&&
+        aur_metadata(metadata,base,targets,deps);
+    free(metadata);
+    free(copy);
+    return valid;
+}
+
+int pacman_aur_install_file(const char *path){
+    if(geteuid()==0){
+        return 0;
+    }
+    char *dir=aur_local_dir(path);
+    char *script=dir?aur_read(dir,"PKGBUILD"):NULL;
+    char *info=script?aur_read(dir,".SRCINFO"):NULL;
+    char *generated=NULL,*dest=NULL;
+    char output[]="/tmp/pacman-gui-XXXXXX";
+    json_object *targets=json_object_new_object(),*deps=json_object_new_object(),*files=NULL;
+    int result=0,created=0;
+    if(!script||!strstr(script,"pkgname=")){
+        goto done;
+    }
+    result=aur_review(path,script,info?info:_("Will be generated after approval"));
+    if(result!=1||getenv("PACMAN_GUI_DRY_RUN")){
+        goto done;
+    }
+    result=0;
+    if(!aur_same(dir,"PKGBUILD",script)||!mkdtemp(output)){
+        goto done;
+    }
+    created=1;
+    if(asprintf(&dest,"PKGDEST=%s",output)<0||
+        aur_run((const char *[]){"/usr/bin/env","-C",dir,dest,"/usr/bin/makepkg","--printsrcinfo",NULL},&generated)||
+        !generated||!aur_local_targets(generated,targets,deps)||!aur_same(dir,"PKGBUILD",script)){
+        goto done;
+    }
+    result=aur_dependencies(deps);
+    if(result!=1){
+        goto done;
+    }
+    result=0;
+    if(!aur_same(dir,"PKGBUILD",script)||
+        aur_run((const char *[]){"/usr/bin/env","-C",dir,dest,"/usr/bin/makepkg","--noconfirm",NULL},NULL)){
+        goto done;
+    }
+    ini_t doc=pacman_config_load("aur");
+    int debug=!strcmp(pacman_config_get(&doc,"InstallDebug","0"),"1");
+    ini_unload(&doc);
+    files=aur_archives(debug,output,targets,NULL);
+    if(files){
+        result=aur_install_files(output,files);
+    }
+done:
+    if(created){
+        aur_run((const char *[]){"/usr/bin/rm","-rf","--",output,NULL},NULL);
+    }
+    free(dir);
+    free(script);
+    free(info);
+    free(dest);
+    SDL_free(generated);
+    json_object_put(files);
+    json_object_put(targets);
+    json_object_put(deps);
+    return result;
+}
+
 static int aur_build(const char *base,json_object *targets){
+    ini_t doc=pacman_config_load("aur");
+    int debug=!strcmp(pacman_config_get(&doc,"InstallDebug","0"),"1");
+    ini_unload(&doc);
     const char *home=getenv("HOME");
     const char *first=NULL;
     json_object_object_foreach(targets,name,value){
@@ -875,7 +1010,7 @@ static int aur_build(const char *base,json_object *targets){
         const char *built=aur_field(saved,"revision");
         if(aur_same(dir,".SRCINFO",info)&&aur_same(dir,"PKGBUILD",script)&&
             archives&&built&&!strcmp(built,rev)){
-            files=aur_archives(dir,targets,archives);
+            files=aur_archives(debug,dir,targets,archives);
         }
         if(!files&&renameat2(AT_FDCWD,tmp,AT_FDCWD,dir,RENAME_EXCHANGE)){
             goto done;
@@ -899,7 +1034,7 @@ static int aur_build(const char *base,json_object *targets){
     }
     if(files){
         json_object_put(files);
-        files=aur_archives(dir,targets,archives);
+        files=aur_archives(debug,dir,targets,archives);
     }else{
         result=aur_dependencies(deps);
         if(result!=1){
@@ -910,13 +1045,13 @@ static int aur_build(const char *base,json_object *targets){
             aur_run((const char *[]){"/usr/bin/env","-C",dir,dest,"/usr/bin/makepkg","--noconfirm",NULL},NULL)){
             goto done;
         }
-        files=aur_archives(dir,targets,NULL);
+        files=aur_archives(debug,dir,targets,NULL);
         if(files&&!aur_record(record,rev,files)){
             goto done;
         }
     }
     if(files){
-        result=aur_install_files(dir,targets,files);
+        result=aur_install_files(dir,files);
     }
 done:
     if(cleanup){
@@ -987,6 +1122,7 @@ int pacman_aur_install(char *name){
     json_object *groups=json_object_new_object();
     int result=0;
     char *installed=NULL;
+    json_object *local=NULL;
     if(name){
         if(!aur_collect(groups,&name,NULL,1)||!json_object_object_length(groups)){
             goto done;
@@ -1001,12 +1137,20 @@ int pacman_aur_install(char *name){
         }
         char *names[BATCH],*versions[BATCH],*cursor=installed,*line;
         size_t count=0;
+        local=json_object_new_object();
         while((line=strsep(&cursor,"\n"))&&*line){
             names[count]=strsep(&line," ");
             if(!aur_name(names[count])||!line||!*line){
                 goto done;
             }
-            versions[count++]=line;
+            json_object_object_add(local,names[count],json_object_new_string(line));
+        }
+        json_object_object_foreach(local,key,version){
+            if(aur_paired_debug(local,key)){
+                continue;
+            }
+            names[count]=key;
+            versions[count++]=(char *)json_object_get_string(version);
             if(count==BATCH){
                 if(!aur_collect(groups,names,versions,count)){
                     goto done;
@@ -1027,6 +1171,7 @@ int pacman_aur_install(char *name){
     }
 done:
     free(installed);
+    json_object_put(local);
     json_object_put(groups);
     return result;
 }

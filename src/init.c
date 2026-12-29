@@ -29,6 +29,7 @@
 #include "sdlgui.h"
 #include "CDS/input.h"
 #include "widget.h"
+#include "vwindow.h"
 #include "sdlgui_i18n.h"
 #include "pacman.h"
 #include "init.h"
@@ -1209,7 +1210,17 @@ static package_filters_t *package_filters_create(widget_sidebar_t *sidebar){
 
 static widget_sidebar_t *main_sidebar=NULL;
 
+static layout_rect_t *drop_layer;
+static void package_drop(const SDL_Event *event,void *data);
+
 int init_ui_handle_event(const SDL_Event *event){
+#ifndef SDLGUI_HAS_DROP_CALLBACK
+    /* 兼容仍使用旧版 sdlgui 的构建，主循环已按窗口过滤事件。 */
+    if(event->type>=SDL_EVENT_DROP_FILE&&event->type<=SDL_EVENT_DROP_POSITION){
+        package_drop(event,NULL);
+        return 1;
+    }
+#endif
     return widget_sidebar_handle_event(main_sidebar,event);
 }
 
@@ -1259,6 +1270,7 @@ void init_ui_stop_threads(void){
 void init_ui_quit(void){
     filters=NULL;
     main_sidebar=NULL;
+    drop_layer=NULL;
     packages_page_view=NULL;
     installed_page_view=NULL;
     pacman_quit_all();
@@ -1404,6 +1416,7 @@ static void maintenance_slide(float offset,void *data){
 typedef struct {
     const char *key;
     const char *label;
+    int checkbox;
     const char *fallback; /* NULL 表示范围选择器。 */
 }manager_field_t;
 
@@ -1415,6 +1428,7 @@ typedef struct {
     size_t count;
     struct {
         widget_input_t *input;
+        widget_checkbox_t *check;
         widget_selector_t *scope;
     }controls[];
 }manager_settings_t;
@@ -1478,6 +1492,17 @@ static int manager_fields(manager_settings_t *settings,ini_t *doc){
     }
     for(size_t i=0;i<settings->count;i++){
         const manager_field_t *spec=&settings->fields[i];
+        if(spec->checkbox){
+            widget_checkbox_t *check=widget_checkbox_create(
+                NULL,ALIGN_POS_TOP_LEFT,ALIGN_SIZE_FILL_WIDTH,NULL,NULL
+            );
+            if(!manager_add(settings,check)||!widget_checkbox_set_text(check,_(spec->label))){
+                return 0;
+            }
+            widget_checkbox_set(check,!strcmp(pacman_config_get(doc,spec->key,"0"),"1"));
+            settings->controls[i].check=check;
+            continue;
+        }
         if(!manager_label(settings,_(spec->label))){
             return 0;
         }
@@ -1537,7 +1562,8 @@ static void manager_save(int status,void *data){
             }
         }else{
             key=settings->fields[i].key;
-            value=settings->controls[i].input?widget_input_get_text(settings->controls[i].input):
+            value=settings->controls[i].check?(settings->controls[i].check->on?"1":"0"):
+                settings->controls[i].input?widget_input_get_text(settings->controls[i].input):
                 scope_names[settings->controls[i].scope->now_button];
             if(!pacman_config_valid(key,value)){
                 sdlgui_message_fmt(!strcmp(key,"Timeout")?_("Enter a timeout between 1 and 999 seconds"):
@@ -1630,6 +1656,8 @@ layout_t *init_ui_aur_settings(void){
     static const manager_field_t fields[]={
         {.key="ApiURL",.label="AUR API URL",.fallback=PACMAN_AUR_URL},
         {.key="GitURL",.label="AUR Git URL",.fallback=PACMAN_AUR_URL},
+        {.key="InstallDebug",.label="Install debug packages",.checkbox=1},
+        {.key="RemoveDebug",.label="Remove debug packages",.checkbox=1},
         {.key="Timeout",.label="Request timeout (seconds)",.fallback="12"}
     };
     return manager_settings_create("aur",fields,SDL_arraysize(fields));
@@ -1837,6 +1865,127 @@ enum {
     PAGE_INFORMATION,
     PAGE_COUNT
 };
+
+typedef struct {
+    layout_t l;
+    pacman_t *backend;
+    char *name;
+    char path[];
+}package_prompt_t;
+
+static package_prompt_t *pending_prompt;
+
+/* 直接关闭独立窗口不会触发按钮回调，交给消息框的布局树回收请求。 */
+static int package_prompt_event(void *p,layout_event_t ev,...){
+    package_prompt_t *prompt=p;
+    if(ev==LAYOUT_EV_CLEAR){
+        SDL_free(prompt->name);
+        if(pending_prompt==prompt){
+            pending_prompt=NULL;
+        }
+    }
+    return 0;
+}
+
+static void package_prompt_decide(vwindow_message_box_t *box,int confirm){
+    package_prompt_t *prompt=box->data;
+    if(confirm&&!pacman_file_start(prompt->backend,prompt->name,prompt->path)){
+        sdlgui_window_set_current(sdlgui_window_main());
+        sdlgui_message_fmt(_("Failed to install %s"),prompt->name);
+    }
+}
+
+static int package_prompt_open(pacman_t *backend,char *name,const char *path){
+    char *message=NULL;
+    if(SDL_asprintf(&message,_("Install %s using %s? Only install packages you trust.\n\n%s"),
+        name,backend->name,path)<0){
+        return 0;
+    }
+    vwindow_message_box_t *box=vwindow_message_box_create(
+        layout_root_get(),_("Install local package"),message,_("Cancel"),_("Install"),
+        package_prompt_decide,NULL
+    );
+    SDL_free(message);
+    if(!box){
+        return 0;
+    }
+    if(vwindow_is_embedded(&box->l)){
+        box->l.subwindow.delete_on_close=1;
+    }
+    layout_window_t *previous=sdlgui_window_current();
+    size_t size=strlen(path)+1;
+    if(vwindow_set_current(&box->l)){
+        pending_prompt=layout_create(
+            sizeof(*pending_prompt)+size,vwindow_root(&box->l),0,0,
+            package_prompt_event,ALIGN_POS_FREE,ALIGN_SIZE_FIXED
+        );
+        sdlgui_window_set_current(previous);
+    }
+    if(!pending_prompt){
+        vwindow_close(&box->l);
+        return 0;
+    }
+    pending_prompt->backend=backend;
+    pending_prompt->name=name;
+    memcpy(pending_prompt->path,path,size);
+    box->data=pending_prompt;
+    return 1;
+}
+
+static void package_drop_file(const char *path){
+    SDL_PathInfo info;
+    if(pending_prompt||!pacman_installed_ready()||pacman_action_busy()){
+        sdlgui_message_fmt(_("Please wait for the current operation to finish"));
+        return;
+    }
+    if(path&&*path=='/'&&SDL_GetPathInfo(path,&info)&&info.type==SDL_PATHTYPE_FILE){
+        for(size_t i=0;i<pacman_backend_count();i++){
+            pacman_t *backend=pacman_backend_at(i);
+            if(!backend->inspect_file||!backend->install_file){
+                continue;
+            }
+            char *name=backend->inspect_file(path);
+            if(!name){
+                continue;
+            }
+            if(!package_prompt_open(backend,name,path)){
+                sdlgui_message_fmt(_("Failed to install %s"),name);
+                SDL_free(name);
+            }
+            return;
+        }
+    }
+    sdlgui_message_fmt(_("Unsupported or invalid package file"));
+}
+
+static void package_drop(const SDL_Event *event,void *data){
+    (void)data;
+    if(!main_sidebar){
+        return;
+    }
+    size_t page=main_sidebar->tabs->now_page;
+    int active=page==PAGE_EXPLORE||page==PAGE_INSTALLED;
+    if(active&&(event->type==SDL_EVENT_DROP_BEGIN||event->type==SDL_EVENT_DROP_POSITION)){
+        if(!drop_layer){
+            drop_layer=layout_rect_create(layout_root_get(),0,0,ALIGN_POS_CENTER,ALIGN_SIZE_FILL,
+                (theme_get_color("color.1")&0xffffff00u)|0xe8);
+            if(drop_layer){
+                layout_label_create(drop_layer,1,48,ALIGN_POS_CENTER,ALIGN_SIZE_FILL_WIDTH,
+                    ALIGN_POS_CENTER,theme_obtain_font(theme_get_font(TEXT_TITLE),theme_get_text_size(TEXT_TITLE)),
+                    _("Drop here to install"),theme_get_text_color(TEXT_TITLE));
+            }
+        }
+        return;
+    }
+    if(drop_layer){
+        layout_detach(&drop_layer->l);
+        layout_delete(&drop_layer->l);
+        drop_layer=NULL;
+    }
+    if(active&&event->type==SDL_EVENT_DROP_FILE){
+        package_drop_file(event->drop.data);
+    }
+}
 
 typedef struct {
     layout_t l;
@@ -2133,6 +2282,9 @@ int init_ui(const char *icon_path){
     }
     sidebar->controls=&filters->l;
     main_sidebar=sidebar;
+#ifdef SDLGUI_HAS_DROP_CALLBACK
+    sdlgui_set_drop_callback(package_drop,NULL);
+#endif
     ui_state_load(sidebar);
     layout_root_update();
     return 1;

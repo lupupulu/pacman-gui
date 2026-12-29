@@ -35,10 +35,18 @@ def mock(tool, *args):
         else:
             raise AssertionError(args)
     elif tool == "/usr/bin/env" and args[0] == "-C":
+        if os.getenv("LOCAL_BUILD"):
+            assert Path(args[1]) == home / "local"
+            if args[-1] == "--printsrcinfo":
+                print("pkgbase = demo\npkgname = demo")
+                return 0
+            output = Path(args[2].removeprefix("PKGDEST="))
+            (output / "demo.pkg.tar.zst").write_text("demo 1")
+            return 0
         repo = Path(args[1])
         assert repo == home / ".cache/pacman-gui/demo"
         assert args[2:] == ("PKGDEST=" + str(repo), "/usr/bin/makepkg", "--noconfirm")
-        for name in ("demo", "extra"):
+        for name in ("demo", "extra", "demo-debug"):
             (repo / (name + ".pkg.tar.zst")).write_text(name + " " + os.getenv("VERSION", "2"))
     elif tool == "/usr/bin/pkexec":
         assert args[0] == "/usr/bin/pacman"
@@ -48,7 +56,10 @@ def mock(tool, *args):
         assert args[1] == "-U"
         return int(os.getenv("DENY_INSTALL", "0"))
     elif tool == "/usr/bin/rm":
-        assert Path(args[-1]).parent == home / ".cache/pacman-gui"
+        if os.getenv("LOCAL_BUILD"):
+            assert Path(args[-1]).parent == Path("/tmp") and Path(args[-1]).name.startswith("pacman-gui-")
+        else:
+            assert Path(args[-1]).parent == home / ".cache/pacman-gui"
         shutil.rmtree(args[-1])
     else:
         raise AssertionError((tool, args))
@@ -73,6 +84,31 @@ class AurTest(unittest.TestCase):
         result = subprocess.run(["build/aur-test", *args], env=env, timeout=15)
         self.assertEqual(result.returncode, status, self.log.read_text())
         return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def test_local_build(self):
+        script = self.home / "local/PKGBUILD"
+        script.parent.mkdir()
+        script.write_text("pkgname=demo\n")
+        self.assertFalse(self.action(str(script), LOCAL_BUILD="1", CHOICE="cancel", status=255))
+        calls = self.action(str(script), LOCAL_BUILD="1")
+        self.assertIn("--printsrcinfo", calls[0])
+        self.assertIn("--noconfirm", calls[1])
+        self.assertIn("-Qp", calls[2])
+        self.assertIn("-U", calls[3])
+        self.assertEqual(calls[2][-1], calls[3][-1])
+        self.assertFalse(Path(calls[2][-1]).exists())
+
+    def test_debug(self):
+        directory = self.home / ".config/pacman-gui"
+        directory.mkdir(parents=True)
+        config = directory / "aur.ini"
+        config.write_text("[settings]\nInstallDebug=1\n")
+        self.assertCountEqual(self.action("demo")[-1][5:], [
+            str(self.repo / (name + ".pkg.tar.zst")) for name in ("demo", "demo-debug")])
+        config.write_text("[settings]\nInstallDebug=0\n")
+        calls = self.action("demo")
+        install = next(c for c in calls if "-U" in c)
+        self.assertEqual(install[5:], [str(self.repo / "demo.pkg.tar.zst")])
 
     def test_settings(self):
         directory = self.home / ".config/pacman-gui"
