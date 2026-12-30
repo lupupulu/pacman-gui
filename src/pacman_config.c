@@ -7,16 +7,13 @@
 #include <string.h>
 #include <unistd.h>
 #include "pacman_config.h"
+#include "sdlgui_app.h"
 
 static char *pacman_config_path(const char *backend,int create){
-    const char *home=SDL_getenv("HOME");
-    if(!home||!*home){
-        home=SDL_GetUserFolder(SDL_FOLDER_HOME);
-    }
-    char *dir=NULL,*path=NULL;
-    if(home&&SDL_asprintf(&dir,"%s/.config/pacman-gui",home)>=0&&
-        (!create||SDL_CreateDirectory(dir))){
-        SDL_asprintf(&path,"%s/%s.ini",dir,backend);
+    char *dir=sdlgui_app_get_dir(SDLGUI_APP_CONFIG,NULL,create);
+    char *path=NULL;
+    if(dir&&SDL_asprintf(&path,"%s/%s.ini",dir,backend)<0){
+        path=NULL;
     }
     SDL_free(dir);
     return path;
@@ -24,11 +21,30 @@ static char *pacman_config_path(const char *backend,int create){
 
 /* 每次操作读取自己的快照，后台线程不借用设置页的指针。 */
 ini_t pacman_config_load(const char *backend){
-    char *path=pacman_config_path(backend,0);
-    char *text=path?SDL_LoadFile(path,NULL):NULL;
+    char name[128];
+    SDL_snprintf(name,sizeof(name),"%s.ini",backend);
+    FILE *file=sdlgui_app_get_config(name,"rb");
+    char *text=NULL;
+    if(file){
+        if(fseek(file,0,SEEK_END)==0){
+            long length=ftell(file);
+            if(length>=0&&fseek(file,0,SEEK_SET)==0){
+                text=SDL_malloc((size_t)length+1);
+                if(text){
+                    size_t size=fread(text,1,(size_t)length,file);
+                    if(size==(size_t)length){
+                        text[size]='\0';
+                    }else{
+                        SDL_free(text);
+                        text=NULL;
+                    }
+                }
+            }
+        }
+        fclose(file);
+    }
     ini_t doc=text?ini_load_from_memory(text):(ini_t){0};
     SDL_free(text);
-    SDL_free(path);
     return doc;
 }
 

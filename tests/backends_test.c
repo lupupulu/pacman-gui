@@ -1,6 +1,8 @@
 #undef NDEBUG
 #include <assert.h>
 #include <SDL3/SDL_timer.h>
+#include <SDL3/SDL_filesystem.h>
+#include <stdio.h>
 #include <string.h>
 #include "pacman.h"
 #include "pacman_homebrew.h"
@@ -373,7 +375,7 @@ static void check_manager_settings(pacman_t *backend){
 }
 
 int main(void){
-    sdlgui_init("test",900,680,NULL,NULL);
+    sdlgui_init("test",900,680,NULL,NULL,"pacman-gui");
     if(getenv("PACMAN_TEST_MANAGERS")){
         check_settings_callback();
         check_manager_settings(pacman_homebrew());
@@ -452,6 +454,12 @@ int main(void){
     run_action(pacman_available_at(0),PACMAN_ACTION_INSTALL);
     run_action(win,PACMAN_ACTION_UPDATE);
     run_action(win,PACMAN_ACTION_UNINSTALL);
+    init_ui_save_state();
+    char state_path[1024];
+    snprintf(state_path,sizeof(state_path),"%s/.config/pacman-gui/state.toml",getenv("HOME"));
+    char *state=SDL_LoadFile(state_path,NULL);
+    assert(state&&strstr(state,"sidebar")&&strstr(state,"page")&&strstr(state,"backend_flatpak"));
+    SDL_free(state);
     init_ui_stop_threads();
     sdlgui_quit();
     init_ui_quit();

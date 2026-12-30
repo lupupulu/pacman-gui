@@ -2,6 +2,7 @@
 <component type="desktop-application">
   <id>@ID@</id>
   <name>pacman-gui</name>
+  <name xml:lang="zh_CN">软件管理</name>
   <summary>Manage Arch Linux packages, AUR builds and Flatpaks</summary>
   <summary xml:lang="zh_CN">管理 Arch Linux 软件包、AUR 构建和 Flatpak 应用</summary>
   <metadata_license>CC0-1.0</metadata_license>

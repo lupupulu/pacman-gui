@@ -97,7 +97,7 @@ static void check_mirrors(const char *dir){
 int main(int argc,char **argv){
     assert(argc==2);
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(),"HOME",argv[1],1);
-    sdlgui_init("test",700,500,NULL,NULL);
+    sdlgui_init("test",700,500,NULL,NULL,"pacman-gui");
     char path[1024];
     snprintf(path,sizeof(path),"%s/pacman.conf",argv[1]);
     const char *old=
@@ -115,8 +115,8 @@ int main(int argc,char **argv){
     widget_table_t *table=sources.table;
     assert(table&&table->rows==2&&table->columns==2);
     assert(table->allow_rows);
-    assert(!strcmp(widget_table_get_horizontal_header(table,0),"Repositories"));
-    assert(!strcmp(widget_table_get_horizontal_header(table,1),"Address"));
+    assert(!strcmp(widget_table_get_horizontal_header(table,0),_("Repositories")));
+    assert(!strcmp(widget_table_get_horizontal_header(table,1),_("Address")));
     assert(!strcmp(widget_table_get_cell(table,0,0),"core"));
     assert(!strcmp(widget_table_get_cell(table,0,1),"/etc/pacman.d/mirrorlist"));
     assert(!strcmp(widget_table_get_cell(table,1,0),"extra"));
@@ -195,7 +195,7 @@ int main(int argc,char **argv){
     table=sources.table;
     assert(table&&table->rows==2&&table->columns==2);
     assert(table->allow_rows);
-    assert(!strcmp(widget_table_get_horizontal_header(table,0),"Directive"));
+    assert(!strcmp(widget_table_get_horizontal_header(table,0),_("Directive")));
     assert(!strcmp(widget_table_get_cell(table,0,1),"https://a/$repo"));
     assert(!strcmp(widget_table_get_cell(table,1,1),"https://b/$repo"));
     layout_list_update(list);

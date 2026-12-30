@@ -4,7 +4,7 @@
 #include <SDL3/SDL_filesystem.h>
 #include <string.h>
 #include "pacman.h"
-#include "sdlgui_i18n.h"
+#include "sdlgui_app.h"
 
 static pacman_t winget,msys2;
 static char msys_exe[4096];

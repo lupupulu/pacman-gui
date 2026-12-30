@@ -131,7 +131,7 @@ int main(int argc,char **argv){
     if(!choice){
         choice="install";
     }
-    sdlgui_init("test",400,300,NULL,NULL);
+    sdlgui_init("test",400,300,NULL,NULL,"pacman-gui");
     pthread_t thread;
     if(pthread_create(&thread,NULL,install_thread,argc==2?argv[1]:NULL)){
         abort();

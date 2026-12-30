@@ -21,7 +21,7 @@ CDS_TAG := v0.5.1
 CDS_SRC := $(CDS_DIR)/cds.c
 SDLGUI_DEP_DIR := $(SRCDIR)/sdlgui
 export SDLGUI_REPO ?= $(if $(wildcard ../sdlgui/.git),$(abspath ../sdlgui),https://github.com/lupupulu/sdlgui.git)
-SDLGUI_REF := 552eb3e6b1889db40503acd4c0742eee3570535f
+SDLGUI_REF := 4da33ad1328085a0a6854b5e4d21332cbaa3fd27
 SDLGUI_SRC := $(SDLGUI_DEP_DIR)/src
 SDLGUI_ASSETS := $(SDLGUI_DEP_DIR)/assets
 APP_ASSETS_DIR := build/assets
@@ -140,15 +140,20 @@ endif
 
 CFLAGS += -std=c99 -Wall -Wextra -Wshadow -D$(MODE) $(OPT) -MMD -MP -I$(SRCDIR) -I$(SDLGUI_SRC)
 ifeq ($(UNAME_S),Linux)
-  # 用户和系统配置优先，同时支持自定义安装前缀。
-  THEME_PATH := ~/.local/share/sdlgui:~/.config/sdlgui:/etc/sdlgui:$(PREFIX)/share/sdlgui:/usr/share/sdlgui
-  LOCALE_PATH := ~/.local/share/locale:$(PREFIX)/share/locale:/usr/local/share/locale:/usr/share/locale
-  ifeq ($(MODE),DEBUG)
-    # gettext 只使用首个匹配的翻译文件，避免已安装的旧版遮住开发版词条。
-    LOCALE_PATH := locale:../locale:../Resources/locale:$(LOCALE_PATH)
+  CFLAGS += -DPACMAN_GUI_ICON='"$(PREFIX)/share/icons/hicolor/scalable/apps/pacman-gui.svg"'
+  # 常规安装使用 SDLGUI 自带的搜索路径。自定义前缀额外加入应用和公共资源目录。
+  APP_DIR := $${SDLGUI_APP_NAME}
+  ifneq ($(PREFIX),/usr)
+    THEME_PATH := ~/.local/share/sdlgui:~/.config/sdlgui:~/.config/$(APP_DIR)/theme:~/.local/share/$(APP_DIR)/theme:/etc/sdlgui:$(PREFIX)/share/sdlgui:/usr/share/sdlgui:/etc/$(APP_DIR)/theme:$(PREFIX)/share/$(APP_DIR)/theme:/usr/share/$(APP_DIR)/theme
+    CFLAGS += -DSDLGUI_THEME_PATH='"$(THEME_PATH)"'
   endif
-  CFLAGS += -DSDLGUI_THEME_PATH='"$(THEME_PATH)"' -DSDLGUI_GETTEXT_PATH='"$(LOCALE_PATH)"' \
-            -DPACMAN_GUI_ICON='"$(PREFIX)/share/icons/hicolor/scalable/apps/pacman-gui.svg"'
+  ifeq ($(filter /usr /usr/local,$(PREFIX)),)
+    LOCALE_PATH := ~/.local/share/$(APP_DIR)/locale:~/.local/share/locale:$(PREFIX)/share/$(APP_DIR)/locale:$(PREFIX)/share/locale:/usr/local/share/$(APP_DIR)/locale:/usr/local/share/locale:/usr/share/$(APP_DIR)/locale:/usr/share/locale
+    ifeq ($(MODE),DEBUG)
+      LOCALE_PATH := locale:../locale:../Resources/locale:$(LOCALE_PATH)
+    endif
+    CFLAGS += -DSDLGUI_GETTEXT_PATH='"$(LOCALE_PATH)"'
+  endif
 endif
 ifeq ($(LTO),1)
   CFLAGS += -flto
@@ -301,7 +306,7 @@ endif
 	@mkdir -p $(dir $@)
 	$(MSGFMT) --check --check-format -o $@ $<
 
-build/obj/sdlgui/sdlgui_i18n.o: Makefile
+build/obj/sdlgui/sdlgui_app.o: Makefile
 
 build/obj/sdlgui/%.o: $(SDLGUI_SRC)/%.c
 	@mkdir -p $(dir $@) $(COMPDB_DIR)
@@ -380,10 +385,13 @@ APP_BIN   := $(APP)/Contents/MacOS/pacman-gui
 ICONSET   := build/pacman-gui.iconset
 ICNS      := $(APP)/Contents/Resources/pacman-gui.icns
 PLIST_SRC := packaging/macos/Info.plist
+PLIST_ZH  := packaging/macos/zh_CN.lproj/InfoPlist.strings
 
-app: $(APP_BIN) $(APP_ASSETS_STAMP) $(ICNS) $(PLIST_SRC) $(LOCALE_MOS)
+app: $(APP_BIN) $(APP_ASSETS_STAMP) $(ICNS) $(PLIST_SRC) $(PLIST_ZH) $(LOCALE_MOS)
 	@mkdir -p $(APP)/Contents/Resources
 	cp $(PLIST_SRC) $(APP)/Contents/Info.plist
+	@mkdir -p $(APP)/Contents/Resources/zh_CN.lproj
+	cp $(PLIST_ZH) $(APP)/Contents/Resources/zh_CN.lproj/InfoPlist.strings
 	@rm -rf $(APP)/Contents/Resources/assets
 	cp -R $(APP_ASSETS_DIR) $(APP)/Contents/Resources/assets
 	@if [ -d build/locale ]; then rm -rf $(APP)/Contents/Resources/locale; cp -R build/locale $(APP)/Contents/Resources/locale; fi

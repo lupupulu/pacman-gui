@@ -26,7 +26,7 @@
 #include "pacman_config.h"
 #include <SDL3_ttf/SDL_ttf.h>
 #include "../build/package_helper.h"
-#include "sdlgui_i18n.h"
+#include "sdlgui_app.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

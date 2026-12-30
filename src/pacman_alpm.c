@@ -34,7 +34,7 @@
 #include "pacman_alpm.h"
 #include "init.h"
 #include "pacman_sources.h"
-#include "sdlgui_i18n.h"
+#include "sdlgui_app.h"
 #include <alpm.h>
 #include "CDS/darray.h"
 #include "pacman_aur.h"

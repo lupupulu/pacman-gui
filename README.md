@@ -22,7 +22,7 @@ pacman-gui 是用 C99 和 SDL3 编写的图形化软件包管理器。它以 Arc
 
 ### Arch Linux 软件包
 
-已有本地软件包时，在文件所在目录安装。安装后从应用菜单打开 **pacman-gui**，或在终端运行 `pacman-gui`。请用普通用户启动程序。
+已有本地软件包时，在文件所在目录安装。安装后从应用菜单打开 **软件管理**，或在终端运行 `pacman-gui`。请用普通用户启动程序。
 
 ```sh
 sudo pacman -U ./pacman-gui-0.0.5-1-x86_64.pkg.tar.zst

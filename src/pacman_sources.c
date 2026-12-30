@@ -11,7 +11,7 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include "pacman_sources.h"
-#include "sdlgui_i18n.h"
+#include "sdlgui_app.h"
 #include "pacman.h"
 
 #define SOURCE_ROW_HEIGHT 40.0f
@@ -535,14 +535,10 @@ static int source_disk_current(pacman_sources_t *sources,const char *old){
 }
 
 static int source_backup(const char *path,const char *old){
-    const char *home=SDL_getenv("HOME");
-    if(!home||!*home){
-        home=SDL_GetUserFolder(SDL_FOLDER_HOME);
-    }
     char *dir=NULL,*file=NULL;
     int ok=0;
-    if(home&&SDL_asprintf(&dir,"%s/.config/pacman-gui/backup/pacman",home)>=0&&
-        SDL_CreateDirectory(dir)&&SDL_asprintf(&file,"%s/%s.XXXXXX",dir,strrchr(path,'/')+1)>=0){
+    dir=sdlgui_app_get_dir(SDLGUI_APP_CONFIG,"backup/pacman",1);
+    if(dir&&SDL_asprintf(&file,"%s/%s.XXXXXX",dir,strrchr(path,'/')+1)>=0){
         int fd=mkstemp(file);
         if(fd>=0){
             size_t n=strlen(old);

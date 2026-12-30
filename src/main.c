@@ -24,14 +24,14 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include "sdlgui.h"
-#include "sdlgui_i18n.h"
+#include "sdlgui_app.h"
 #include "pacman.h"
 #include "init.h"
 #ifdef HAVE_LIBALPM
 #include "pacman_aur.h"
 #endif
 
-#define WINDOW_TITLE "pacman-gui"
+#define APP_NAME "pacman-gui"
 #define WINDOW_W 960
 #define WINDOW_H 640
 #define WINDOW_MIN_W 360
@@ -60,12 +60,18 @@ int main(int argc,char *argv[]){
     (void)argc;
     (void)argv;
 
+    /* 先启用应用名和翻译，窗口标题在创建时就要使用当前语言。 */
+#ifdef SDL_PLATFORM_ANDROID
+    pacman_i18n_init();
+#endif
+    sdlgui_app_init(APP_NAME);
+
     /* 应用名/版本/标识符；macOS 的菜单栏和包信息会用到 */
-    SDL_SetAppMetadata(WINDOW_TITLE,"0.0.5","io.github.lupupulu.pacman-gui");
+    SDL_SetAppMetadata(_("pacman-gui"),"0.0.5","io.github.lupupulu.pacman-gui");
 
 #if defined(__linux__)&&!defined(__ANDROID__)
     /* 让桌面环境按 pacman-gui.desktop 匹配窗口和应用图标。 */
-    SDL_SetHint(SDL_HINT_APP_ID,"pacman-gui");
+    SDL_SetHint(SDL_HINT_APP_ID,APP_NAME);
 #endif
 
     /* 包管理器先于 SDL 和窗口初始化；这里只注册并初始化后端，不枚举软件包。
@@ -98,9 +104,9 @@ int main(int argc,char *argv[]){
     }
 #endif
 
-    sdlgui_init(WINDOW_TITLE,WINDOW_W,WINDOW_H,icon_path,NULL);
-    sdlgui_i18n_init("pacman-gui");
+    sdlgui_init(_("pacman-gui"),WINDOW_W,WINDOW_H,icon_path,NULL,APP_NAME);
 #ifdef SDL_PLATFORM_ANDROID
+    /* SDL 就绪后再刷新一次首选语言，保证自定义翻译目录已初始化。 */
     pacman_i18n_init();
 #endif
 
@@ -114,7 +120,6 @@ int main(int argc,char *argv[]){
     int ui_ready=init_ui(icon_path);
     SDL_free(icon_owned);
     if(!ui_ready){
-        sdlgui_i18n_quit();
         sdlgui_quit();
         init_ui_quit();
         return 1;
@@ -251,7 +256,6 @@ int main(int argc,char *argv[]){
     init_ui_stop_threads();
     init_ui_save_state();
 
-    sdlgui_i18n_quit();
     sdlgui_quit();
     init_ui_quit();
     return 0;

@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "pacman.h"
-#include "sdlgui_i18n.h"
+#include "sdlgui_app.h"
 
 static pacman_t android_backend;
 

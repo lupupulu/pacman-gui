@@ -30,7 +30,7 @@
 #endif
 #include "pacman.h"
 #include "widget.h"
-#include "sdlgui_i18n.h"
+#include "sdlgui_app.h"
 #include "CDS/darray.h"
 #include "CDS/arena.h"
 #ifdef HAVE_LIBALPM

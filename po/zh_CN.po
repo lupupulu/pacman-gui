@@ -3,7 +3,7 @@
 # This file is distributed under the same license as the pacman-gui package.
 #
 # 只有界面文字在这里翻译；日志和错误消息保持英文 msgid，方便对照源码排查。
-# 非内置主题（加载了 config.toml）才会启用 gettext，内建主题保持英文。
+# gettext 由 SDLGUI 应用初始化按环境 locale 启用，界面跟随系统语言。
 msgid ""
 msgstr ""
 "Project-Id-Version: pacman-gui 0.0.5\n"
@@ -91,6 +91,10 @@ msgstr "\\delete 删除"
 
 #: src/init.c
 msgid "Software"
+msgstr "软件管理"
+
+#: src/main.c
+msgid "pacman-gui"
 msgstr "软件管理"
 
 #: src/init.c
@@ -332,7 +336,7 @@ msgid "Cancel"
 msgstr "取消"
 
 msgid "This package is not managed by pacman-gui"
-msgstr "该包非pacman-gui管理"
+msgstr "该软件包不是由本软件管理的"
 
 msgid "Show more PKGBUILD"
 msgstr "显示更多 PKGBUILD 内容"

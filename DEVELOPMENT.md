@@ -139,7 +139,7 @@ src/sdlgui/src/
   widget.c/.h       按钮、开关、选择器、侧栏、滑块与设置行控件
   theme.c/.h        主题、配色、字体缓存与 TOML 配置
   fontlookup.c/.h   字体族名 -> 字体文件（macOS CoreText / Linux fontconfig）
-  sdlgui_i18n.h     本地化入口
+  sdlgui_app.c/.h   应用目录、配置文件和 gettext 翻译
 src/CDS/       构建时克隆的 CDS v0.5.1（不纳入本仓库）
 src/CDS/cds.c  CDS 实现单元（Windows 下由 SDLGUI 的 input.c 补充行编辑实现）
 tools/prepare_cds.sh  克隆、校验并切换 CDS 标签
@@ -790,7 +790,10 @@ Linux 下运行 `make test-backends`，测试用临时目录和模拟命令验�
 
 侧栏“信息”显示应用信息。管理器卡片左侧通过后端注册的 `pacman_t.init_settings()` 打开设置页。回调返回未挂接的布局，由详情页接管。未注册回调时隐藏设置入口。可选的 `settings_title` 在打开时翻译，缺省使用后端名。
 详情页和设置页挂在根布局的 `layout_subwindow_t` 上，背景使用不透明配色，返回按钮或系统返回键关闭当前子窗口。
-`src/pacman_config.c` 在 `~/.config/pacman-gui/` 读写每个后端的 INI，保存时使用同目录的私有临时文件和原子重命名。
+`src/pacman_config.c` 通过 `sdlgui_app_get_dir()` 获取应用配置目录（默认 `~/.config/pacman-gui/`），
+读写每个后端的 INI，保存时使用同目录的私有临时文件和原子重命名。
+侧栏展开状态、当前页面和各来源选择保存在同一目录的 `state.toml`，由 SDLGUI 的应用配置管理读写；
+升级后首次启动会兼容读取旧的 `state.conf`。
 
 - `aur.ini` 的 `[settings]` 支持 `ApiURL`、`GitURL` 和 `Timeout`。默认地址为 `https://aur.archlinux.org`，请求超时默认 12 秒。
 - `flatpak.ini` 的 `[settings]` 支持 `FlathubURL`、`SearchScope`、`UpdateScope`。范围取 `both`、`user` 或 `system`，默认 `both`。已安装枚举和更新检查始终覆盖两种范围。
@@ -808,15 +811,15 @@ Linux 下运行 `make test-backends`，测试用临时目录和模拟命令验�
   每个仓库显示首条 `Include` 或 `Server`，保留其他指令。新增或更改地址时，
   绝对路径写为 `Include`，网址写为 `Server`。重写仓库配置时不保留注释。
 - 镜像文件的独立注释和空行在保存时移到文件开头。保存只处理当前页改动过的文件。
-  旧文件先备份到 `~/.config/pacman-gui/backup/pacman/`，再由 Python 脚本加锁、
+  旧文件先备份到应用配置目录的 `backup/pacman/`，再由 Python 脚本加锁、
   比对原内容并原子替换。新文件在同目录写好临时文件后通过硬链接创建，
   避免覆盖刚出现的同名文件。需要权限时使用 `pkexec`。
 
 ### AUR 支持
 
-`src/pacman_aur.c` 通过 curl 获取数据，用 json-c 解析响应。Python 助手只用于 Flathub。搜索通过 RPC v5 查询，保留同名官方包的优先级。更新检查按每批最多 50 个外部包查询，只记录版本更高的结果。详情页优先读取包名目录或分包构建记录对应目录中的 PKGBUILD 和 .SRCINFO。缺少匹配的 .SRCINFO 时仅读取脚本中的静态字段并显示原文，不运行脚本。找不到可读的 PKGBUILD 时，页首提示该包非 pacman-gui 管理，再使用 RPC 和本机 pacman 查询结果。
+`src/pacman_aur.c` 通过 curl 获取数据，用 json-c 解析响应。Python 助手只用于 Flathub。搜索通过 RPC v5 查询，保留同名官方包的优先级。更新检查按每批最多 50 个外部包查询，只记录版本更高的结果。详情页优先读取包名目录或分包构建记录对应目录中的 PKGBUILD 和 .SRCINFO。缺少匹配的 .SRCINFO 时仅读取脚本中的静态字段并显示原文，不运行脚本。找不到可读的 PKGBUILD 时，页首提示该包非本软件管理，再使用 RPC 和本机 pacman 查询结果。
 
-安装前通过 Git 下载包基，在 `~/.cache/pacman-gui/包名/` 中准备构建。操作线程将 PKGBUILD 和 .SRCINFO 的快照交给主线程，通过条件变量等待审核。主线程在 sdlgui 子窗口中用 `widget_textbox_t` 展示脚本，关闭窗口、取消或文件改变会中止操作。重新安装时比对 Git 提交、两个文件、目标包名和产物 SHA256。缓存未命中时以普通用户运行 pacman -T 检查依赖，仅在缺少官方依赖时用 pkexec pacman -S --needed --asdeps 安装，普通用户执行 makepkg。最后用 pkexec pacman -U 安装选中的产物。批量更新按 PackageBase 合并构建，只安装名称匹配且版本高于本机已安装版本的分包。构建没有沙箱，请只接受可信来源。删除沿用 pacman -R。
+安装前通过 Git 下载包基，在应用缓存目录（默认 `~/.cache/pacman-gui/`）的 `包名/` 中准备构建。操作线程将 PKGBUILD 和 .SRCINFO 的快照交给主线程，通过条件变量等待审核。主线程在 sdlgui 子窗口中用 `widget_textbox_t` 展示脚本，关闭窗口、取消或文件改变会中止操作。重新安装时比对 Git 提交、两个文件、目标包名和产物 SHA256。缓存未命中时以普通用户运行 pacman -T 检查依赖，仅在缺少官方依赖时用 pkexec pacman -S --needed --asdeps 安装，普通用户执行 makepkg。最后用 pkexec pacman -U 安装选中的产物。批量更新按 PackageBase 合并构建，只安装名称匹配且版本高于本机已安装版本的分包。构建没有沙箱，请只接受可信来源。删除沿用 pacman -R。
 
 `make test-backends` 使用临时命令替身验证 Flatpak 范围、WinGet 列解析和 AUR 确认流程，不触发真实安装。
 
@@ -1100,12 +1103,11 @@ widget_input_focus(search);                   // 直接聚焦
 
 ## 主题与资源搜索路径
 
-`sdlgui_init(..., theme_name)` 先读取主题搜索路径中的 `theme.toml`：
-
-- `theme_name` 非空时，用 `theme_name` 查同名键；
-- `theme_name` 为 `NULL` 或空串时，查询 `default`；
-- 命中时，用键对应的值作为实际主题名；
-- 没有 `theme.toml`、没有对应键或值无效时，直接使用指定的名字，省略名字时用 `default`。
+主程序调用 `sdlgui_init(_("pacman-gui"),WINDOW_W,WINDOW_H,icon_path,NULL,"pacman-gui")`，
+窗口标题随界面语言显示为“软件管理”。
+先查询 `theme.toml` 中的 `app.pacman-gui`，未命中或无法加载时使用 `default`。
+显式传入主题名时，应用映射优先，其次查找指定主题，最后回退到默认主题。
+空串只使用内置主题。Windows 和 Linux 上可通过顶层 `no_decoration = true` 使用 SDLGUI 标题栏。
 
 之后按实际主题名查找 `<主题名>/config.toml`；找不到时再查
 `default/config.toml`，仍找不到则使用内置主题。主题加载逻辑独立在
@@ -1232,18 +1234,15 @@ text = [0x232629FF, 0x4E5964FF, 0x232629FF]
 `make` 和 `make locale` 都会生成；没有安装 `msgfmt` 时跳过，界面回退英文。
 仓库里的 `po/zh_CN.po` 只翻译界面文字，日志保持英文 msgid，方便对照源码排查。
 
-Linux 运行时先查找 `~/.local/share/locale`，再查找 `PREFIX/share/locale`、`/usr/local/share/locale` 和 `/usr/share/locale`。
-仅 DEBUG 会继续查找可执行文件相对的 `locale`、`../locale` 和 `../Resources/locale`。macOS 和 Windows 发布包保留自己的 `locale` 目录。
+DEBUG 优先查找相对可执行文件的 `locale`、`../locale` 和 `../Resources/locale`，
+随后查找用户和系统翻译目录。运行 `build/pacman-gui` 时，首选 `build/locale`，
+与启动时的工作目录无关。Linux 支持自定义安装前缀下的 `PREFIX/share/locale`。
 
-`sdlgui_init()` 先把 locale 固定为 C，再加载主题：
+`sdlgui_init()` 根据应用名设置 gettext 域和环境 locale，`sdlgui_quit()` 统一清理。
+DEBUG 沿用已设置的 `SDLGUI_APP_NAME`。中文环境使用 `zh_CN/LC_MESSAGES/pacman-gui.mo`。
+应用名 `pacman-gui` 在中文翻译中为“软件管理”，同时用于窗口标题、桌面入口和 macOS 应用显示名。
 
-- 内置主题（没有加载到 `config.toml`）保持英文；为了 UTF-8 输入光标，
-  只在 `LC_CTYPE` 上回退到可用的 UTF-8 locale，`LC_MESSAGES` 仍是 C。
-- 非内置主题：`theme_set()` 成功加载配置后才按环境 locale 启用完整的
-  gettext，界面跟随系统语言。仓库自带 `po/zh_CN.po`，`LANG=zh_CN.UTF-8`
-  时显示简体中文；其他语言可以按同样方式添加 `po/<lang>.po`。
-
-macOS 默认没有 `libintl`。`src/sdlgui/src/sdlgui_i18n.h` 检测不到 `<libintl.h>` 时会把
+macOS 默认没有 `libintl`。`src/sdlgui/src/sdlgui_app.h` 检测不到 `<libintl.h>` 时会把
 `gettext` / `bindtextdomain` 换成空操作，界面回退英文；装了 Homebrew gettext 后
 Makefile 会自动加 `-lintl` 和对应头文件路径。
 

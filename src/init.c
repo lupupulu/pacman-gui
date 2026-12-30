@@ -30,7 +30,7 @@
 #include "CDS/input.h"
 #include "widget.h"
 #include "vwindow.h"
-#include "sdlgui_i18n.h"
+#include "sdlgui_app.h"
 #include "pacman.h"
 #include "init.h"
 #include "pacman_config.h"
@@ -1324,8 +1324,9 @@ static int information_page_create_content(information_page_t *page,const char *
     SDL_snprintf(version,sizeof(version),_("Version: %s"),SDL_GetAppMetadataProperty(SDL_PROP_APP_METADATA_VERSION_STRING));
     SDL_snprintf(license,sizeof(license),_("License: %s"),"LGPL-3.0-or-later");
     SDL_snprintf(author,sizeof(author),_("Author: %s"),"Zhang Cw");
+    const char *name=SDL_GetAppMetadataProperty(SDL_PROP_APP_METADATA_NAME_STRING);
     const char *lines[]={
-        SDL_GetAppMetadataProperty(SDL_PROP_APP_METADATA_NAME_STRING),
+        name?_(name):"",
         version,license,author,"github.com/lupupulu/pacman-gui"
     };
     /* 相对于标题栏下方的内容中心定位，图标缺失时只居中文字。 */
@@ -1628,8 +1629,14 @@ static layout_t *manager_settings_create(const char *backend,const manager_field
         parent,ALIGN_POS_RIGHT,ALIGN_SIZE_FILL_HEIGHT,
         ALIGN_POS_FREE,ALIGN_SIZE_FIXED,0,0,maintenance_slide,page->list
     );
-    char path[128];
-    SDL_snprintf(path,sizeof(path),"~/.config/pacman-gui/%s.ini",backend);
+    char path[512];
+    char *dir=sdlgui_app_get_dir(SDLGUI_APP_CONFIG,NULL,0);
+    if(dir){
+        SDL_snprintf(path,sizeof(path),"%s/%s.ini",dir,backend);
+        SDL_free(dir);
+    }else{
+        SDL_snprintf(path,sizeof(path),"%s.ini",backend);
+    }
     layout_label_t *label=page_label(parent,path,14,TEXT_CONTEXT);
     if(!label||!page->slider||!widget_button_create(
         parent,88,ALIGN_POS(ALIGN_END,ALIGN_START,-14,8),ALIGN_SIZE_FIXED,
@@ -2136,28 +2143,30 @@ void init_ui_release_idle_pages(Uint64 now){
     }
 }
 
-static char *ui_state_path(int create){
-    const char *home=SDL_getenv("HOME");
-    if(!home||!*home){
-        home=SDL_GetUserFolder(SDL_FOLDER_HOME);
-    }
-    char *dir=NULL;
-    if(!home||SDL_asprintf(&dir,"%s/.config/pacman-gui",home)<0){
-        return NULL;
-    }
-    char *path=NULL;
-    if(!create||SDL_CreateDirectory(dir)){
-        if(SDL_asprintf(&path,"%s/state.conf",dir)<0){
-            path=NULL;
+#define UI_STATE_FILE "state.toml"
+#define UI_STATE_LEGACY_FILE "state.conf"
+
+static void ui_state_apply(widget_sidebar_t *sidebar,size_t page,int collapsed){
+    filter_group_t *source=&filters->source;
+    for(size_t i=1;i<source->count;i++){
+        if(!source->rows[i]->on){
+            source->rows[0]->on=0;
+            source->rows[0]->progress=0.0f;
+            break;
         }
     }
-    SDL_free(dir);
-    return path;
+    widget_tabs_select(sidebar->tabs,page);
+    widget_sidebar_set_collapsed(sidebar,collapsed,0);
 }
 
-static void ui_state_load(widget_sidebar_t *sidebar){
-    char *path=ui_state_path(0);
-    char *text=path?SDL_LoadFile(path,NULL):NULL;
+static void ui_state_load_legacy(widget_sidebar_t *sidebar){
+    char *dir=sdlgui_app_get_dir(SDLGUI_APP_CONFIG,NULL,0);
+    char *path=NULL;
+    char *text=NULL;
+    if(dir&&SDL_asprintf(&path,"%s/%s",dir,UI_STATE_LEGACY_FILE)>=0){
+        text=SDL_LoadFile(path,NULL);
+    }
+    SDL_free(dir);
     SDL_free(path);
     if(!text){
         return;
@@ -2199,46 +2208,69 @@ static void ui_state_load(widget_sidebar_t *sidebar){
         }
     }
     SDL_free(text);
+    ui_state_apply(sidebar,page,collapsed);
+}
 
+static void ui_state_load(widget_sidebar_t *sidebar){
+    if(!config_add(UI_STATE_FILE,0)){
+        ui_state_load_legacy(sidebar);
+        return;
+    }
+
+    filter_group_t *source=&filters->source;
+    int collapsed=sidebar->collapsed;
+    size_t page=sidebar->tabs->now_page;
+    int64_t saved_page=config_take_integer(config_find_a(UI_STATE_FILE,"page"));
+    if(saved_page>=0&&saved_page<PAGE_COUNT){
+        page=(size_t)saved_page;
+    }
+    int sidebar_on=config_take_boolean(config_find_a(UI_STATE_FILE,"sidebar"));
+    if(sidebar_on>=0){
+        collapsed=!sidebar_on;
+    }
     for(size_t i=1;i<source->count;i++){
-        if(!source->rows[i]->on){
-            source->rows[0]->on=0;
-            source->rows[0]->progress=0.0f;
-            break;
+        char key[128];
+        SDL_snprintf(key,sizeof(key),"backend_%s",pacman_backend_at(i-1)->name);
+        int on=config_take_boolean(config_find_a(UI_STATE_FILE,key));
+        if(on>=0){
+            source->rows[i]->on=on;
+            source->rows[i]->progress=on;
         }
     }
-    widget_tabs_select(sidebar->tabs,page);
-    widget_sidebar_set_collapsed(sidebar,collapsed,0);
+    config_sub(UI_STATE_FILE);
+
+    ui_state_apply(sidebar,page,collapsed);
 }
 
 void init_ui_save_state(void){
     if(!main_sidebar){
         return;
     }
-    char *path=ui_state_path(1);
-    char *tmp=NULL;
-    int saved=0;
-    /* 写完再替换，避免退出时写入失败导致上次的配置丢失。 */
-    if(path&&SDL_asprintf(&tmp,"%s.tmp",path)>=0){
-        SDL_IOStream *file=SDL_IOFromFile(tmp,"wb");
-        if(file){
-            int ok=SDL_IOprintf(file,"sidebar=%d\npage=%zu\n",!main_sidebar->collapsed,
-                main_sidebar->tabs->now_page)>0;
-            filter_group_t *source=&filters->source;
-            for(size_t i=1;ok&&i<source->count;i++){
-                ok=SDL_IOprintf(file,"backend.%s=%d\n",pacman_backend_at(i-1)->name,source->rows[i]->on)>0;
-            }
-            saved=SDL_CloseIO(file)&&ok&&SDL_RenamePath(tmp,path);
-            if(!saved){
-                SDL_RemovePath(tmp);
-            }
+    int added=config_add(UI_STATE_FILE,1);
+    int saved=added;
+    if(saved){
+        saved=config_set(UI_STATE_FILE,"sidebar",main_sidebar->collapsed?"false":"true");
+    }
+    if(saved){
+        char value[32];
+        SDL_snprintf(value,sizeof(value),"%zu",main_sidebar->tabs->now_page);
+        saved=config_set(UI_STATE_FILE,"page",value);
+    }
+    if(saved){
+        filter_group_t *source=&filters->source;
+        for(size_t i=1;saved&&i<source->count;i++){
+            char key[128];
+            SDL_snprintf(key,sizeof(key),"backend_%s",pacman_backend_at(i-1)->name);
+            saved=config_set(UI_STATE_FILE,key,source->rows[i]->on?"true":"false");
         }
-        SDL_free(tmp);
+    }
+    if(added){
+        int sub=config_sub(UI_STATE_FILE);
+        saved=saved&&sub;
     }
     if(!saved){
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,_("Failed to save UI state: %s"),SDL_GetError());
     }
-    SDL_free(path);
 }
 
 int init_ui(const char *icon_path){

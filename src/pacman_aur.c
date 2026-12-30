@@ -5,7 +5,7 @@
 #include "pacman.h"
 #include "sdlgui.h"
 #include "widget.h"
-#include "sdlgui_i18n.h"
+#include "sdlgui_app.h"
 #include <alpm.h>
 #include <json-c/json.h>
 #include <dirent.h>
@@ -428,11 +428,11 @@ char *pacman_aur_details(char *name,SDL_AtomicInt *stop,char **raw_script){
     if(!aur_name(name)){
         return NULL;
     }
-    const char *home=getenv("HOME");
     char *root=NULL,*dir=NULL,*script=NULL;
-    if(home&&*home=='/'&&asprintf(&root,"%s/.cache/pacman-gui",home)>=0){
+    root=sdlgui_app_get_dir(SDLGUI_APP_CACHE,NULL,0);
+    if(root){
         script=aur_detail_script(root,name,&dir,stop);
-        free(root);
+        SDL_free(root);
     }
     if(!script){
         return aur_remote_details(name,stop);
@@ -963,21 +963,20 @@ static int aur_build(const char *base,json_object *targets){
     ini_t doc=pacman_config_load("aur");
     int debug=!strcmp(pacman_config_get(&doc,"InstallDebug","0"),"1");
     ini_unload(&doc);
-    const char *home=getenv("HOME");
     const char *first=NULL;
     json_object_object_foreach(targets,name,value){
         (void)value;
         first=name;
         break;
     }
-    if(!first||!home||*home!='/'){
+    if(!first){
         return 0;
     }
     char *root=NULL,*dir=NULL,*tmp=NULL,*url=NULL,*record=NULL,*dest=NULL;
     char *script=NULL,*info=NULL,*copy=NULL,*rev=NULL;
     json_object *deps=json_object_new_object(),*files=NULL,*saved=NULL,*archives=NULL;
     int lock=-1,result=0,cleanup=0;
-    if(asprintf(&root,"%s/.cache/pacman-gui",home)<0||!SDL_CreateDirectory(root)||
+    if(!(root=sdlgui_app_get_dir(SDLGUI_APP_CACHE,NULL,1))||
         asprintf(&dir,"%s/%s",root,first)<0||asprintf(&tmp,"%s/.clone-XXXXXX",root)<0||
         !(url=aur_git_url(base))||asprintf(&record,"%s/.git/pacman-gui.json",dir)<0||
         asprintf(&dest,"PKGDEST=%s",dir)<0){
@@ -1060,7 +1059,7 @@ done:
     if(lock>=0){
         close(lock);
     }
-    free(root);
+    SDL_free(root);
     free(dir);
     free(tmp);
     free(url);
